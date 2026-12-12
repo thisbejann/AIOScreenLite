@@ -504,3 +504,68 @@ fn a_long_build_still_writing_is_not_evicted_as_stale() {
     FrameCacheStore::new(&root, 1).evict(None);
     assert!(!building.exists(), "a dead build is cleaned up");
 }
+
+/// A library whose only Theme has a GIF Background, as the Vendor App saves
+/// one ("Ichigo"): 1 s of ffmpeg's test pattern at 10 frames a second.
+fn gif_library(scratch: &Scratch) -> Library {
+    let root = scratch.path("library");
+    let themes = root.join("themes");
+    let image = root.join("media").join("image");
+    fs::create_dir_all(&themes).unwrap();
+    fs::create_dir_all(&image).unwrap();
+    fs::write(
+        themes.join("17_2400_1080_Ichigo_1794659020000_NZUZ.json"),
+        r#"{
+          "deviceWidth": 2400, "deviceHeight": 1080, "title": "1794659020000",
+          "bgConfig": { "unit": "%", "x": 0, "y": 0,
+            "src": "media/image/ht_moving.gif", "width": 100, "height": 100 },
+          "bgMedia": ["media/image/ht_moving.gif"],
+          "id": "1794659020000_NZUZ", "label": "Ichigo"
+        }"#,
+    )
+    .unwrap();
+    let status = Command::new(ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=1:size=320x144:rate=10")
+        .arg(image.join("ht_moving.gif"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg could not make the fixture GIF");
+    Library::new(root)
+}
+
+#[test]
+fn a_gif_background_animates_like_a_video() {
+    let scratch = Scratch::new();
+    let library = gif_library(&scratch);
+    let themes = library.themes().unwrap();
+    let theme = find(&themes, "1794659020000_NZUZ").unwrap();
+    let lcd = connected_lcd();
+    let max = lcd.info().max_frame_bytes();
+    let backdrop = load_backdrop(
+        theme,
+        &library,
+        lcd.info().canvas_size(),
+        max,
+        &options(&scratch, 10),
+    )
+    .unwrap();
+    let mut player = Player::new(lcd, renderer(theme), backdrop, NoSensors, clock());
+    player
+        .run(|clock| clock.monotonic() < Duration::from_secs(1))
+        .unwrap();
+    let (lcd, _) = player.into_parts();
+    let frames = sent_frames(&lcd.into_transport());
+    assert_eq!(frames.len(), 10, "one frame per 100 ms");
+    let distinct: std::collections::HashSet<_> = frames.iter().collect();
+    assert_eq!(distinct.len(), 10, "every GIF frame is a new picture");
+}
+
+#[test]
+fn a_one_frame_gif_stays_still_and_never_wakes_the_player() {
+    let scratch = Scratch::new();
+    let themes = library().themes().unwrap();
+    let theme = find(&themes, "WatchingUniverse").unwrap();
+    let backdrop = load_backdrop(theme, &library(), SIZE, LIMIT, &options(&scratch, 30)).unwrap();
+    assert_eq!(backdrop.next_change(Duration::ZERO), None);
+}
