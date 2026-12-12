@@ -39,9 +39,18 @@ impl std::error::Error for ThemeError {}
 /// What fills a Theme's background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
-    /// A still picture. GIFs count as images; only their first frame is used.
+    /// A still picture.
     Image,
+    /// A GIF. It plays like a video; its first frame is its still picture.
+    Animation,
     Video,
+}
+
+impl MediaKind {
+    /// Whether the Background plays through a Frame Cache.
+    pub fn moves(self) -> bool {
+        matches!(self, Self::Animation | Self::Video)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

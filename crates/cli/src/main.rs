@@ -180,7 +180,8 @@ fn act<T: Transport + 'static>(
             for theme in themes {
                 let kind = match theme.background.media.as_ref().map(|m| m.kind) {
                     Some(aioscreen_theme::MediaKind::Video) => "video",
-                    Some(_) => "image",
+                    Some(aioscreen_theme::MediaKind::Animation) => "gif",
+                    Some(aioscreen_theme::MediaKind::Image) => "image",
                     None => "none",
                 };
                 println!(
@@ -268,9 +269,14 @@ fn play<T: Transport + 'static>(
             .map_or(saved.cache_limit_bytes(), |mb| mb * 1024 * 1024),
         fps: options.fps.unwrap_or(saved.fps),
     };
-    if theme.background.media.as_ref().map(|m| m.kind) == Some(aioscreen_theme::MediaKind::Video) {
+    if theme
+        .background
+        .media
+        .as_ref()
+        .is_some_and(|m| m.kind.moves())
+    {
         println!(
-            "preparing the Frame Cache for \"{}\" (built once per video)",
+            "preparing the Frame Cache for \"{}\" (built once per Background)",
             theme.label
         );
     }

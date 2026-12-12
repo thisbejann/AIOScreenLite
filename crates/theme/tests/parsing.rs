@@ -100,6 +100,11 @@ fn a_static_image_theme_and_a_video_theme_are_told_apart() {
         MediaKind::Video
     );
     assert_eq!(yamamoto.widgets.len(), 3);
+
+    let watching = find(&themes, "WatchingUniverse").unwrap();
+    let gif = watching.background.media.as_ref().unwrap().kind;
+    assert_eq!(gif, MediaKind::Animation);
+    assert!(gif.moves() && MediaKind::Video.moves() && !MediaKind::Image.moves());
 }
 
 #[test]

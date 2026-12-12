@@ -34,6 +34,9 @@ pub struct VideoBackdrop {
     picture: RgbImage,
     shown: usize,
     jpeg: Vec<u8>,
+    /// Every frame is the same picture, as ffmpeg makes of a one-frame GIF:
+    /// it is shown once and never re-sent.
+    still: bool,
 }
 
 impl VideoBackdrop {
@@ -43,12 +46,19 @@ impl VideoBackdrop {
         let mut jpeg = Vec::new();
         cache.read(0, &mut jpeg)?;
         let picture = decode_frame(&jpeg)?;
+        // Only a short cache is checked: a one-frame GIF makes a few frames,
+        // and a long cache is a video, which plays as before. A moving
+        // picture differs at frame 1, so this reads one frame more.
+        let mut other = Vec::new();
+        let still = cache.len() <= MAX_FPS as usize
+            && (1..cache.len()).all(|n| cache.read(n, &mut other).is_ok() && other == jpeg);
         Ok(Self {
             fps: u64::from(cache.fps()),
             cache,
             picture,
             shown: 0,
             jpeg,
+            still,
         })
     }
 
@@ -75,6 +85,9 @@ fn decode_frame(jpeg: &[u8]) -> Result<RgbImage, PlayerError> {
 
 impl Backdrop for VideoBackdrop {
     fn frame(&mut self, elapsed: Duration) -> (&RgbImage, u64) {
+        if self.still {
+            return (&self.picture, 0);
+        }
         let index = self.index_at(elapsed);
         if self.shown != index {
             // A frame that fails to read or decode leaves the previous one up.
@@ -89,6 +102,9 @@ impl Backdrop for VideoBackdrop {
     }
 
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
+        if self.still {
+            return None;
+        }
         let now = elapsed.as_nanos() as u64;
         let beat = now * self.fps / 1_000_000_000 + 1;
         let at = (beat * 1_000_000_000).div_ceil(self.fps);
@@ -106,7 +122,8 @@ impl Backdrop for StaticBackdrop {
 }
 
 /// Composes the Theme's static Background at `frame_size`: a black canvas
-/// with the picture placed where the Theme puts it.
+/// with the picture placed where the Theme puts it. A GIF gives its first
+/// frame.
 pub fn load_scene(
     theme: &Theme,
     library: &Library,
@@ -170,7 +187,7 @@ pub struct VideoOptions {
 }
 
 /// The Theme's Background as something to play: a still picture, or its
-/// video through the Frame Cache (built on first use).
+/// video or GIF through the Frame Cache (built on first use).
 pub fn load_backdrop(
     theme: &Theme,
     library: &Library,
@@ -178,24 +195,19 @@ pub fn load_backdrop(
     max_frame_bytes: usize,
     video: &VideoOptions,
 ) -> Result<Box<dyn Backdrop>, PlayerError> {
-    let Some(media) = theme
-        .background
-        .media
-        .as_ref()
-        .filter(|m| m.kind == MediaKind::Video)
-    else {
+    let Some(media) = theme.background.media.as_ref().filter(|m| m.kind.moves()) else {
         return Ok(Box::new(load_scene(theme, library, frame_size)?));
     };
     let path = library.media_path(&media.path);
     if !path.is_file() {
         return Err(PlayerError::Media(format!(
-            "the video {} is missing",
+            "the Background {} is missing",
             path.display()
         )));
     }
     let (x, y, w, h) = crop_window(&theme.background.placement, frame_size);
     let store = FrameCacheStore::new(&video.cache_root, video.cache_limit_bytes);
-    let cache = store.ensure(
+    let built = store.ensure(
         || find_ffmpeg(video.ffmpeg.as_deref()),
         &CacheRequest {
             theme_id: &theme.id,
@@ -205,7 +217,16 @@ pub fn load_backdrop(
             fps: video.fps.clamp(1, MAX_FPS),
             max_frame_bytes,
         },
-    )?;
+    );
+    let cache = match built {
+        Ok(cache) => cache,
+        // A GIF still has its first frame to show without ffmpeg.
+        Err(why) if media.kind == MediaKind::Animation => {
+            eprintln!("aioscreen: \"{}\" shows its GIF still: {why}", theme.label);
+            return Ok(Box::new(load_scene(theme, library, frame_size)?));
+        }
+        Err(why) => return Err(why),
+    };
     Ok(Box::new(VideoBackdrop::new(cache)?))
 }
 

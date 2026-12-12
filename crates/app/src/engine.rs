@@ -14,7 +14,7 @@ use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings, SettingsFile,
     SystemClock, TriggerAction, VideoOptions,
 };
-use aioscreen_theme::{Library, MediaKind, Theme};
+use aioscreen_theme::{Library, Theme};
 
 /// What the tray asks of the player.
 #[derive(Debug)]
@@ -195,8 +195,12 @@ fn video_options(options: &Options, settings: &Settings) -> VideoOptions {
     }
 }
 
-fn is_video(theme: &Theme) -> bool {
-    theme.background.media.as_ref().map(|m| m.kind) == Some(MediaKind::Video)
+fn needs_frame_cache(theme: &Theme) -> bool {
+    theme
+        .background
+        .media
+        .as_ref()
+        .is_some_and(|m| m.kind.moves())
 }
 
 /// Builds `theme`'s Frame Cache, if it needs one, on a thread of its own:
@@ -281,14 +285,14 @@ where
                 .as_deref()
                 .map(|p| options.library.media_path(p))
                 .filter(|p| p.is_file()),
-            video: t.background.media.as_ref().map(|m| m.kind) == Some(MediaKind::Video),
+            video: t.background.media.as_ref().is_some_and(|m| m.kind.moves()),
         })
         .collect();
     shared.update(|s| s.themes = entries);
 
     let mut fonts = FontBook::system();
     let preparing = |theme: &Theme| {
-        if is_video(theme) {
+        if needs_frame_cache(theme) {
             shared.note(Some(format!(
                 "Preparing \"{}\": its Frame Cache is built once per video.",
                 theme.label
