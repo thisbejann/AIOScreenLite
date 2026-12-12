@@ -393,8 +393,10 @@ impl FrameCache {
         let offsets: Vec<u64> = index
             .get(14..)
             .unwrap_or_default()
-            .chunks_exact(8)
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| u64::from_le_bytes(*b))
             .collect();
         if fps == 0 || count == 0 || offsets.len() != count + 1 {
             return Err(bad("index does not match"));
