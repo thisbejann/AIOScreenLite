@@ -44,7 +44,7 @@ pub fn jpeg_frame(
         Rotation::Cw180 => image.rotate180(),
         Rotation::Cw270 => image.rotate270(),
     };
-    let frame = to_panel(cover(image, info.canvas_size(screen)), info, brightness);
+    let frame = to_panel(cover(image, info.canvas_size()), info, screen, brightness);
     encode_jpeg(&frame, info.max_frame_bytes()).map_err(|err| err.to_string())
 }
 

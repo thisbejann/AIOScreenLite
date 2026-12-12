@@ -10,17 +10,32 @@ use common::*;
 use image::{Rgb, RgbImage};
 
 const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
+const RED: Rgb<u8> = Rgb([255, 0, 0]);
 
-/// The frame the LCD gets for an all-white Theme, with `settings`' layout.
-fn white_frame(settings: &Settings) -> RgbImage {
+/// The frame the LCD gets for `canvas`, with `settings`' layout.
+fn frame(canvas: RgbImage, settings: &Settings) -> RgbImage {
     let lcd = connected_lcd();
     let info = lcd.info();
-    let (w, h) = info.canvas_size(settings.screen(info));
-    to_panel(RgbImage::from_pixel(w, h, WHITE), info, 100)
+    to_panel(canvas, info, settings.screen(info), 100)
+}
+
+/// A white Theme canvas at the size the LCD draws Themes.
+fn white_canvas() -> RgbImage {
+    let (w, h) = connected_lcd().info().canvas_size();
+    RgbImage::from_pixel(w, h, WHITE)
+}
+
+fn white_frame(settings: &Settings) -> RgbImage {
+    frame(white_canvas(), settings)
 }
 
 fn dark(frame: &RgbImage, x: u32, y: u32) -> bool {
     frame.get_pixel(x, y).0.iter().all(|&c| c < 8)
+}
+
+fn red(frame: &RgbImage, x: u32, y: u32) -> bool {
+    let [r, g, b] = frame.get_pixel(x, y).0;
+    r > 200 && g < 60 && b < 60
 }
 
 #[test]
@@ -43,12 +58,40 @@ fn by_default_the_camera_hole_falls_on_a_black_margin_with_rounded_corners() {
         }
     }
     assert!(!dark(&frame, 270, 59), "the picture starts right below it");
-    // 55 px corners on the picture, the margin's side and the far side.
-    for (x, y) in [(0, 59), (539, 59), (0, 1199), (539, 1199)] {
+    // 55 px corners where the picture meets the margin. The far end runs
+    // off the panel, so its corners stay square, as in the Vendor App.
+    for (x, y) in [(0, 59), (539, 59)] {
         assert!(dark(&frame, x, y), "corner ({x}, {y}) is rounded off");
     }
-    for (x, y) in [(55, 59), (0, 114), (484, 1199), (539, 1144)] {
-        assert!(!dark(&frame, x, y), "({x}, {y}) is past the curve");
+    for (x, y) in [(55, 59), (0, 114), (0, 1199), (539, 1199)] {
+        assert!(!dark(&frame, x, y), "({x}, {y}) shows the picture");
+    }
+}
+
+#[test]
+fn the_margin_moves_the_theme_without_shrinking_it() {
+    // The Theme's left column and a column 100 px in, marked red. Its left
+    // edge lies on the panel's top edge, where the margin is.
+    let mut canvas = white_canvas();
+    let (w, h) = canvas.dimensions();
+    for y in 0..h {
+        canvas.put_pixel(100, y, RED);
+        canvas.put_pixel(w - 1, y, RED);
+    }
+    let frame = frame(canvas, &Settings::default());
+    // Same scale, 59 px further down the panel: Theme column 100 is frame
+    // row 159, so widgets keep their places across the Theme (they moved
+    // when the Theme was squeezed into the space left beside the margin).
+    for x in [60, 270, 480] {
+        assert!(red(&frame, x, 159), "({x}, 159) is the Theme's column 100");
+        assert!(!red(&frame, x, 100), "({x}, 100) is not");
+    }
+    // The Theme's last 59 columns run off the panel's far end.
+    for y in 1140..1200 {
+        assert!(
+            !red(&frame, 270, y),
+            "row {y} is not the Theme's last column"
+        );
     }
 }
 

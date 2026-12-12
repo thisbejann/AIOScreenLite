@@ -64,18 +64,15 @@ fn handshake() {
             region: "lm_v1".into(),
         }
     );
-    // Inside the Vendor App's margin over the camera hole, or the whole
-    // panel (issue #18).
-    let screen = lcd.info().screen();
+    // The Vendor App's margin over the camera hole (issue #18).
     assert_eq!(
-        screen,
+        lcd.info().screen(),
         Some(Screen {
             margin_top: 59,
             corner_radius: 55
         })
     );
-    assert_eq!(lcd.info().canvas_size(screen), (1141, 540));
-    assert_eq!(lcd.info().canvas_size(None), (1200, 540));
+    assert_eq!(lcd.info().canvas_size(), (1200, 540));
     assert_eq!(lcd.info().frame_size(), (540, 1200));
     assert_eq!(lcd.info().max_frame_bytes(), 120 * 1024);
     assert_golden("handshake", &lcd.into_transport().transcript());
@@ -132,7 +129,7 @@ fn reply_split_across_reads_after_noise() {
     let mut first = vec![0x00, 0xFF, 0x55];
     first.extend_from_slice(head);
     let lcd = Lcd::connect(FakeTransport::replying([first, tail.to_vec()])).unwrap();
-    assert_eq!(lcd.info().canvas_size(None), (1200, 540));
+    assert_eq!(lcd.info().canvas_size(), (1200, 540));
 }
 
 #[test]
@@ -185,11 +182,7 @@ fn panel_at_90_degrees_draws_landscape_and_sends_portrait_whichever_way_it_repor
         let reply = encode_command(Command::GetDeviceInfo, json.as_bytes());
         let lcd = Lcd::connect(FakeTransport::replying([reply])).expect("handshake");
         assert_eq!(lcd.info().content_size(), (2400, 1080), "reported {w}x{h}");
-        assert_eq!(
-            lcd.info().canvas_size(None),
-            (1200, 540),
-            "reported {w}x{h}"
-        );
+        assert_eq!(lcd.info().canvas_size(), (1200, 540), "reported {w}x{h}");
         assert_eq!(lcd.info().frame_size(), (540, 1200), "reported {w}x{h}");
     }
 }

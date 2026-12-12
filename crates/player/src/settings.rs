@@ -100,8 +100,7 @@ pub struct Settings {
     /// LCD backlight level, 0 to 100. Applies live.
     pub brightness: u8,
     /// Draw Themes inside the Vendor App's black margin, which hides the
-    /// 6.67" LCD's camera hole; off uses the whole panel. Applies when the
-    /// Theme next loads (the tray app reloads it at once).
+    /// 6.67" LCD's camera hole; off uses the whole panel. Applies live.
     pub hide_camera_hole: bool,
     /// Frame Caches together stay under this, oldest-used evicted first.
     pub cache_limit_mb: u64,

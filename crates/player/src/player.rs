@@ -261,12 +261,17 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             Reload::Loaded(settings) => {
                 let brightness = settings.brightness;
                 let changed = brightness != self.settings.brightness;
+                let relaid = settings.hide_camera_hole != self.settings.hide_camera_hole;
                 self.settings = settings;
-                if changed && self.mode != PlaybackState::LcdOff {
-                    // A failure here is a lost LCD; reacquiring sets the level.
-                    let _ = self.with_lcd(|lcd| lcd.set_backlight(brightness));
-                    // Brightness is also in the pixels: redraw the frame.
-                    self.shown = None;
+                if self.mode != PlaybackState::LcdOff {
+                    if changed {
+                        // A failure here is a lost LCD; reacquiring sets the level.
+                        let _ = self.with_lcd(|lcd| lcd.set_backlight(brightness));
+                    }
+                    if changed || relaid {
+                        // Brightness and the margin are in the pixels: redraw.
+                        self.shown = None;
+                    }
                 }
                 self.configure_signals();
                 if let Some(diag) = &self.diag {
@@ -506,7 +511,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         } else {
             let image = self.renderer.draw(picture, &wanted.1);
             let image = match self.lcd.as_ref() {
-                Some(lcd) => crate::to_panel(image, lcd.info(), self.settings.brightness),
+                Some(lcd) => {
+                    let info = lcd.info();
+                    let screen = self.settings.screen(info);
+                    crate::to_panel(image, info, screen, self.settings.brightness)
+                }
                 None => image,
             };
             let max = self.lcd.as_ref().map_or(0, |l| l.info().max_frame_bytes());

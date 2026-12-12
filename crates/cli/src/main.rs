@@ -274,15 +274,8 @@ fn play<T: Transport + 'static>(
             theme.label
         );
     }
-    let scene = Scene::open(
-        theme,
-        &library,
-        lcd.info(),
-        saved.screen(lcd.info()),
-        &video,
-        &mut FontBook::system(),
-    )
-    .map_err(err)?;
+    let scene =
+        Scene::open(theme, &library, lcd.info(), &video, &mut FontBook::system()).map_err(err)?;
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
     let hub = options
         .diag_pipe

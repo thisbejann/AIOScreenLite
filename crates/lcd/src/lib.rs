@@ -150,32 +150,26 @@ impl DeviceInfo {
         }
     }
 
-    /// Size Themes are drawn at for Live Mode, as the user sees it: the
-    /// frame turned upright, less `screen`'s margin. The Vendor App streams
-    /// 6.67" panels at half scale (`DEVICE_CONFIG.SIZE_667.rate`), so its
-    /// 2400×1080 is 1200×540, and 1141×540 inside `lm_v1`'s margin. Pass
-    /// [`DeviceInfo::screen`] to draw as the Vendor App does, `None` to use
-    /// the whole panel.
-    pub fn canvas_size(&self, screen: Option<Screen>) -> (u32, u32) {
-        let (w, h) = self.frame_size();
-        let h = h - screen.map_or(0, |s| s.margin_top.min(h - 1));
-        match self.angle {
-            90 | 270 => (h, w),
-            _ => (w, h),
-        }
-    }
-
-    /// Size of a Live Mode frame on the wire, in the panel's own
-    /// orientation. The 6.67" panel is a portrait panel mounted at 90
-    /// degrees, so it takes 540×1200 frames of landscape content turned a
-    /// quarter clockwise (checked on the real LCD, issue #16).
-    pub fn frame_size(&self) -> (u32, u32) {
+    /// Size Themes are drawn at for Live Mode, as the user sees it. The
+    /// Vendor App streams 6.67" panels at half scale
+    /// (`DEVICE_CONFIG.SIZE_667.rate`), so 2400×1080 is drawn at 1200×540.
+    /// A [`Screen`] margin does not change it: the margin shifts the drawn
+    /// picture and clips its far end (see `aioscreen_player::to_panel`).
+    pub fn canvas_size(&self) -> (u32, u32) {
         let (w, h) = self.content_size();
-        let (w, h) = if self.is_667() {
+        if self.is_667() {
             (w / 2, h / 2)
         } else {
             (w, h)
-        };
+        }
+    }
+
+    /// Size of a Live Mode frame on the wire: the canvas turned by the
+    /// panel's mounting `angle`. The 6.67" panel is a portrait panel mounted
+    /// at 90 degrees, so it takes 540×1200 frames of 1200×540 content
+    /// turned a quarter clockwise (checked on the real LCD, issue #16).
+    pub fn frame_size(&self) -> (u32, u32) {
+        let (w, h) = self.canvas_size();
         match self.angle {
             90 | 270 => (h, w),
             _ => (w, h),

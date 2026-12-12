@@ -20,12 +20,7 @@ fn player<S: SensorSource>(
 ) -> Player<aioscreen_lcd::fake::FakeTransport, S, FakeClock> {
     let theme = theme(label);
     let lcd = connected_lcd();
-    let backdrop = load_scene(
-        &theme,
-        &library(),
-        lcd.info().canvas_size(lcd.info().screen()),
-    )
-    .unwrap();
+    let backdrop = load_scene(&theme, &library(), lcd.info().canvas_size()).unwrap();
     Player::new(lcd, renderer(&theme), Box::new(backdrop), sensors, clock())
 }
 
