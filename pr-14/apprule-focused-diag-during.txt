@@ -1,0 +1,14 @@
+state=paused
+reason=App Rule: testwin.exe focused -> pause
+pc=focused=testwin.exe maximized=true [t3 code (nightly).exe,chrome.exe,steamwebhelper.exe] fullscreen=false [] audio=false display_asleep=false running=[]
+settings=ok
+theme=Yamamoto
+lcd=connected model=D215-NOR-JD9365-6.67inch-hor firmware=4 frame=1200x540
+frames_sent=8343
+keep_alives=1206
+fps=8.25
+uptime_s=330.5
+cpu_percent=0.54
+working_set_mb=28.9
+widget.0=43-¦C
+widget.1=--

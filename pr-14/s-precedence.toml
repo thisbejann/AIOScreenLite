@@ -1,0 +1,11 @@
+debounce_ms = 500
+[triggers]
+focused = "keep"
+maximized = "keep"
+fullscreen = "stop"
+audio = "keep"
+display_asleep = "keep"
+[[app_rule]]
+program = "testwin.exe"
+when = "running"
+action = "keep"

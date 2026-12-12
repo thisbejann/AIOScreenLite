@@ -1,0 +1,7 @@
+debounce_ms = 2500
+[triggers]
+focused = "keep"
+maximized = "keep"
+fullscreen = "stop"
+audio = "keep"
+display_asleep = "keep"

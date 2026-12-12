@@ -1,0 +1,14 @@
+state=playing
+reason=App Rule: testwin.exe running -> keep running
+pc=focused=testwin.exe maximized=true [t3 code (nightly).exe,chrome.exe,steamwebhelper.exe] fullscreen=true [testwin.exe] audio=false display_asleep=false running=[testwin.exe]
+settings=ok
+theme=Yamamoto
+lcd=connected model=D215-NOR-JD9365-6.67inch-hor firmware=4 frame=1200x540
+frames_sent=10309
+keep_alives=1477
+fps=27.32
+uptime_s=397.3
+cpu_percent=2.01
+working_set_mb=28.9
+widget.0=43-¦C
+widget.1=--

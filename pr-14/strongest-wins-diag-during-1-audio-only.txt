@@ -1,0 +1,14 @@
+state=paused
+reason=audio playing -> pause
+pc=focused=testwin.exe maximized=true [t3 code (nightly).exe,chrome.exe,steamwebhelper.exe] fullscreen=false [] audio=true display_asleep=false running=[]
+settings=ok
+theme=Yamamoto
+lcd=connected model=D215-NOR-JD9365-6.67inch-hor firmware=4 frame=1200x540
+frames_sent=12170
+keep_alives=1744
+fps=10.47
+uptime_s=463.8
+cpu_percent=0.81
+working_set_mb=28.9
+widget.0=43-¦C
+widget.1=--

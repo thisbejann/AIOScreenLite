@@ -1,0 +1,14 @@
+state=playing
+reason=fullscreen app + maximized app + other app focused -> keep running
+pc=focused=testwin.exe maximized=true [t3 code (nightly).exe,chrome.exe,steamwebhelper.exe] fullscreen=true [testwin.exe] audio=false display_asleep=false running=[]
+settings=ok
+theme=Yamamoto
+lcd=connected model=D215-NOR-JD9365-6.67inch-hor firmware=4 frame=1200x540
+frames_sent=20946
+keep_alives=3040
+fps=29.96
+uptime_s=796.6
+cpu_percent=2.41
+working_set_mb=30.7
+widget.0=43-¦C
+widget.1=--

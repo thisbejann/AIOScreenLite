@@ -1,0 +1,14 @@
+state=paused
+reason=other app focused -> pause
+pc=focused=t3 code (nightly).exe maximized=true [t3 code (nightly).exe,chrome.exe,steamwebhelper.exe] fullscreen=false [] audio=false display_asleep=false running=[]
+settings=ok
+theme=Yamamoto
+lcd=connected model=D215-NOR-JD9365-6.67inch-hor firmware=4 frame=1200x540
+frames_sent=20984
+keep_alives=3115
+fps=0.00
+uptime_s=866.9
+cpu_percent=0.00
+working_set_mb=28.9
+widget.0=43-¦C
+widget.1=--
