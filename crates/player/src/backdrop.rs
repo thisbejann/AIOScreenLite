@@ -46,9 +46,12 @@ impl VideoBackdrop {
         let mut jpeg = Vec::new();
         cache.read(0, &mut jpeg)?;
         let picture = decode_frame(&jpeg)?;
-        // A moving picture differs at frame 1, so this reads one frame more.
+        // Only a short cache is checked: a one-frame GIF makes a few frames,
+        // and a long cache is a video, which plays as before. A moving
+        // picture differs at frame 1, so this reads one frame more.
         let mut other = Vec::new();
-        let still = (1..cache.len()).all(|n| cache.read(n, &mut other).is_ok() && other == jpeg);
+        let still = cache.len() <= MAX_FPS as usize
+            && (1..cache.len()).all(|n| cache.read(n, &mut other).is_ok() && other == jpeg);
         Ok(Self {
             fps: u64::from(cache.fps()),
             cache,
