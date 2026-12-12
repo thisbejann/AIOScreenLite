@@ -168,10 +168,12 @@ component ThemeTile inherits Rectangle {
                 font-weight: root.selected ? 600 : 400;
                 overflow: elide;
                 horizontal-stretch: 1;
+                vertical-alignment: center;
             }
             Caption {
                 text: root.selected ? "In use" : root.card.video ? "Video" : "Picture";
                 color: root.selected ? Palette.accent-background : Look.secondary;
+                vertical-alignment: center;
                 horizontal-stretch: 0;
             }
         }
