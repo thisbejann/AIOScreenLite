@@ -384,7 +384,13 @@ where
     }
     let hub = options.diag_pipe.as_deref().and_then(|pipe| {
         let hub = DiagHub::new(&loaded_label(&themes, &loaded.theme), &info);
-        diag::serve(Arc::clone(&hub), pipe).ok().map(|()| hub)
+        match diag::serve(Arc::clone(&hub), pipe) {
+            Ok(()) => Some(hub),
+            Err(why) => {
+                shared.note(Some(format!("Diag is off (pipe {pipe}): {why}")));
+                None
+            }
+        }
     });
     if let Some(hub) = &hub {
         player = player.with_diag(Arc::clone(hub));
