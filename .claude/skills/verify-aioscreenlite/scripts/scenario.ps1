@@ -4,6 +4,7 @@ Puts the PC into a real Trigger state with windows this script spawns (never the
   scenario.ps1 focus|maximized|fullscreen [-Monitor N]   a test window in that state on monitor N (default 0)
   scenario.ps1 tone                                       a test window playing a quiet tone (a real audio session)
   scenario.ps1 display-off [-Seconds N]                   turn every monitor off for N seconds (default 8), then on
+  scenario.ps1 display-sim -State off|on                  fake the display-asleep signal; no monitor is touched (needs launch -Fake)
   scenario.ps1 clear                                      close every window and tone this script started
   scenario.ps1 list                                       what is running
 
@@ -12,8 +13,8 @@ That report says the state is real; whether the player reacted is Diag's to say.
 display-off blanks the real monitors: run it only when nobody is at the PC.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('focus', 'maximized', 'fullscreen', 'tone', 'display-off', 'clear', 'list')][string]$Name,
-    [int]$Monitor = 0, [int]$Seconds = 8
+    [Parameter(Mandatory)][ValidateSet('focus', 'maximized', 'fullscreen', 'tone', 'display-off', 'display-sim', 'clear', 'list')][string]$Name,
+    [int]$Monitor = 0, [int]$Seconds = 8, [ValidateSet('off', 'on')][string]$State = 'off'
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 
@@ -55,6 +56,14 @@ switch ($Name) {
         Start-Sleep -Seconds $Seconds
         [Win.Power]::SendMessage($broadcast, 0x0112, [IntPtr]0xF170, [IntPtr]-1) | Out-Null  # on
         'monitors on'
+    }
+    'display-sim' {
+        # The display-asleep path without touching a monitor: posts the player's developer message
+        # (the player must run with -Fake, which starts it with --test-signals). `-State off|on`.
+        $state = Read-State
+        if (-not $state) { throw 'no session: run session.ps1 launch -Fake first' }
+        $testwin = Join-Path (Split-Path $state.Exe) 'testwin.exe'
+        & $testwin --post-display $State --player $state.Pid
     }
     'list' { Read-Windows | % { $p = Get-Process -Id $_.Pid -ErrorAction SilentlyContinue; "pid=$($_.Pid) mode=$($_.Mode) $(if ($p) { 'running' } else { 'gone' })" } }
     'clear' {

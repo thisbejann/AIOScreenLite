@@ -58,11 +58,14 @@ A developer option that writes every frame sent to the **LCD** into a folder, st
 A developer option by which the running player reports its own **Playback State**, the reason, frame counts, CPU and memory, read with `aioscreen diag`.
 
 **Trigger**:
-A condition on the PC that can change the **Playback State**: another app focused, maximized, fullscreen or playing audio, or the display asleep.
+A condition on the PC that can change the **Playback State**: another app focused, maximized, fullscreen or playing audio, or the display asleep. A fullscreen window covers its whole monitor with no title bar; a maximized one keeps its title bar. Audio counts only as a real signal for about a second; silent sessions are ignored.
 
 **Trigger Action**:
 What a **Trigger** does when it fires: keep running, pause, stop, or turn the **LCD Off**. When several fire, the strongest wins, in that order.
 
 **App Rule**:
-A **Trigger Action** bound to a specific program while it is running or while it is focused; it takes precedence over the general **Triggers**.
+A **Trigger Action** bound to a specific program (an executable name) while it is running or while it is focused; it takes precedence over the general **Triggers**, and the strongest of several matching rules wins.
 _Avoid_: application rule, per-app setting
+
+**Debounce**:
+How long a change must hold before the player follows it (500 ms by default). A flicker, such as alt-tabbing past a maximized window, changes nothing.
