@@ -147,6 +147,7 @@ fn background_box(placement: &Placement, (fw, fh): (u32, u32)) -> (i64, i64, u32
 }
 
 /// Where video frames are cached and how they are made.
+#[derive(Clone)]
 pub struct VideoOptions {
     /// A configured ffmpeg; `None` searches PATH, then the Vendor App's copy.
     pub ffmpeg: Option<PathBuf>,

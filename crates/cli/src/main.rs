@@ -9,8 +9,9 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
-    default_cache_root, load_backdrop, Clock, DiagHub, FontBook, FrameTap, LiveSensors, Player,
-    Renderer, SystemClock, VideoOptions, DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
+    default_cache_root, load_backdrop, Clock, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals,
+    Player, Reconnect, Renderer, Settings, SettingsFile, SystemClock, VideoOptions, DEFAULT_FPS,
+    DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -30,6 +31,7 @@ Commands:
   themes                List the Vendor App's Themes that fit the LCD.
   play <theme> [--seconds N] [--tap DIR] [--tap-keep N] [--diag] [--library DIR]
                [--fps N] [--ffmpeg PATH] [--cache DIR] [--cache-limit-mb N]
+               [--settings FILE] [--no-signals] [--test-signals]
                         Play a Theme (name or id), with its clock widgets,
                         until Ctrl+C, or for N seconds and then LCD Off.
                         --tap writes every frame sent to DIR (Frame Tap),
@@ -40,6 +42,13 @@ Commands:
                         at --fps (default 30, up to 60), kept in --cache
                         (default %LOCALAPPDATA%\\AIOScreenLite\\cache) up to
                         --cache-limit-mb (default 2048), oldest-used evicted.
+                        The player follows the PC (another app focused,
+                        maximized, fullscreen or playing audio, display
+                        asleep, App Rules) as --settings says (default
+                        %APPDATA%\\AIOScreenLite\\settings.toml, applied live
+                        when saved); --no-signals ignores the PC.
+                        --test-signals lets `testwin --post-display` fake a
+                        display sleeping, for verification.
   diag                  Print the running player's state: Playback State,
                         frames, fps, widget texts, CPU and memory.
 
@@ -80,6 +89,9 @@ struct PlayOptions {
     ffmpeg: Option<PathBuf>,
     cache: Option<PathBuf>,
     cache_limit_mb: Option<u64>,
+    settings: Option<PathBuf>,
+    no_signals: bool,
+    test_signals: bool,
 }
 
 struct Args {
@@ -118,16 +130,27 @@ fn run(args: Args) -> Result<(), String> {
     let options = args.options;
     if args.dry_run {
         let (lcd, sent) = null::connect().map_err(|e| e.to_string())?;
-        let result = act(lcd, args.action, &options);
+        let reconnect: Reconnect<_> = Box::new(|| null::connect().map(|(lcd, _)| lcd));
+        let result = act(lcd, args.action, &options, Some(reconnect));
         eprintln!("dry run: {} bytes would have been written", sent.get());
         return result;
     }
+    let port = args.port.clone();
     let transport = SerialTransport::open(args.port.as_deref()).map_err(|e| e.to_string())?;
     let lcd = Lcd::connect(transport).map_err(|e| e.to_string())?;
-    act(lcd, args.action, &options)
+    // After an unplug the same port comes back: find it again by USB ID.
+    let reconnect: Reconnect<SerialTransport> = Box::new(move || {
+        Lcd::connect(SerialTransport::open(port.as_deref())?)
+    });
+    act(lcd, args.action, &options, Some(reconnect))
 }
 
-fn act<T: Transport>(mut lcd: Lcd<T>, action: Action, options: &PlayOptions) -> Result<(), String> {
+fn act<T: Transport + 'static>(
+    mut lcd: Lcd<T>,
+    action: Action,
+    options: &PlayOptions,
+    reconnect: Option<Reconnect<T>>,
+) -> Result<(), String> {
     let lcd_err = |e: aioscreen_lcd::LcdError| e.to_string();
     match action {
         Action::Info => {
@@ -167,7 +190,7 @@ fn act<T: Transport>(mut lcd: Lcd<T>, action: Action, options: &PlayOptions) -> 
                 );
             }
         }
-        Action::Play { theme, seconds } => play(lcd, &theme, seconds, options)?,
+        Action::Play { theme, seconds } => play(lcd, &theme, seconds, options, reconnect)?,
         Action::Diag => unreachable!("handled before connecting"),
         Action::Show {
             image,
@@ -204,11 +227,12 @@ fn library(custom: Option<&PathBuf>) -> Result<Library, String> {
         .map_err(str::to_owned)
 }
 
-fn play<T: Transport>(
+fn play<T: Transport + 'static>(
     lcd: Lcd<T>,
     name: &str,
     seconds: Option<u64>,
     options: &PlayOptions,
+    reconnect: Option<Reconnect<T>>,
 ) -> Result<(), String> {
     let err = |e: aioscreen_player::PlayerError| e.to_string();
     let library = library(options.library.as_ref())?;
@@ -235,14 +259,14 @@ fn play<T: Transport>(
             theme.label
         );
     }
-    let backdrop = load_backdrop(
-        theme,
-        &library,
-        frame_size,
-        lcd.info().max_frame_bytes(),
-        &video,
-    )
-    .map_err(err)?;
+    let max_bytes = lcd.info().max_frame_bytes();
+    let backdrop = load_backdrop(theme, &library, frame_size, max_bytes, &video).map_err(err)?;
+    // A Stop frees the Background; this brings it back (a built Frame Cache
+    // loads in a moment).
+    let loader = {
+        let (theme, library, video) = (theme.clone(), library.clone(), video.clone());
+        Box::new(move || load_backdrop(&theme, &library, frame_size, max_bytes, &video))
+    };
     let renderer = Renderer::new(theme, frame_size.0, &mut FontBook::system());
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
     let hub = options
@@ -261,7 +285,12 @@ fn play<T: Transport>(
         backdrop,
         LiveSensors::start(),
         SystemClock::new(),
-    );
+    )
+    .with_loader(loader);
+    if let Some(reconnect) = reconnect {
+        player = player.with_reconnect(reconnect);
+    }
+    player = follow_the_pc(player, options)?;
     if let Some(dir) = &options.tap {
         let keep = options.tap_keep.unwrap_or(FrameTap::DEFAULT_KEEP);
         let tap = FrameTap::create(dir, keep)
@@ -279,6 +308,29 @@ fn play<T: Transport>(
         })
         .map_err(err)?;
     player.lcd_off().map_err(err)
+}
+
+/// Settings from the file (the default one unless `--settings`), and the
+/// PC's signals, unless `--no-signals`.
+fn follow_the_pc<T: Transport, S: aioscreen_player::SensorSource>(
+    player: Player<T, S, SystemClock>,
+    options: &PlayOptions,
+) -> Result<Player<T, S, SystemClock>, String> {
+    let player = match options.settings.clone().or_else(Settings::default_path) {
+        Some(path) => player.with_settings_file(SettingsFile::new(path)),
+        None => player,
+    };
+    if options.no_signals {
+        return Ok(player.with_signals(NoSignals));
+    }
+    #[cfg(windows)]
+    {
+        match aioscreen_player::WatchedSignals::start(options.test_signals) {
+            Ok(signals) => return Ok(player.with_signals(signals)),
+            Err(why) => eprintln!("aioscreen: cannot watch the PC, staying Playing: {why}"),
+        }
+    }
+    Ok(player)
 }
 
 fn parse(raw: Vec<String>) -> Result<Args, String> {
@@ -319,6 +371,9 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
                     "--cache-limit-mb",
                 )?))
             }
+            "--settings" => options.settings = Some(value("--settings")?.into()),
+            "--no-signals" => options.no_signals = true,
+            "--test-signals" => options.test_signals = true,
             "--library" => options.library = Some(value("--library")?.into()),
             "--diag" => pipe_flag = pipe_flag.or(Some(DEFAULT_PIPE.to_owned())),
             "--diag-pipe" => pipe_flag = Some(value("--diag-pipe")?),
@@ -349,6 +404,9 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--ffmpeg", options.ffmpeg.is_some(), "play")?;
     only_for("--cache", options.cache.is_some(), "play")?;
     only_for("--cache-limit-mb", options.cache_limit_mb.is_some(), "play")?;
+    only_for("--settings", options.settings.is_some(), "play")?;
+    only_for("--no-signals", options.no_signals, "play")?;
+    only_for("--test-signals", options.test_signals, "play")?;
     if options.library.is_some() && command != "play" && command != "themes" {
         return Err("--library only applies to play and themes".into());
     }

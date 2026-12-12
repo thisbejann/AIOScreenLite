@@ -4,8 +4,9 @@
 //! The core seam is [`Player`]. It takes the LCD transport, the
 //! [`SensorSource`], the [`Clock`] and a [`Backdrop`] as injected pieces, so
 //! tests drive it with fakes ([`fake`]) and later tickets plug in real
-//! sensors (#4, [`LiveSensors`]), a video Frame Cache as a Backdrop ([`VideoBackdrop`]) and Playback States
-//! (#6) without reshaping it.
+//! sensors (#4, [`LiveSensors`]), a video Frame Cache as a Backdrop ([`VideoBackdrop`]), and Playback States
+//! with [`Signals`] and [`Settings`] (#6): the policy is a pure function,
+//! the player applies it.
 
 mod backdrop;
 mod clock;
@@ -16,11 +17,16 @@ pub mod fake;
 mod fonts;
 pub mod frame_cache;
 mod player;
+mod policy;
 mod render;
 mod sensors;
+mod settings;
+mod signals;
 mod state;
 mod tap;
 mod timefmt;
+#[cfg(windows)]
+mod winsignals;
 
 pub use backdrop::{
     load_backdrop, load_scene, Backdrop, StaticBackdrop, VideoBackdrop, VideoOptions,
@@ -34,7 +40,15 @@ pub use frame_cache::{
     default_cache_root, find_ffmpeg, CacheRequest, FrameCache, FrameCacheStore, FrameCacheWriter,
     DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
-pub use player::{Player, REFRESH};
+pub use player::{Loader, Player, Reconnect, BACKLIGHT, REFRESH};
+pub use policy::{decide, program_key, Debounce, Decision, PcState};
+pub use settings::{
+    AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers,
+    DEFAULT_DEBOUNCE_MS,
+};
+pub use signals::{Needs, NoSignals, Signals};
+#[cfg(windows)]
+pub use winsignals::{WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};
 pub use render::{widget_text, Renderer};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,

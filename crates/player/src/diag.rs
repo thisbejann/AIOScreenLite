@@ -21,6 +21,8 @@ struct Live {
     state: Option<PlaybackState>,
     reason: String,
     widgets: Vec<String>,
+    pc: String,
+    settings: String,
 }
 
 /// Shared between the player (writes, once per tick) and the pipe thread
@@ -58,6 +60,25 @@ impl DiagHub {
         live.widgets = widgets.to_vec();
     }
 
+    /// The Playback State when nothing was sent (LCD Off, or no LCD).
+    pub(crate) fn idle(&self, state: PlaybackState, reason: &str) {
+        let mut live = self.live.lock().unwrap();
+        live.state = Some(state);
+        reason.clone_into(&mut live.reason);
+    }
+
+    pub(crate) fn set_pc(&self, pc: &str) {
+        pc.clone_into(&mut self.live.lock().unwrap().pc);
+    }
+
+    pub(crate) fn set_settings(&self, note: &str) {
+        note.clone_into(&mut self.live.lock().unwrap().settings);
+    }
+
+    pub(crate) fn set_lcd(&self, note: &str) {
+        note.clone_into(&mut self.live.lock().unwrap().lcd);
+    }
+
     pub(crate) fn kept_alive(&self, state: PlaybackState, reason: &str) {
         self.keep_alives.fetch_add(1, Ordering::Relaxed);
         let mut live = self.live.lock().unwrap();
@@ -81,6 +102,8 @@ impl DiagHub {
             &live.state.map_or("starting", PlaybackState::name),
         );
         line(&mut out, "reason", &live.reason);
+        line(&mut out, "pc", &live.pc);
+        line(&mut out, "settings", &live.settings);
         line(&mut out, "theme", &live.theme);
         line(&mut out, "lcd", &live.lcd);
         line(&mut out, "frames_sent", &frames);
