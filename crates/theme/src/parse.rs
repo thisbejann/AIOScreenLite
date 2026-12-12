@@ -29,6 +29,7 @@ pub fn parse_theme(json: &str) -> Result<Theme, ThemeError> {
         height: size("deviceHeight")?,
         background: background(&root),
         widgets,
+        preview: text_of(&root, "preView").filter(|p| !p.is_empty()),
     })
 }
 
@@ -46,11 +47,15 @@ fn background(root: &Value) -> Background {
                 .map(str::to_owned)
         })
         .filter(|s| !s.is_empty());
-    let percent = |key: &str, default: f64| {
+    // Bounded: a Theme saying "width": 5000 would ask for a picture of
+    // billions of pixels. Four times the canvas is more zoom than the Vendor
+    // App's editor makes.
+    let percent = |key: &str, default: f64, min: f64| {
         config
             .and_then(|c| c.get(key))
             .and_then(Value::as_f64)
             .unwrap_or(default)
+            .clamp(min, MAX_PLACEMENT_PERCENT)
     };
     Background {
         media: src.map(|path| Media {
@@ -58,13 +63,17 @@ fn background(root: &Value) -> Background {
             path,
         }),
         placement: Placement {
-            x: percent("x", 0.0),
-            y: percent("y", 0.0),
-            width: percent("width", 100.0),
-            height: percent("height", 100.0),
+            x: percent("x", 0.0, -MAX_PLACEMENT_PERCENT),
+            y: percent("y", 0.0, -MAX_PLACEMENT_PERCENT),
+            width: percent("width", 100.0, 0.0),
+            height: percent("height", 100.0, 0.0),
         },
     }
 }
+
+/// The largest Background size (and offset) a Theme may give, in percent of
+/// the canvas.
+pub const MAX_PLACEMENT_PERCENT: f64 = 400.0;
 
 fn media_kind(path: &str) -> MediaKind {
     let lower = path.to_ascii_lowercase();

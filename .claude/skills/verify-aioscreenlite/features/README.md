@@ -17,4 +17,4 @@ Each feature file starts with an H1 and one paragraph of user-visible behaviour,
 - [Frame Tap and Diag](./frame-tap-and-diag.md): the LCD mirror and the player's own report, the base of every other check.
 - [Static Theme](./static-theme.md): one frame, then keep-alives; the cost floor.
 - [Triggers](./triggers.md): focused, maximized, fullscreen, audio and display-off states with real windows. Reacting arrives with #6.
-- [Tray and settings](./tray-and-settings.md): arrives with #7.
+- [Tray and settings](./tray-and-settings.md): the tray app's menu and settings window, through `ui.ps1`; install script with `-WhatIf`.

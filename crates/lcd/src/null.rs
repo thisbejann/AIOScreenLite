@@ -6,12 +6,12 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-use aioscreen_lcd::protocol::{encode_command, Command};
-use aioscreen_lcd::{Lcd, LcdError, Transport};
+use crate::protocol::{encode_command, Command};
+use crate::{Lcd, LcdError, Transport};
 
 const DEVICE_INFO: &str = r#"{"data":{"uid":"DRYRUN","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0"}}"#;
 
-struct NullTransport {
+pub struct NullTransport {
     reply: Option<Vec<u8>>,
     sent: Rc<Cell<usize>>,
 }
@@ -35,7 +35,7 @@ impl Transport for NullTransport {
 }
 
 /// An LCD that goes nowhere, and the count of bytes written to it.
-pub fn connect() -> Result<(Lcd<impl Transport>, Rc<Cell<usize>>), LcdError> {
+pub fn connect() -> Result<(Lcd<NullTransport>, Rc<Cell<usize>>), LcdError> {
     let sent = Rc::new(Cell::new(0));
     let transport = NullTransport {
         reply: Some(encode_command(

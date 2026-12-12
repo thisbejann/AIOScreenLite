@@ -35,7 +35,7 @@ A PR that changes what the user sees or what the LCD shows carries desktop and L
 
 ## Measuring
 
-`perf.ps1` runs the player for 60 s per scenario and prints a table of CPU (of the whole machine) and working set. The targets are about 1 % CPU and at most 50 MB. Paste the table into the PR.
+`perf.ps1` runs the player for 60 s per scenario and prints a table of CPU (of the whole machine) and working set. The targets are about 1 % CPU and at most 50 MB. Paste the table into the PR. `-TrayApp` measures the tray app as installed; `-SettingsWindow` measures what the settings window adds while open and returns when closed.
 
 ## Tests that guard the same things
 
@@ -43,7 +43,6 @@ A PR that changes what the user sees or what the LCD shows carries desktop and L
 
 ## Gotchas
 
-- Triggers arrive with #6. Until then the player ignores the PC and Diag reports `state=playing reason=no Triggers yet`; the scenarios still prove the harness creates the state, and `expected_state` in `crates/cli/tests/e2e.rs` is where assertions change.
 - A static Theme sends one frame and then only keep-alives, so its LCD GIF has one frame. That is the proof it costs nothing.
 - `display-off` blanks the real monitors. Run it only when nobody is at the PC, after asking.
 - Diag's `cpu_percent` is since the previous report; the first report covers the whole run.

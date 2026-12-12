@@ -1,17 +1,15 @@
 mod frame;
 mod interrupt;
-mod null;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use aioscreen_lcd::{Lcd, SerialTransport, Transport};
+use aioscreen_lcd::{null, Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
-    default_cache_root, load_backdrop, Clock, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals,
-    Player, Reconnect, Renderer, Settings, SettingsFile, SystemClock, VideoOptions, DEFAULT_FPS,
-    DEFAULT_LIMIT_BYTES, MAX_FPS,
+    default_cache_root, Clock, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player,
+    Reconnect, Scene, Settings, SettingsFile, SystemClock, VideoOptions, MAX_FPS,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -39,9 +37,10 @@ Commands:
                         --library reads Themes from DIR, not the Vendor App's.
                         A video Theme plays from a Frame Cache built once with
                         ffmpeg (--ffmpeg, else PATH, else the Vendor App's copy)
-                        at --fps (default 30, up to 60), kept in --cache
+                        at --fps (default: the settings' fps, 30), kept in --cache
                         (default %LOCALAPPDATA%\\AIOScreenLite\\cache) up to
-                        --cache-limit-mb (default 2048), oldest-used evicted.
+                        --cache-limit-mb (default: the settings', 2048), oldest-used
+                        evicted.
                         The player follows the PC (another app focused,
                         maximized, fullscreen or playing audio, display
                         asleep, App Rules) as --settings says (default
@@ -238,7 +237,14 @@ fn play<T: Transport + 'static>(
     let (w, h) = lcd.info().content_size();
     let themes = library.themes_for(w, h).map_err(|e| e.to_string())?;
     let theme = aioscreen_theme::find(&themes, name).map_err(|e| e.to_string())?;
-    let frame_size = lcd.info().frame_size();
+    // The settings file gives the defaults the flags override.
+    let saved = options
+        .settings
+        .clone()
+        .or_else(Settings::default_path)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| Settings::parse(&text).ok())
+        .unwrap_or_default();
     let cache_root = options
         .cache
         .clone()
@@ -249,8 +255,8 @@ fn play<T: Transport + 'static>(
         cache_root,
         cache_limit_bytes: options
             .cache_limit_mb
-            .map_or(DEFAULT_LIMIT_BYTES, |mb| mb * 1024 * 1024),
-        fps: options.fps.unwrap_or(DEFAULT_FPS),
+            .map_or(saved.cache_limit_bytes(), |mb| mb * 1024 * 1024),
+        fps: options.fps.unwrap_or(saved.fps),
     };
     if theme.background.media.as_ref().map(|m| m.kind) == Some(aioscreen_theme::MediaKind::Video) {
         println!(
@@ -258,15 +264,8 @@ fn play<T: Transport + 'static>(
             theme.label
         );
     }
-    let max_bytes = lcd.info().max_frame_bytes();
-    let backdrop = load_backdrop(theme, &library, frame_size, max_bytes, &video).map_err(err)?;
-    // A Stop frees the Background; this brings it back (a built Frame Cache
-    // loads in a moment).
-    let loader = {
-        let (theme, library, video) = (theme.clone(), library.clone(), video.clone());
-        Box::new(move || load_backdrop(&theme, &library, frame_size, max_bytes, &video))
-    };
-    let renderer = Renderer::new(theme, frame_size.0, &mut FontBook::system());
+    let scene =
+        Scene::open(theme, &library, lcd.info(), &video, &mut FontBook::system()).map_err(err)?;
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
     let hub = options
         .diag_pipe
@@ -280,12 +279,12 @@ fn play<T: Transport + 'static>(
         .transpose()?;
     let mut player = Player::new(
         lcd,
-        renderer,
-        backdrop,
+        scene.renderer,
+        scene.backdrop,
         LiveSensors::start(),
         SystemClock::new(),
     )
-    .with_loader(loader);
+    .with_loader(scene.loader);
     if let Some(reconnect) = reconnect {
         player = player.with_reconnect(reconnect);
     }

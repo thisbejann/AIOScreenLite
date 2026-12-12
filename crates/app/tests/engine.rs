@@ -1,0 +1,169 @@
+//! Integration: the tray app's engine, the player thread the tray and the
+//! settings window talk to, on a made-up LCD with the fixture Themes.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use aioscreen_lcd::null;
+use aioscreen_player::PlaybackState;
+use aioscreen_theme::Library;
+use aioscreenlite::engine::{Engine, Options, Status};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures")
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "aioscreenlite-engine-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn start(name: &str, settings: &str) -> Engine {
+    let dir = scratch(name);
+    std::fs::write(dir.join("settings.toml"), settings).unwrap();
+    let options = Options {
+        library: Library::new(fixtures().join("library")),
+        settings_path: dir.join("settings.toml"),
+        cache_root: dir.join("cache"),
+        ffmpeg: None,
+        tap: None,
+        diag_pipe: None,
+        test_signals: false,
+    };
+    Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {})
+}
+
+fn wait_for(engine: &Engine, within: Duration, done: impl Fn(&Status) -> bool) -> Status {
+    let deadline = Instant::now() + within;
+    loop {
+        let status = engine.status();
+        if done(&status) || Instant::now() > deadline {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Every Trigger kept, so nothing on the test machine pauses the player.
+const KEEP_ALL: &str = r#"
+theme = "1796304118000_77aM"
+[triggers]
+focused = "keep"
+maximized = "keep"
+fullscreen = "keep"
+audio = "keep"
+display_asleep = "keep"
+"#;
+
+#[test]
+fn the_trays_pause_shows_as_soon_as_the_player_pauses() {
+    let engine = start("pause-now", KEEP_ALL);
+    let playing = wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    assert_eq!(playing.state, Some(PlaybackState::Playing), "{playing:?}");
+    // Let the player settle into its idle wait (a second between ticks).
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(engine.toggle_hold());
+    // The player wakes on the command and ticks at once; its state is shown
+    // right after that tick, not after the next wait.
+    let paused = wait_for(&engine, Duration::from_millis(400), |s| {
+        s.state == Some(PlaybackState::Paused)
+    });
+    assert_eq!(paused.state, Some(PlaybackState::Paused), "{paused:?}");
+    assert_eq!(paused.reason, "tray -> pause");
+    engine.quit();
+}
+
+#[test]
+fn a_quick_second_click_resumes_instead_of_pausing_twice() {
+    let engine = start("double-click", KEEP_ALL);
+    wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    assert!(engine.toggle_hold(), "the first click pauses");
+    assert!(engine.status().held, "the menu says Resume at once");
+    assert!(!engine.toggle_hold(), "the second click resumes");
+    assert!(!engine.status().held);
+    std::thread::sleep(Duration::from_millis(1500));
+    let status = engine.status();
+    assert_eq!(status.state, Some(PlaybackState::Playing), "{status:?}");
+    assert!(!status.reason.starts_with("tray"), "{status:?}");
+    engine.quit();
+}
+
+/// A stand-in ffmpeg that takes seconds and makes nothing, as a long video's
+/// first Frame Cache build does (then fails, which leaves the old Scene).
+fn slow_ffmpeg(dir: &Path) -> PathBuf {
+    let bat = dir.join("slow-ffmpeg.bat");
+    std::fs::write(&bat, "@ping -n 5 127.0.0.1 >nul\r\n@exit /b 1\r\n").unwrap();
+    bat
+}
+
+/// The fixture Themes, plus a made-up file for the video Theme's Background
+/// (only hashed: the stand-in ffmpeg never reads it).
+fn video_library(dir: &Path) -> Library {
+    let root = dir.join("library");
+    for sub in ["themes", "media/image"] {
+        let from = fixtures().join("library").join(sub);
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), root.join(sub).join(entry.file_name())).unwrap();
+        }
+    }
+    let video = root.join("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+    std::fs::write(video, b"not really a video").unwrap();
+    Library::new(root)
+}
+
+#[test]
+fn the_player_answers_while_a_frame_cache_builds() {
+    let dir = scratch("building");
+    let settings = dir.join("settings.toml");
+    std::fs::write(&settings, KEEP_ALL).unwrap();
+    let options = Options {
+        library: video_library(&dir),
+        settings_path: settings.clone(),
+        cache_root: dir.join("cache"),
+        ffmpeg: Some(slow_ffmpeg(&dir)),
+        tap: None,
+        diag_pipe: None,
+        test_signals: false,
+    };
+    let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
+    wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    // Pick the video Theme: its Frame Cache takes the stand-in seconds.
+    let video = KEEP_ALL.replace("1796304118000_77aM", "1780640224000_ONCE");
+    std::fs::write(&settings, video).unwrap();
+    engine.send(aioscreenlite::engine::Command::SettingsSaved);
+    let building = wait_for(&engine, Duration::from_secs(3), |s| {
+        s.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Preparing"))
+    });
+    assert!(building.note.is_some(), "{building:?}");
+    // Mid-build, the tray's Pause still reaches the LCD at once.
+    std::thread::sleep(Duration::from_millis(300));
+    engine.toggle_hold();
+    let paused = wait_for(&engine, Duration::from_millis(800), |s| {
+        s.state == Some(PlaybackState::Paused)
+    });
+    assert_eq!(paused.state, Some(PlaybackState::Paused), "{paused:?}");
+    // And Quit turns the LCD off without waiting for the build.
+    let began = Instant::now();
+    engine.quit();
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "quit took {:?}",
+        began.elapsed()
+    );
+}

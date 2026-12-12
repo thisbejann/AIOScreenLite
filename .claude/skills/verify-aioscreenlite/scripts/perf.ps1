@@ -2,6 +2,12 @@
 Measures the player's CPU and memory over a window and prints a table to paste into a PR or the README.
 
   perf.ps1 [-Seconds 60] [-StaticTheme <name>] [-VideoTheme <name>] [-Library <dir>]
+  perf.ps1 -TrayApp [-Seconds 60] -StaticTheme <name> -VideoTheme <name>
+        the tray app (aioscreenlite.exe), as installed: Playing static, Playing video, Paused
+  perf.ps1 -SettingsWindow [-Seconds 20]
+        the tray app's private memory and working set before the settings window opens, while it
+        is open, and after it is closed, twice (opened through the --test-ui hook, closed with
+        WM_CLOSE: no UI Automation in the measured process)
 
 Always the real process, measured from outside (Get-Process once a second), on a made-up LCD so
 no hardware is touched. CPU% is of the whole machine: CPU seconds / wall seconds / logical processors.
@@ -9,11 +15,12 @@ Paused, Stopped and LCD Off rows pin the state with an App Rule on a window this
 (testwin.exe running), so they hold whatever else the PC is doing. 'no signals' is Playing with the
 watchers off, to show what watching the PC costs. Writes artifacts/verification/<date>/perf.md.
 #>
-param([int]$Seconds = 60, [string]$StaticTheme, [string]$VideoTheme, [string]$Library)
+param([int]$Seconds = 60, [string]$StaticTheme, [string]$VideoTheme, [string]$Library, [switch]$TrayApp, [switch]$SettingsWindow)
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $exe = Join-Path $RepoRoot 'target\release\aioscreen.exe'
-if (-not (Test-Path $exe)) { Push-Location $RepoRoot; try { & cargo build --release --locked -p aioscreen | Out-Null } finally { Pop-Location } }
+$app = Join-Path $RepoRoot 'target\release\aioscreenlite.exe'
+if (-not (Test-Path $exe) -or -not (Test-Path $app)) { Push-Location $RepoRoot; try { & cargo build --release --locked -p aioscreen -p aioscreenlite | Out-Null } finally { Pop-Location } }
 $cpus = [Environment]::ProcessorCount
 $libArgs = @(if ($Library) { '--library'; (Resolve-Path $Library).Path })
 $cacheArgs = @('--cache', (Join-Path $env:TEMP 'aioscreen-perf-cache'))
@@ -52,6 +59,102 @@ function Measure-Play([string]$theme, [string]$action, [switch]$NoSignals) {
         if ($holder) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     }
     [pscustomobject]@{ Cpu = $cpu; Mean = ($ws | Measure-Object -Average).Average / 1MB; Max = ($ws | Measure-Object -Maximum).Maximum / 1MB }
+}
+
+function Theme-Id([string]$name) {
+    $line = & $exe themes --dry-run @libArgs 2>$null | Where-Object { $_ -match "^\s{2}$([regex]::Escape($name))\s" } | Select-Object -First 1
+    if (-not $line) { throw "no Theme '$name'" }
+    ($line -replace '^.*\((.+)\)\s*$', '$1')
+}
+
+# The tray app on a made-up LCD, with its own settings file; waits for its first frame.
+function Start-App([string]$settingsText, [string[]]$extra = @()) {
+    $file = Join-Path $env:TEMP "aioscreen-perf-app-$PID.toml"
+    $settingsText | Set-Content $file
+    $pipe = "aioscreen-perf-$PID"
+    $p = Start-Process -FilePath $app -ArgumentList (@('--dry-run', '--settings', "`"$file`"", '--diag-pipe', $pipe) + $libArgs + $cacheArgs + $extra) -PassThru
+    $deadline = (Get-Date).AddSeconds(600)   # a first Frame Cache build takes a while
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        if ($p.HasExited) { throw 'the tray app exited during startup' }
+        $d = Get-Diag $exe $pipe
+        if ($d -and [int]$d.frames_sent -ge 1) { return $p }
+    }
+    throw 'the tray app sent no frame'
+}
+
+function Sample($p, [int]$secs) {
+    $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds; $t0 = Get-Date; $ws = @()
+    for ($i = 0; $i -lt $secs; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); if ($p.HasExited) { throw 'the tray app exited early' }; $ws += $p.WorkingSet64 }
+    [pscustomobject]@{ Cpu = ($p.TotalProcessorTime.TotalSeconds - $cpu0) / ((Get-Date) - $t0).TotalSeconds / $cpus * 100; Mean = ($ws | Measure-Object -Average).Average / 1MB; Max = ($ws | Measure-Object -Maximum).Maximum / 1MB }
+}
+
+if ($SettingsWindow) {
+    # Opened and closed by window messages only (the --test-ui hook, then WM_CLOSE), so no UI
+    # Automation client loads its provider into the app and inflates what is measured.
+    if (-not ('AioPerf.Native' -as [type])) {
+        Add-Type -Namespace AioPerf -Name Native -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+'@
+    }
+    function Find([string]$title) { [AioPerf.Native]::FindWindowW([NullString]::Value, $title) }
+    function Measure-Memory($p, [int]$secs) {
+        $ws = @(); $priv = @()
+        for ($i = 0; $i -lt $secs; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); $ws += $p.WorkingSet64; $priv += $p.PrivateMemorySize64 }
+        [pscustomobject]@{ Ws = ($ws | Measure-Object -Average).Average / 1MB; Private = ($priv | Measure-Object -Average).Average / 1MB }
+    }
+    $p = Start-App "debounce_ms = 500`n" @('--test-ui')
+    $rows = @()
+    try {
+        Start-Sleep -Seconds 5
+        $rows += , @('Before the settings window opens', (Measure-Memory $p $Seconds))
+        foreach ($round in 1, 2) {
+            [AioPerf.Native]::PostMessageW((Find 'AIOScreenLite test hook'), 0x8002, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            for ($i = 0; $i -lt 80 -and (Find 'AIOScreenLite settings') -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250 }
+            if ((Find 'AIOScreenLite settings') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
+            Start-Sleep -Seconds 3
+            $rows += , @("Settings window open ($round)", (Measure-Memory $p $Seconds))
+            [AioPerf.Native]::PostMessageW((Find 'AIOScreenLite settings'), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            Start-Sleep -Seconds 3
+            $rows += , @("After it is closed ($round)", (Measure-Memory $p $Seconds))
+        }
+    } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    $t = @('| Tray app | Private memory | Working set |', '| --- | --- | --- |')
+    foreach ($r in $rows) { $t += '| {0} | {1:N1} MB | {2:N1} MB |' -f $r[0], $r[1].Private, $r[1].Ws }
+    $base, $open, $closed = $rows[0][1], $rows[1][1], $rows[2][1]
+    $t += ''
+    $t += 'Open, the window adds {0:N1} MB of private memory ({1:N1} MB of working set); closing it returns {2:N1} MB of private memory ({3:N1} MB of working set).' -f ($open.Private - $base.Private), ($open.Ws - $base.Ws), ($open.Private - $closed.Private), ($open.Ws - $closed.Ws)
+    $table = ($t -join "`n") + "`n`n$Seconds s per row, commit $((& git -C $RepoRoot rev-parse --short HEAD).Trim()), release build, fake LCD."
+    $dir = Join-Path $RepoRoot "artifacts\verification\$(Get-Date -Format yyyy-MM-dd)"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $table | Tee-Object (Join-Path $dir 'perf-settings-window.md')
+    return
+}
+
+if ($TrayApp) {
+    if (-not $StaticTheme -or -not $VideoTheme) { throw '-TrayApp needs -StaticTheme and -VideoTheme' }
+    $testwin = Join-Path (Split-Path $exe) 'testwin.exe'
+    $quiet = "[triggers]`nfocused = `"keep`"`nmaximized = `"keep`"`nfullscreen = `"keep`"`naudio = `"keep`"`ndisplay_asleep = `"keep`"`n"
+    $rule = "[[app_rule]]`nprogram = `"testwin.exe`"`nwhen = `"running`"`naction = `"pause`"`n"
+    $t = @("| Scenario (tray app) | CPU (of $cpus threads) | Working set, mean | Working set, max |", '| --- | --- | --- | --- |')
+    foreach ($row in @(
+            @("Playing static (`"$StaticTheme`")", $StaticTheme, $false),
+            @("Playing video (`"$VideoTheme`", 30 fps)", $VideoTheme, $false),
+            @("Paused (`"$VideoTheme`")", $VideoTheme, $true))) {
+        $holder = $null
+        if ($row[2]) { $holder = Start-Process -FilePath $testwin -ArgumentList @('--mode', 'normal', '--seconds', ($Seconds + 120)) -PassThru -WindowStyle Minimized }
+        $p = Start-App ("theme = `"$(Theme-Id $row[1])`"`n" + $quiet + $(if ($row[2]) { $rule } else { '' }))
+        try { Start-Sleep -Seconds 3; $m = Sample $p $Seconds }
+        finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; if ($holder) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue } }
+        $t += "| $($row[0]) | {0:N2} % | {1:N1} MB | {2:N1} MB |" -f $m.Cpu, $m.Mean, $m.Max
+    }
+    $t += "| Vendor App (LOVINGCOOL MONITOR), static image, from #1 | 6.8 % | 520 MB | - |"
+    $table = ($t -join "`n") + "`n`n$Seconds s per row, commit $((& git -C $RepoRoot rev-parse --short HEAD).Trim()), release build, fake LCD (the real one adds the serial writes)."
+    $dir = Join-Path $RepoRoot "artifacts\verification\$(Get-Date -Format yyyy-MM-dd)"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $table | Tee-Object (Join-Path $dir 'perf-tray-app.md')
+    return
 }
 
 $rows = @("| Scenario | CPU (of $cpus threads) | Working set, mean | Working set, max |", '| --- | --- | --- | --- |')

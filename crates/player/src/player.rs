@@ -4,7 +4,7 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, LcdError, Transport};
 use image::RgbImage;
 
-use crate::policy::{decide, program_key, Debounce};
+use crate::policy::{decide, program_key, Debounce, Decision};
 use crate::settings::{Reload, RuleWhen, Settings, SettingsFile, TriggerAction};
 use crate::{
     encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, Needs, NoSignals, PlaybackState,
@@ -23,9 +23,6 @@ const SETTINGS_EVERY: Duration = Duration::from_secs(1);
 
 /// A lost LCD is tried again this often.
 const RECONNECT_EVERY: Duration = Duration::from_secs(1);
-
-/// The backlight level the player turns the LCD back on to.
-pub const BACKLIGHT: u8 = 100;
 
 /// Loads the Background again after a Stop freed it.
 pub type Loader = Box<dyn FnMut() -> Result<Box<dyn Backdrop>, PlayerError>>;
@@ -83,6 +80,13 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     frozen_at: Option<Duration>,
     /// Time spent frozen, taken off the Background's clock on resume.
     frozen_total: Duration,
+    /// A Trigger Action the user asked for (the tray's Pause): it fires like
+    /// a Trigger that is always on.
+    hold: Option<TriggerAction>,
+    /// The next decision skips the debounce: the user asked for it.
+    urgent: bool,
+    /// Whether this LCD has been given the settings' brightness yet.
+    backlight_set: bool,
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
@@ -120,6 +124,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             reason: "no Trigger fired".to_owned(),
             frozen_at: None,
             frozen_total: Duration::ZERO,
+            hold: None,
+            urgent: false,
+            backlight_set: false,
         }
     }
 
@@ -170,6 +177,55 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         self.mode
     }
 
+    /// Why the player is in its Playback State, as Diag says it.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Holds the player at `action` at least (the tray's Pause is
+    /// `Some(Pause)`), or lets the Triggers alone decide again with `None`.
+    /// The next tick follows it without waiting out the debounce.
+    pub fn set_hold(&mut self, hold: Option<TriggerAction>) {
+        if self.hold != hold {
+            self.hold = hold;
+            self.urgent = true;
+        }
+    }
+
+    pub fn hold(&self) -> Option<TriggerAction> {
+        self.hold
+    }
+
+    /// Plays another Theme from the next tick on, in the same Playback State.
+    pub fn set_scene(
+        &mut self,
+        renderer: Renderer,
+        backdrop: Box<dyn Backdrop>,
+        loader: Option<Loader>,
+    ) {
+        let now = self.since_start();
+        self.renderer = renderer;
+        self.backdrop = backdrop;
+        self.loader = loader;
+        self.unloaded = false;
+        self.shown = None;
+        self.texts = None;
+        if self.mode == PlaybackState::Stopped {
+            self.unload(now);
+        }
+    }
+
+    /// Reads the settings file on the next tick instead of within a second:
+    /// the settings window just saved it.
+    pub fn reload_settings_soon(&mut self) {
+        self.settings_checked = None;
+    }
+
+    /// The settings in force: the file's last good save, or the defaults.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
     fn configure_signals(&mut self) {
         let triggers = &self.settings.triggers;
         let mut programs: Vec<String> = self
@@ -199,7 +255,13 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         match file.poll() {
             Reload::Unchanged => {}
             Reload::Loaded(settings) => {
+                let brightness = settings.brightness;
+                let changed = brightness != self.settings.brightness;
                 self.settings = settings;
+                if changed && self.mode != PlaybackState::LcdOff {
+                    // A failure here is a lost LCD; reacquiring sets the level.
+                    let _ = self.with_lcd(|lcd| lcd.set_backlight(brightness));
+                }
                 self.configure_signals();
                 if let Some(diag) = &self.diag {
                     diag.set_settings("ok");
@@ -264,11 +326,17 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 if self.mode == PlaybackState::LcdOff {
                     self.with_lcd(Lcd::lcd_off)?;
                 } else {
-                    self.with_lcd(|lcd| lcd.set_backlight(BACKLIGHT))?;
+                    self.restore_backlight()?;
                 }
             }
             Err(_) => self.retry_at = now + RECONNECT_EVERY,
         }
+        Ok(())
+    }
+
+    fn restore_backlight(&mut self) -> Result<(), PlayerError> {
+        let level = self.settings.brightness;
+        self.with_lcd(|lcd| lcd.set_backlight(level))?;
         Ok(())
     }
 
@@ -282,7 +350,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     fn enter(&mut self, target: PlaybackState, now: Duration) -> Result<(), PlayerError> {
         let from = self.mode;
         if from == PlaybackState::LcdOff && target != PlaybackState::LcdOff {
-            self.with_lcd(|lcd| lcd.set_backlight(BACKLIGHT))?;
+            self.restore_backlight()?;
             self.shown = None;
         }
         if target == PlaybackState::Playing {
@@ -349,11 +417,26 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         let now = self.since_start();
         self.reload_settings(now);
         self.reacquire(now)?;
+        // The LCD keeps whatever level it was last given: set ours once.
+        if !self.backlight_set && self.lcd.is_some() && self.mode != PlaybackState::LcdOff {
+            self.restore_backlight()?;
+            self.backlight_set = true;
+        }
 
         let pc = self.signals.state();
-        let decision = decide(&self.settings, &pc);
+        let mut decision = decide(&self.settings, &pc);
+        if let Some(hold) = self.hold.filter(|hold| *hold > decision.action) {
+            decision = Decision {
+                action: hold,
+                reason: format!("tray -> {}", hold.name()),
+            };
+        }
         let debounce = self.settings.debounce();
-        let target = self.debounce.step(decision.state(), now, debounce);
+        let target = if std::mem::take(&mut self.urgent) {
+            self.debounce.force(decision.state())
+        } else {
+            self.debounce.step(decision.state(), now, debounce)
+        };
         if target == decision.state() {
             self.reason = decision.reason;
         }
@@ -434,15 +517,28 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// tick, with the clock.
     pub fn run(&mut self, mut keep_going: impl FnMut(&C) -> bool) -> Result<(), PlayerError> {
         while keep_going(&self.clock) {
-            let began = self.clock.monotonic();
-            let wait = self.tick()?;
-            // Encoding and sending take time; do not add it to the interval.
-            let spent = self.clock.monotonic().saturating_sub(began);
-            let wait = wait.saturating_sub(spent);
-            // Real signals sleep until the PC changes; scripted ones do not.
-            if !self.signals.wait(wait) {
-                self.clock.sleep(wait);
-            }
+            self.step()?;
+        }
+        Ok(())
+    }
+
+    /// One tick, then the wait it asks for (cut short when the PC changes).
+    pub fn step(&mut self) -> Result<(), PlayerError> {
+        self.step_then(|_| {})
+    }
+
+    /// [`Player::step`], calling `after_tick` between the tick and the wait,
+    /// so whoever shows the player's state shows it as soon as it changes.
+    pub fn step_then(&mut self, after_tick: impl FnOnce(&Self)) -> Result<(), PlayerError> {
+        let began = self.clock.monotonic();
+        let wait = self.tick()?;
+        after_tick(self);
+        // Encoding and sending take time; do not add it to the interval.
+        let spent = self.clock.monotonic().saturating_sub(began);
+        let wait = wait.saturating_sub(spent);
+        // Real signals sleep until the PC changes; scripted ones do not.
+        if !self.signals.wait(wait) {
+            self.clock.sleep(wait);
         }
         Ok(())
     }

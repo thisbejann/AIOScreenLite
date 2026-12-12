@@ -12,7 +12,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use parse::parse_theme;
+pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
 #[derive(Debug)]
 pub enum ThemeError {
@@ -148,6 +148,9 @@ pub struct Theme {
     pub height: u32,
     pub background: Background,
     pub widgets: Vec<Widget>,
+    /// The picture the Vendor App saved of the Theme (`preView`), relative
+    /// to the library like media paths.
+    pub preview: Option<String>,
 }
 
 /// The Vendor App's data folder, `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL`.

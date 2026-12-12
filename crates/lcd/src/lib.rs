@@ -2,6 +2,7 @@
 //! frames, backlight. The protocol is written up in `docs/protocol.md`.
 
 pub mod fake;
+pub mod null;
 pub mod protocol;
 mod transport;
 
@@ -147,6 +148,9 @@ impl DeviceInfo {
 const SETTLE_BEFORE_CLEAR: Duration = Duration::from_millis(500);
 const SETTLE_AFTER_CLEAR: Duration = Duration::from_millis(200);
 const SETTLE_BEFORE_SCREEN_OFF: Duration = Duration::from_millis(500);
+/// Live Mode lapses when the LCD hears nothing for this long (the Vendor App
+/// keeps it alive every 1.5 s); a frame after a longer gap enters it again.
+pub const LIVE_LAPSES_AFTER: Duration = Duration::from_millis(1500);
 /// The Vendor App gives up on a reply after 3 s.
 const REPLY_IDLE_READS: u32 = 30;
 
@@ -155,6 +159,8 @@ pub struct Lcd<T: Transport> {
     transport: T,
     info: DeviceInfo,
     live: bool,
+    /// When anything was last written, to tell whether Live Mode lapsed.
+    last_write: Option<std::time::Instant>,
 }
 
 impl<T: Transport> Lcd<T> {
@@ -171,6 +177,7 @@ impl<T: Transport> Lcd<T> {
             transport,
             info,
             live: false,
+            last_write: None,
         })
     }
 
@@ -186,7 +193,12 @@ impl<T: Transport> Lcd<T> {
 
     /// Sends one JPEG in Live Mode, entering Live Mode first if needed.
     pub fn send_frame(&mut self, jpeg: &[u8]) -> Result<(), LcdError> {
-        if !self.live {
+        // A long gap (a Frame Cache built on a stalled thread, a slow disk)
+        // may have let Live Mode lapse: enter it again before the frame.
+        let lapsed = self
+            .last_write
+            .is_some_and(|at| at.elapsed() > LIVE_LAPSES_AFTER);
+        if !self.live || lapsed {
             self.send(Command::Live, &[])?;
             self.live = true;
         }
@@ -195,6 +207,7 @@ impl<T: Transport> Lcd<T> {
         } else {
             self.transport.write_all(jpeg)?;
         }
+        self.last_write = Some(std::time::Instant::now());
         Ok(())
     }
 
@@ -215,6 +228,7 @@ impl<T: Transport> Lcd<T> {
     pub fn end_stream(&mut self) -> Result<(), LcdError> {
         self.live = false;
         self.transport.write_all(&protocol::END_OF_STREAM)?;
+        self.last_write = Some(std::time::Instant::now());
         Ok(())
     }
 
@@ -226,6 +240,7 @@ impl<T: Transport> Lcd<T> {
     fn send(&mut self, command: Command, payload: &[u8]) -> Result<(), LcdError> {
         self.transport
             .write_all(&protocol::encode_command(command, payload))?;
+        self.last_write = Some(std::time::Instant::now());
         Ok(())
     }
 }

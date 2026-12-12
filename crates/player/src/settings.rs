@@ -83,12 +83,24 @@ pub struct AppRule {
 }
 
 pub const DEFAULT_DEBOUNCE_MS: u64 = 500;
+pub const DEFAULT_BRIGHTNESS: u8 = 100;
+pub const DEFAULT_CACHE_LIMIT_MB: u64 = 2048;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// The Theme the tray app plays (its id); `None` means the first that fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// A change must hold this long before the player follows it.
     pub debounce_ms: u64,
+    /// Video Backgrounds play at this rate, 1 to 60. Applies when the Theme
+    /// next loads (the tray app reloads it at once).
+    pub fps: u32,
+    /// LCD backlight level, 0 to 100. Applies live.
+    pub brightness: u8,
+    /// Frame Caches together stay under this, oldest-used evicted first.
+    pub cache_limit_mb: u64,
     pub triggers: Triggers,
     #[serde(rename = "app_rule")]
     pub app_rules: Vec<AppRule>,
@@ -97,7 +109,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            theme: None,
             debounce_ms: DEFAULT_DEBOUNCE_MS,
+            fps: crate::DEFAULT_FPS,
+            brightness: DEFAULT_BRIGHTNESS,
+            cache_limit_mb: DEFAULT_CACHE_LIMIT_MB,
             triggers: Triggers::default(),
             app_rules: Vec::new(),
         }
@@ -106,7 +122,36 @@ impl Default for Settings {
 
 impl Settings {
     pub fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+        let settings: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        if !(1..=crate::MAX_FPS).contains(&settings.fps) {
+            return Err(format!(
+                "fps is 1 to {}, not {}",
+                crate::MAX_FPS,
+                settings.fps
+            ));
+        }
+        if settings.brightness > 100 {
+            return Err(format!(
+                "brightness is 0 to 100, not {}",
+                settings.brightness
+            ));
+        }
+        Ok(settings)
+    }
+
+    /// Writes the file whole, through a temporary file renamed over it, so
+    /// the player never reads half a save.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let temp = path.with_extension("toml.saving");
+        fs::write(&temp, self.to_toml())?;
+        fs::rename(&temp, path)
+    }
+
+    pub fn cache_limit_bytes(&self) -> u64 {
+        self.cache_limit_mb.saturating_mul(1024 * 1024)
     }
 
     pub fn to_toml(&self) -> String {

@@ -67,6 +67,11 @@ impl DiagHub {
         reason.clone_into(&mut live.reason);
     }
 
+    /// The Theme now playing, after a switch.
+    pub fn set_theme(&self, label: &str) {
+        label.clone_into(&mut self.live.lock().unwrap().theme);
+    }
+
     pub(crate) fn set_pc(&self, pc: &str) {
         pc.clone_into(&mut self.live.lock().unwrap().pc);
     }
@@ -186,6 +191,92 @@ mod windows {
             user: *mut u64,
         ) -> i32;
         fn K32GetProcessMemoryInfo(process: Handle, counters: *mut MemoryCounters, cb: u32) -> i32;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: Handle, access: u32, token: *mut isize) -> i32;
+        fn GetTokenInformation(
+            token: isize,
+            class: u32,
+            info: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+        fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl: *const u16,
+            revision: u32,
+            descriptor: *mut *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit: i32,
+    }
+
+    /// Who may open the pipe: this user (the verification tools run as them,
+    /// unelevated), SYSTEM and Administrators. Nobody else, so another
+    /// account cannot read the report or add a pipe instance of its own.
+    fn owner_only() -> std::io::Result<SecurityAttributes> {
+        const TOKEN_QUERY: u32 = 0x8;
+        const TOKEN_USER: u32 = 1;
+        let fail = std::io::Error::last_os_error;
+        // SAFETY: each buffer is sized by the call before it; every handle
+        // and allocation is released on every path.
+        unsafe {
+            let mut token = 0isize;
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(fail());
+            }
+            let mut buf = vec![0u64; 64];
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TOKEN_USER,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut len,
+            );
+            CloseHandle(token);
+            if ok == 0 {
+                return Err(fail());
+            }
+            // TOKEN_USER starts with the SID's pointer.
+            let sid = *(buf.as_ptr() as *const *mut c_void);
+            let mut text = std::ptr::null_mut();
+            if ConvertSidToStringSidW(sid, &mut text) == 0 {
+                return Err(fail());
+            }
+            let user_len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let user = String::from_utf16_lossy(std::slice::from_raw_parts(text, user_len));
+            LocalFree(text.cast());
+            let sddl: Vec<u16> = format!("D:P(A;;GA;;;{user})(A;;GA;;;SY)(A;;GA;;;BA)")
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            let mut descriptor = std::ptr::null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            ) == 0
+            {
+                return Err(fail());
+            }
+            // Kept for the life of the process: every instance uses it.
+            Ok(SecurityAttributes {
+                length: std::mem::size_of::<SecurityAttributes>() as u32,
+                descriptor,
+                inherit: 0,
+            })
+        }
     }
 
     #[repr(C)]
@@ -224,21 +315,26 @@ mod windows {
             .chain([0])
             .collect();
         // Create the first instance now, so the pipe exists when we return
-        // and a bad name fails here.
-        let first = create(&wide)? as usize;
+        // and a bad name fails here. It must be the first instance of that
+        // name: if another program made the pipe first, it would answer for
+        // us, so that is an error, not something to join.
+        let security = owner_only()?;
+        let first = create(&wide, &security, true)? as usize;
+        let descriptor = security.descriptor as usize;
         std::thread::Builder::new()
             .name("diag".into())
             .spawn(move || {
                 let cpus = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
                 let mut last = (Instant::now(), cpu_time(), 0.0f64);
-                let mut pipe = Some(first);
+                let security = SecurityAttributes {
+                    length: std::mem::size_of::<SecurityAttributes>() as u32,
+                    descriptor: descriptor as *mut c_void,
+                    inherit: 0,
+                };
+                let mut next = Some(first as Handle);
                 loop {
-                    let handle = match pipe.take() {
-                        Some(h) => h as Handle,
-                        None => match create(&wide) {
-                            Ok(h) => h,
-                            Err(_) => return,
-                        },
+                    let Some(handle) = next.take() else {
+                        return;
                     };
                     // SAFETY: `handle` is a pipe we created.
                     unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
@@ -259,6 +355,9 @@ mod windows {
                     };
                     last = (now, cpu, frames as f64);
                     let text = hub.report(&usage);
+                    // The next instance exists before this one closes, so
+                    // the name is never free for another program to take.
+                    next = create(&wide, &security, false).ok();
                     // SAFETY: File takes ownership of the handle and closes it.
                     let mut file = unsafe { File::from_raw_handle(handle) };
                     let _ = file.write_all(text.as_bytes());
@@ -278,22 +377,29 @@ mod windows {
         file.as_raw_handle()
     }
 
-    fn create(wide: &[u16]) -> std::io::Result<Handle> {
+    fn create(wide: &[u16], security: &SecurityAttributes, first: bool) -> std::io::Result<Handle> {
         const OUTBOUND: u32 = 2;
+        const FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
         const BYTE_WAIT: u32 = 0;
         // Local clients only: the report names the Theme and widget texts.
         const REJECT_REMOTE_CLIENTS: u32 = 0x8;
-        // SAFETY: `wide` is NUL-terminated.
+        let open_mode = if first {
+            OUTBOUND | FIRST_PIPE_INSTANCE
+        } else {
+            OUTBOUND
+        };
+        // SAFETY: `wide` is NUL-terminated; `security` outlives the call.
         let handle = unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
-                OUTBOUND,
+                open_mode,
                 BYTE_WAIT | REJECT_REMOTE_CLIENTS,
-                1,
+                // The one being answered and the next, waiting.
+                2,
                 8192,
                 0,
                 0,
-                std::ptr::null_mut(),
+                (security as *const SecurityAttributes).cast_mut().cast(),
             )
         };
         if handle == INVALID {

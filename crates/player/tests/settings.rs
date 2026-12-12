@@ -146,6 +146,31 @@ fn saving_the_file_changes_a_running_player_without_a_restart() {
 }
 
 #[test]
+fn the_tray_apps_settings_have_their_documented_defaults_and_limits() {
+    let settings = Settings::default();
+    assert_eq!(settings.theme, None);
+    assert_eq!(
+        (settings.fps, settings.brightness, settings.cache_limit_mb),
+        (30, 100, 2048)
+    );
+    let text = "theme = \"1796304118000_77aM\"
+fps = 60
+brightness = 0
+cache_limit_mb = 512
+";
+    let read = Settings::parse(text).unwrap();
+    assert_eq!(read.theme.as_deref(), Some("1796304118000_77aM"));
+    assert_eq!(
+        (read.fps, read.brightness, read.cache_limit_mb),
+        (60, 0, 512)
+    );
+    assert_eq!(Settings::parse(&read.to_toml()).unwrap(), read);
+    for bad in ["fps = 0", "fps = 61", "brightness = 101", "brightness = -1"] {
+        assert!(Settings::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn a_misspelled_key_is_reported_not_silently_ignored() {
     for bad in [
         "[triggers]\nfullscren = \"pause\"",
