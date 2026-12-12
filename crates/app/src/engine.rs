@@ -11,8 +11,8 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
-    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings,
-    SettingsFile, SystemClock, TriggerAction, VideoOptions,
+    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings, SettingsFile,
+    SystemClock, TriggerAction, VideoOptions,
 };
 use aioscreen_theme::{Library, MediaKind, Theme};
 

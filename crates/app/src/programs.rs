@@ -55,8 +55,13 @@ pub fn with_windows() -> Vec<Program> {
             continue;
         };
         let lower = exe.to_lowercase();
-        if ["explorer.exe", "applicationframehost.exe", "textinputhost.exe", "shellexperiencehost.exe"]
-            .contains(&lower.as_str())
+        if [
+            "explorer.exe",
+            "applicationframehost.exe",
+            "textinputhost.exe",
+            "shellexperiencehost.exe",
+        ]
+        .contains(&lower.as_str())
             || programs.iter().any(|p| p.exe.eq_ignore_ascii_case(&exe))
         {
             continue;

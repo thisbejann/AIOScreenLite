@@ -35,7 +35,9 @@ pub fn vendor_processes(processes: &[Process]) -> Vec<u32> {
         .iter()
         .filter(|p| {
             p.name.eq_ignore_ascii_case(VENDOR_EXE)
-                || p.path.as_deref().is_some_and(|path| starts_with_ci(path, dir))
+                || p.path
+                    .as_deref()
+                    .is_some_and(|path| starts_with_ci(path, dir))
         })
         .map(|p| p.pid)
         .collect()
@@ -69,7 +71,12 @@ pub fn parse_task_status(csv: &str) -> Autostart {
     let Some(line) = csv.lines().find(|l| !l.trim().is_empty()) else {
         return Autostart::Missing;
     };
-    let status = line.rsplit(',').next().unwrap_or("").trim().trim_matches('"');
+    let status = line
+        .rsplit(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches('"');
     if status.eq_ignore_ascii_case("Disabled") {
         Autostart::Disabled
     } else {

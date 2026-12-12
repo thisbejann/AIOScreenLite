@@ -9,9 +9,7 @@ use aioscreen_lcd::{null, Lcd, SerialTransport};
 use aioscreen_player::{default_cache_root, PlaybackState, Settings};
 use aioscreen_theme::Library;
 use aioscreenlite::engine::{Command, Engine, Options, Status, ThemeEntry};
-use aioscreenlite::model::{
-    action_at, action_index, when_at, when_index, SettingsModel, TRIGGERS,
-};
+use aioscreenlite::model::{action_at, action_index, when_at, when_index, SettingsModel, TRIGGERS};
 use aioscreenlite::programs::{self, Program};
 use aioscreenlite::ui::{RuleRow, SettingsWindow, ThemeCard, TriggerRow};
 use aioscreenlite::vendor;
@@ -179,7 +177,10 @@ pub fn run(args: Args) -> Result<(), String> {
 fn single_instance() -> Result<isize, String> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = "Local\\AIOScreenLite.player".encode_utf16().chain(Some(0)).collect();
+    let name: Vec<u16> = "Local\\AIOScreenLite.player"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
     // SAFETY: the name is NUL-terminated; the handle lives as long as the process.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -259,7 +260,10 @@ fn light_taskbar() -> bool {
         .encode_utf16()
         .chain(Some(0))
         .collect();
-    let value: Vec<u16> = "SystemUsesLightTheme".encode_utf16().chain(Some(0)).collect();
+    let value: Vec<u16> = "SystemUsesLightTheme"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
     let mut data: u32 = 0;
     let mut size = 4u32;
     // SAFETY: the strings are NUL-terminated; data and size are valid for a DWORD.
@@ -281,7 +285,11 @@ fn light_taskbar() -> bool {
 /// It is solid while Playing and faded otherwise.
 fn icon(playing: bool) -> Icon {
     const N: u32 = 32;
-    let ink: [u8; 3] = if light_taskbar() { [0x1a, 0x1a, 0x1a] } else { [0xff, 0xff, 0xff] };
+    let ink: [u8; 3] = if light_taskbar() {
+        [0x1a, 0x1a, 0x1a]
+    } else {
+        [0xff, 0xff, 0xff]
+    };
     let alpha = if playing { 255.0 } else { 110.0 };
     let mut rgba = vec![0u8; (N * N * 4) as usize];
     // Signed distance to a rounded rectangle, for an anti-aliased outline.
@@ -295,7 +303,11 @@ fn icon(playing: bool) -> Icon {
             let d = outside + qx.max(qy).min(0.0) - r;
             // A 2.5 px stroke on the edge, plus a small stand under the panel.
             let stroke = (1.25 - d.abs() + 0.5).clamp(0.0, 1.0);
-            let stand = if (13..19).contains(&x) && (25..27).contains(&y) { 1.0 } else { 0.0 };
+            let stand = if (13..19).contains(&x) && (25..27).contains(&y) {
+                1.0
+            } else {
+                0.0
+            };
             let a = stroke.max(stand);
             let i = ((y * N + x) * 4) as usize;
             rgba[i..i + 3].copy_from_slice(&ink);
@@ -387,7 +399,9 @@ impl App {
             .tray
             .set_tooltip(Some(format!("AIOScreenLite\n{line}{theme}")));
         let playing = status.state == Some(PlaybackState::Playing);
-        if playing != (self.shown.state == Some(PlaybackState::Playing)) || self.shown.state.is_none() {
+        if playing != (self.shown.state == Some(PlaybackState::Playing))
+            || self.shown.state.is_none()
+        {
             let _ = self.tray.set_icon(Some(icon(playing)));
         }
         if status.themes != self.shown.themes {
@@ -478,6 +492,9 @@ fn theme_cards(themes: &[ThemeEntry]) -> ModelRc<ThemeCard> {
                 has_preview: preview.is_some(),
                 preview: preview.unwrap_or_default(),
                 video: t.video,
+                cjk: t.label.chars().any(|c| {
+                    ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{F900}'..='\u{FAFF}').contains(&c)
+                }),
             }
         })
         .collect();
@@ -523,12 +540,11 @@ fn rule_rows(model: &SettingsModel) -> ModelRc<RuleRow> {
 }
 
 fn program_names(programs: &[Program]) -> ModelRc<SharedString> {
-    let names: Vec<SharedString> = programs
-        .iter()
-        .map(|p| {
-            let title: String = p.title.chars().take(40).collect();
-            format!("{}  ({title})", p.exe).into()
-        })
+    let names: Vec<SharedString> = std::iter::once("Choose a running program".into())
+        .chain(programs.iter().map(|p| {
+            let title: String = p.title.chars().take(32).collect();
+            format!("{} · {title}", p.exe).into()
+        }))
         .collect();
     ModelRc::new(VecModel::from(names))
 }
@@ -617,8 +633,11 @@ fn wire(ui: &SettingsWindow) {
     });
     ui.on_set_rule(|index, when, action| {
         edit_window(|w| {
-            w.model
-                .set_rule(index as usize, when_at(when as usize), action_at(action as usize))
+            w.model.set_rule(
+                index as usize,
+                when_at(when as usize),
+                action_at(action as usize),
+            )
         })
     });
     ui.on_remove_rule(|index| edit_window(|w| w.model.remove_rule(index as usize)));
@@ -630,6 +649,7 @@ fn wire(ui: &SettingsWindow) {
             let result = w.model.add_rule(&program, when, action);
             if result.is_ok() {
                 w.ui.set_new_program(SharedString::new());
+                w.ui.set_program_index(0);
             }
             result
         })
@@ -637,7 +657,11 @@ fn wire(ui: &SettingsWindow) {
     ui.on_pick_program(|index| {
         with_app(|app| {
             if let Some(window) = &app.window {
-                if let Some(program) = window.programs.get(index as usize) {
+                // Entry 0 is the "Choose a running program" prompt.
+                let program = (index as usize)
+                    .checked_sub(1)
+                    .and_then(|i| window.programs.get(i));
+                if let Some(program) = program {
                     window.ui.set_new_program(program.exe.clone().into());
                 }
             }
@@ -648,6 +672,7 @@ fn wire(ui: &SettingsWindow) {
             if let Some(window) = &mut app.window {
                 window.programs = programs::with_windows();
                 window.ui.set_programs(program_names(&window.programs));
+                window.ui.set_program_index(0);
             }
         });
     });
@@ -665,6 +690,7 @@ fn wire(ui: &SettingsWindow) {
             with_app(|app| {
                 if let Some(window) = &app.window {
                     window.ui.set_new_program(name.into());
+                    window.ui.set_program_index(0);
                 }
             });
         }
@@ -687,7 +713,12 @@ fn wire(ui: &SettingsWindow) {
 /// the tray menu when sent [`WM_SHOW_TRAY_MENU`], so `ui.ps1` can drive the
 /// real menu without clicking the taskbar (which belongs to Explorer).
 fn test_hook() -> Result<(), String> {
-    unsafe extern "system" fn proc(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, w: usize, l: isize) -> isize {
+    unsafe extern "system" fn proc(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        msg: u32,
+        w: usize,
+        l: isize,
+    ) -> isize {
         if msg == WM_SHOW_TRAY_MENU {
             let _ = slint::invoke_from_event_loop(|| {
                 // Take a handle out of the app first: the menu runs a modal
@@ -702,7 +733,10 @@ fn test_hook() -> Result<(), String> {
         // SAFETY: the default handling for every other message.
         unsafe { wm::DefWindowProcW(hwnd, msg, w, l) }
     }
-    let class: Vec<u16> = "AIOScreenLite.TestHook".encode_utf16().chain(Some(0)).collect();
+    let class: Vec<u16> = "AIOScreenLite.TestHook"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
     let title: Vec<u16> = TEST_HOOK_TITLE.encode_utf16().chain(Some(0)).collect();
     // SAFETY: the class and title are NUL-terminated and outlive the calls;
     // the window lives as long as the process.

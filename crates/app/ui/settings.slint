@@ -10,6 +10,8 @@ export struct ThemeCard {
     preview: image,
     has-preview: bool,
     video: bool,
+    // The label needs a CJK font (Segoe UI has none; the fallback misses some).
+    cjk: bool,
 }
 
 export struct TriggerRow {
@@ -161,6 +163,7 @@ component ThemeTile inherits Rectangle {
             spacing: 8px;
             Text {
                 text: root.card.label;
+                font-family: root.card.cjk ? "Microsoft YaHei UI" : "Segoe UI";
                 font-size: Look.body;
                 font-weight: root.selected ? 600 : 400;
                 overflow: elide;
@@ -198,6 +201,8 @@ export component SettingsWindow inherits Window {
     in property <[RuleRow]> rules;
     in property <[string]> programs;
     in-out property <string> new-program;
+    // 0 is the "Choose a running program" entry.
+    in-out property <int> program-index;
     in-out property <int> new-when;
     in-out property <int> new-action: 1;
     in-out property <int> brightness: 100;
@@ -223,6 +228,12 @@ export component SettingsWindow inherits Window {
     property <[string]> actions: ["Keep running", "Pause", "Stop", "LCD Off"];
     property <[string]> whens: ["While running", "While focused"];
     property <[string]> pages: ["Theme", "Triggers", "App Rules", "General"];
+
+    icon: @image-url("icon.png");
+
+    changed page => {
+        if root.page == 2 { root.refresh-programs(); }
+    }
 
     changed scheme => {
         if root.scheme == 1 { Palette.color-scheme = ColorScheme.light; }
@@ -356,12 +367,11 @@ export component SettingsWindow inherits Window {
                     Rectangle { height: 4px; }
                     SettingRow {
                         label: "Program";
-                        detail: root.new-program == "" ? "Pick a program with a window open, or browse to its .exe." : root.new-program;
+                        detail: root.new-program == "" ? "A program with a window open, or any .exe." : root.new-program;
                         ComboBox {
-                            width: 220px;
+                            width: 240px;
                             model: root.programs;
-                            current-index: -1;
-                            current-value: root.new-program == "" ? "Running programs" : root.new-program;
+                            current-index <=> root.program-index;
                             accessible-label: "Running programs";
                             selected => { root.pick-program(self.current-index); }
                         }
@@ -372,20 +382,28 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     SettingRow {
-                        label: "When and what";
+                        label: "When";
                         detail: "While the program runs at all, or only while it has the focus.";
                         ComboBox {
-                            width: 150px;
+                            width: 180px;
                             model: root.whens;
                             current-index <=> root.new-when;
                             accessible-label: "New rule when";
                         }
+                    }
+                    SettingRow {
+                        label: "Trigger Action";
+                        detail: "What the LCD does then.";
                         ComboBox {
-                            width: 140px;
+                            width: 180px;
                             model: root.actions;
                             current-index <=> root.new-action;
                             accessible-label: "New rule action";
                         }
+                    }
+                    HorizontalLayout {
+                        padding-top: 4px;
+                        alignment: end;
                         Button {
                             text: "Add rule";
                             primary: true;
