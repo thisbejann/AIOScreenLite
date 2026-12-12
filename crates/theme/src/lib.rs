@@ -12,7 +12,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use parse::parse_theme;
+pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
 #[derive(Debug)]
 pub enum ThemeError {

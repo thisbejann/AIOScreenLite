@@ -9,7 +9,7 @@ What the player reads from `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL\` and how it d
 
 ## Background
 
-`bgConfig` has `src`, and `x`, `y`, `width`, `height` in percent of the canvas. Video Themes leave `bgConfig` empty and list the file in `bgMedia`. The player scales the picture to cover that box, crops the overflow around the centre, and leaves the rest black. GIFs show their first frame. Video Backgrounds play through a Frame Cache (below). JPEGs are decoded at a reduced size straight from the file: one real Background is 15000×6428, which would take 290 MB decoded in full.
+`bgConfig` has `src`, and `x`, `y`, `width`, `height` in percent of the canvas. They are clamped to 400% (and offsets to -400%), so a Theme cannot ask for a picture larger than memory. Video Themes leave `bgConfig` empty and list the file in `bgMedia`. The player scales the picture to cover that box, crops the overflow around the centre, and leaves the rest black. GIFs show their first frame. Video Backgrounds play through a Frame Cache (below). JPEGs are decoded at a reduced size straight from the file: one real Background is 15000×6428, which would take 290 MB decoded in full.
 
 ## Widgets
 

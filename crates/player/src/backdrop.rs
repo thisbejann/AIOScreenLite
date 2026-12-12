@@ -226,8 +226,9 @@ fn decode_jpeg_reduced(file: std::fs::File, size: (u32, u32)) -> Option<RgbImage
         f64::from(size.0) / f64::from(info.width),
         f64::from(size.1) / f64::from(info.height),
     );
-    let want_w = (f64::from(info.width) * scale).ceil() as u16;
-    let want_h = (f64::from(info.height) * scale).ceil() as u16;
+    // Past u16 the decoder cannot be asked: decode whole instead.
+    let want_w = u16::try_from((f64::from(info.width) * scale).ceil() as u64).ok()?;
+    let want_h = u16::try_from((f64::from(info.height) * scale).ceil() as u64).ok()?;
     decoder.scale(want_w, want_h).ok()?;
     let pixels = decoder.decode().ok()?;
     let info = decoder.info()?;

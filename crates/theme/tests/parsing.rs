@@ -123,3 +123,25 @@ fn unknown_theme_names_are_reported() {
     let themes = library().themes().unwrap();
     assert!(find(&themes, "nope").is_err());
 }
+
+#[test]
+fn a_huge_background_zoom_is_bounded_not_an_out_of_memory_abort() {
+    use aioscreen_theme::{parse_theme, MAX_PLACEMENT_PERCENT};
+    let json = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/library/themes/41_2400_1080_Space.json"),
+    )
+    .unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let config = &mut value["bgConfig"];
+    config["width"] = 5000.0.into();
+    config["height"] = 5000.0.into();
+    config["x"] = (-90000.0).into();
+    let theme = parse_theme(&value.to_string()).unwrap();
+    let p = theme.background.placement;
+    assert_eq!(
+        (p.width, p.height),
+        (MAX_PLACEMENT_PERCENT, MAX_PLACEMENT_PERCENT)
+    );
+    assert_eq!(p.x, -MAX_PLACEMENT_PERCENT);
+}
