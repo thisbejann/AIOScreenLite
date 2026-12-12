@@ -7,7 +7,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use aioscreen_lcd::{Lcd, SerialTransport, Transport};
-use aioscreen_player::{load_scene, Clock, FontBook, NoSensors, Player, Renderer, SystemClock};
+use aioscreen_player::diag::{self, DEFAULT_PIPE};
+use aioscreen_player::{
+    load_scene, Clock, DiagHub, FontBook, FrameTap, NoSensors, Player, Renderer, SystemClock,
+};
 use aioscreen_theme::Library;
 use frame::Rotation;
 
@@ -24,9 +27,17 @@ Commands:
   on [--brightness N]   Turn the LCD back on (default level 100).
   info                  Print what the LCD reports about itself.
   themes                List the Vendor App's Themes that fit the LCD.
-  play <theme> [--seconds N]
+  play <theme> [--seconds N] [--tap DIR] [--tap-keep N] [--diag] [--library DIR]
                         Play a Theme (name or id), with its clock widgets,
                         until Ctrl+C, or for N seconds and then LCD Off.
+                        --tap writes every frame sent to DIR (Frame Tap),
+                        --diag serves the player's state to `aioscreen diag`,
+                        --library reads Themes from DIR, not the Vendor App's.
+  diag                  Print the running player's state: Playback State,
+                        frames, fps, widget texts, CPU and memory.
+
+Both --tap and --diag cost nothing when left off. --diag-pipe NAME picks the
+pipe (implies --diag); `diag --pipe NAME` reads it.
 
 Without --port, the LCD is found by its USB ID. --dry-run talks to a made-up
 LCD instead of the real one, for checking a Theme or measuring the player.";
@@ -49,12 +60,22 @@ enum Action {
         theme: String,
         seconds: Option<u64>,
     },
+    Diag,
+}
+
+#[derive(Default)]
+struct PlayOptions {
+    tap: Option<PathBuf>,
+    tap_keep: Option<usize>,
+    diag_pipe: Option<String>,
+    library: Option<PathBuf>,
 }
 
 struct Args {
     action: Action,
     port: Option<String>,
     dry_run: bool,
+    options: PlayOptions,
 }
 
 fn main() -> ExitCode {
@@ -75,18 +96,27 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), String> {
+    if matches!(args.action, Action::Diag) {
+        let pipe = args.options.diag_pipe.as_deref().unwrap_or(DEFAULT_PIPE);
+        let report = diag::read(pipe).map_err(|e| {
+            format!("no player answers on pipe {pipe} (start one with --diag): {e}")
+        })?;
+        print!("{report}");
+        return Ok(());
+    }
+    let options = args.options;
     if args.dry_run {
         let (lcd, sent) = null::connect().map_err(|e| e.to_string())?;
-        let result = act(lcd, args.action);
+        let result = act(lcd, args.action, &options);
         eprintln!("dry run: {} bytes would have been written", sent.get());
         return result;
     }
     let transport = SerialTransport::open(args.port.as_deref()).map_err(|e| e.to_string())?;
     let lcd = Lcd::connect(transport).map_err(|e| e.to_string())?;
-    act(lcd, args.action)
+    act(lcd, args.action, &options)
 }
 
-fn act<T: Transport>(mut lcd: Lcd<T>, action: Action) -> Result<(), String> {
+fn act<T: Transport>(mut lcd: Lcd<T>, action: Action, options: &PlayOptions) -> Result<(), String> {
     let lcd_err = |e: aioscreen_lcd::LcdError| e.to_string();
     match action {
         Action::Info => {
@@ -108,7 +138,7 @@ fn act<T: Transport>(mut lcd: Lcd<T>, action: Action) -> Result<(), String> {
         Action::Off => lcd.lcd_off().map_err(lcd_err)?,
         Action::Themes => {
             let (w, h) = lcd.info().content_size();
-            let themes = library()?.themes_for(w, h).map_err(|e| e.to_string())?;
+            let themes = library(None)?.themes_for(w, h).map_err(|e| e.to_string())?;
             println!("Themes for {w}x{h}:");
             for theme in themes {
                 let kind = match theme.background.media.as_ref().map(|m| m.kind) {
@@ -124,7 +154,8 @@ fn act<T: Transport>(mut lcd: Lcd<T>, action: Action) -> Result<(), String> {
                 );
             }
         }
-        Action::Play { theme, seconds } => play(lcd, &theme, seconds)?,
+        Action::Play { theme, seconds } => play(lcd, &theme, seconds, options)?,
+        Action::Diag => unreachable!("handled before connecting"),
         Action::Show {
             image,
             rotation,
@@ -148,7 +179,10 @@ fn act<T: Transport>(mut lcd: Lcd<T>, action: Action) -> Result<(), String> {
     Ok(())
 }
 
-fn library() -> Result<Library, String> {
+fn library(custom: Option<&PathBuf>) -> Result<Library, String> {
+    if let Some(dir) = custom {
+        return Ok(Library::new(dir.clone()));
+    }
     Library::default_location()
         .filter(|lib| lib.root().is_dir())
         .ok_or(
@@ -157,9 +191,14 @@ fn library() -> Result<Library, String> {
         .map_err(str::to_owned)
 }
 
-fn play<T: Transport>(lcd: Lcd<T>, name: &str, seconds: Option<u64>) -> Result<(), String> {
+fn play<T: Transport>(
+    lcd: Lcd<T>,
+    name: &str,
+    seconds: Option<u64>,
+    options: &PlayOptions,
+) -> Result<(), String> {
     let err = |e: aioscreen_player::PlayerError| e.to_string();
-    let library = library()?;
+    let library = library(options.library.as_ref())?;
     let (w, h) = lcd.info().content_size();
     let themes = library.themes_for(w, h).map_err(|e| e.to_string())?;
     let theme = aioscreen_theme::find(&themes, name).map_err(|e| e.to_string())?;
@@ -167,6 +206,16 @@ fn play<T: Transport>(lcd: Lcd<T>, name: &str, seconds: Option<u64>) -> Result<(
     let backdrop = load_scene(theme, &library, frame_size).map_err(err)?;
     let renderer = Renderer::new(theme, frame_size.0, &mut FontBook::system());
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
+    let hub = options
+        .diag_pipe
+        .as_deref()
+        .map(|pipe| {
+            let hub = DiagHub::new(&theme.label, lcd.info());
+            diag::serve(std::sync::Arc::clone(&hub), pipe)
+                .map_err(|e| format!("cannot serve Diag on pipe {pipe}: {e}"))?;
+            Ok::<_, String>(hub)
+        })
+        .transpose()?;
     let mut player = Player::new(
         lcd,
         renderer,
@@ -174,6 +223,15 @@ fn play<T: Transport>(lcd: Lcd<T>, name: &str, seconds: Option<u64>) -> Result<(
         NoSensors,
         SystemClock::new(),
     );
+    if let Some(dir) = &options.tap {
+        let keep = options.tap_keep.unwrap_or(FrameTap::DEFAULT_KEEP);
+        let tap = FrameTap::create(dir, keep)
+            .map_err(|e| format!("cannot write Frame Tap to {}: {e}", dir.display()))?;
+        player = player.with_tap(tap);
+    }
+    if let Some(hub) = hub {
+        player = player.with_diag(hub);
+    }
     let limit = seconds.map(Duration::from_secs);
     interrupt::install();
     player
@@ -192,6 +250,8 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     let mut level = None;
     let mut seconds = None;
     let mut dry_run = false;
+    let mut options = PlayOptions::default();
+    let mut pipe_flag = None;
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().ok_or(format!("{flag} needs a value"));
@@ -201,6 +261,13 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             "--brightness" => level = Some(percent(&value("--brightness")?)?),
             "--seconds" => seconds = Some(number(&value("--seconds")?, "--seconds")?),
             "--dry-run" => dry_run = true,
+            "--tap" => options.tap = Some(value("--tap")?.into()),
+            "--tap-keep" => {
+                options.tap_keep = Some(number(&value("--tap-keep")?, "--tap-keep")? as usize)
+            }
+            "--library" => options.library = Some(value("--library")?.into()),
+            "--diag" => pipe_flag = pipe_flag.or(Some(DEFAULT_PIPE.to_owned())),
+            "--diag-pipe" | "--pipe" => pipe_flag = Some(value("--diag-pipe")?),
             "--once" => once = true,
             "-h" | "--help" => return Err(String::new()),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
@@ -221,6 +288,13 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--once", once, "show")?;
     only_for("--brightness", level.is_some(), "on")?;
     only_for("--seconds", seconds.is_some(), "play")?;
+    only_for("--tap", options.tap.is_some(), "play")?;
+    only_for("--tap-keep", options.tap_keep.is_some(), "play")?;
+    only_for("--library", options.library.is_some(), "play")?;
+    if pipe_flag.is_some() && command != "play" && command != "diag" {
+        return Err("--diag only applies to play and diag".into());
+    }
+    options.diag_pipe = pipe_flag;
     let action = match command.as_str() {
         "show" => Action::Show {
             image: operand().ok_or("show needs an image path")?.into(),
@@ -237,6 +311,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             theme: operand().ok_or("play needs a Theme name")?,
             seconds: seconds.map(u64::from),
         },
+        "diag" => Action::Diag,
         other => return Err(format!("unknown command {other}")),
     };
     if let Some(extra) = operand() {
@@ -246,6 +321,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
         action,
         port,
         dry_run,
+        options,
     })
 }
 
