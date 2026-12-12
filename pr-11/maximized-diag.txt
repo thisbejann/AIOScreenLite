@@ -1,0 +1,10 @@
+state=playing
+reason=no Triggers yet
+theme=Ichigo
+lcd=connected model=D215-NOR-JD9365-6.67inch-hor firmware=4 frame=1200x540
+frames_sent=1
+keep_alives=30
+fps=0.00
+uptime_s=30.9
+cpu_percent=0.00
+working_set_mb=7.4
