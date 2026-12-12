@@ -99,7 +99,7 @@ fn main() -> ExitCode {
     let args = match parse(std::env::args().skip(1).collect()) {
         Ok(args) => args,
         Err(message) => {
-            shell::message(&format!("{message}\n\n{USAGE}").trim().to_owned(), false);
+            shell::message(format!("{message}\n\n{USAGE}").trim(), false);
             return ExitCode::from(2);
         }
     };

@@ -151,10 +151,10 @@ impl Shared {
 
 /// Waits up to `wait` for a command; true when it was Quit.
 fn quit_within(rx: &Receiver<Command>, wait: Duration) -> bool {
-    match rx.recv_timeout(wait) {
-        Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => true,
-        _ => false,
-    }
+    matches!(
+        rx.recv_timeout(wait),
+        Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected)
+    )
 }
 
 fn read_settings(path: &std::path::Path) -> Settings {
@@ -283,7 +283,7 @@ where
         SystemClock::new(),
     )
     .with_loader(scene.loader)
-    .with_reconnect(Box::new(move || reconnect()))
+    .with_reconnect(Box::new(reconnect))
     .with_settings_file(SettingsFile::new(&options.settings_path));
     #[cfg(windows)]
     match aioscreen_player::WatchedSignals::start(options.test_signals) {

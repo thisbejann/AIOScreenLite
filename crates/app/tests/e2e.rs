@@ -254,6 +254,7 @@ fn a_trigger_action_changed_in_the_settings_window_reaches_the_player() {
         });
     if let Err(why) = driven {
         let _ = window.kill();
+        let _ = window.wait();
         return skip(&format!("the settings window cannot be driven here: {why}"));
     }
     let r = app.wait_for("Stopped by the maximized window", |r| state(r) == "stopped");
