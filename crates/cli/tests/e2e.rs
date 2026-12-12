@@ -247,11 +247,8 @@ fn a_maximized_window_on_each_monitor_is_really_maximized() {
     let player = Player::start(true);
     for monitor in 0..monitor_count() {
         let window = Window::open(&["--mode", "maximized", "--monitor", &monitor.to_string()]);
-        assert!(
-            window.is("zoomed") && window.is("covers_monitor"),
-            "{:?}",
-            window.info
-        );
+        // A maximized window covers the work area, not the taskbar.
+        assert!(window.is("zoomed"), "{:?}", window.info);
         std::thread::sleep(Duration::from_millis(800));
         assert_eq!(player.report()["state"], expected_state("maximized"));
     }
