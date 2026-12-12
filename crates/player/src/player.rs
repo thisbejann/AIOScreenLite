@@ -4,13 +4,16 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, Transport};
 
 use crate::{
-    encode_jpeg, Backdrop, Clock, DiagHub, FrameTap, PlaybackState, PlayerError, Renderer,
+    encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, PlaybackState, PlayerError, Renderer,
     SensorSource,
 };
 
 /// Widgets are checked this often, and the LCD is told Live Mode is still on
 /// (it must hear something at least every 1.5 s).
 pub const REFRESH: Duration = Duration::from_secs(1);
+
+/// A little under [`REFRESH`], so a tick that lands early still samples.
+const SAMPLE_EVERY: Duration = Duration::from_millis(900);
 
 /// Until Triggers exist (#6) the player is always Playing.
 const STATE: PlaybackState = PlaybackState::Playing;
@@ -29,6 +32,10 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     clock: C,
     start: Duration,
     shown: Option<(u64, Vec<String>)>,
+    /// Widget texts and when they were read; sensors are sampled about once
+    /// a second however fast the Background changes.
+    texts: Option<(Duration, Vec<String>)>,
+    quality: u8,
     tap: Option<FrameTap>,
     diag: Option<Arc<DiagHub>>,
 }
@@ -50,6 +57,8 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             clock,
             start,
             shown: None,
+            texts: None,
+            quality: 95,
             tap: None,
             diag: None,
         }
@@ -71,10 +80,22 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// Returns how long to wait before the next pass.
     pub fn tick(&mut self) -> Result<Duration, PlayerError> {
         let elapsed = self.clock.monotonic().saturating_sub(self.start);
-        self.sensors.refresh();
+        let due = self
+            .texts
+            .as_ref()
+            .is_none_or(|(at, _)| elapsed.saturating_sub(*at) >= SAMPLE_EVERY);
+        if due {
+            self.sensors.refresh();
+            let texts = self
+                .renderer
+                .texts(&self.clock.local_time(), &mut self.sensors);
+            self.texts = Some((elapsed, texts));
+        }
         let texts = self
-            .renderer
-            .texts(&self.clock.local_time(), &mut self.sensors);
+            .texts
+            .as_ref()
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
         let (picture, id) = self.backdrop.frame(elapsed);
         let wanted = (id, texts);
         if self.shown.as_ref() == Some(&wanted) {
@@ -84,7 +105,12 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             }
         } else {
             let image = self.renderer.draw(picture, &wanted.1);
-            let jpeg = encode_jpeg(&image, self.lcd.info().max_frame_bytes())?;
+            let (jpeg, quality) = encode_jpeg_from(
+                &image,
+                self.lcd.info().max_frame_bytes(),
+                self.quality.saturating_add(5),
+            )?;
+            self.quality = quality;
             self.lcd.send_frame(&jpeg)?;
             if let Some(tap) = &mut self.tap {
                 // A full disk must not stop the LCD; the tap is an observer.

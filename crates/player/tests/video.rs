@@ -1,0 +1,404 @@
+//! Video Backgrounds: the Frame Cache and playing from it. Integration tests
+//! go through the player core seam with a fake LCD and clock. Regression
+//! tests pin the cache build and its eviction. Those that need ffmpeg make
+//! their own 2 s clip with it (the Vendor App's copy counts).
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
+
+use aioscreen_player::fake::{FakeClock, FakeSensors};
+use aioscreen_player::frame_cache::find_ffmpeg_in;
+use aioscreen_player::{
+    encode_jpeg, find_ffmpeg, load_backdrop, Backdrop, CacheRequest, Clock, FrameCache,
+    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop,
+    VideoOptions,
+};
+use aioscreen_theme::{find, Library};
+use common::*;
+use image::{Rgb, RgbImage};
+
+const SIZE: (u32, u32) = (1200, 540);
+const LIMIT: usize = 150 * 1024;
+
+/// A scratch folder, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "aioscreen-video-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn clock() -> FakeClock {
+    FakeClock::starting_at(LocalTime::new(2026, 12, 11, 10, 58, 30))
+}
+
+fn solid(color: [u8; 3]) -> Vec<u8> {
+    encode_jpeg(&RgbImage::from_pixel(SIZE.0, SIZE.1, Rgb(color)), LIMIT).unwrap()
+}
+
+/// A cache of solid red, green and blue frames at `fps`, made without ffmpeg.
+fn rgb_cache(dir: &Path, fps: u32) -> FrameCache {
+    let mut writer = FrameCacheWriter::create(dir, fps).unwrap();
+    for color in [[255, 0, 0], [0, 255, 0], [0, 0, 255]] {
+        writer.push(&solid(color)).unwrap();
+    }
+    writer.finish().unwrap();
+    FrameCache::open(dir).unwrap()
+}
+
+fn ffmpeg() -> PathBuf {
+    find_ffmpeg(None).expect("these tests need ffmpeg on PATH or the Vendor App installed")
+}
+
+/// A library whose only Theme is the fixture video Theme, with a 2 s clip.
+fn video_library(scratch: &Scratch) -> Library {
+    let root = scratch.path("library");
+    let themes = root.join("themes");
+    let video = root.join("media").join("video");
+    fs::create_dir_all(&themes).unwrap();
+    fs::create_dir_all(&video).unwrap();
+    fs::copy(
+        manifest("tests/fixtures/library/themes/30_2400_1080_VideoOnly.json"),
+        themes.join("30_2400_1080_VideoOnly.json"),
+    )
+    .unwrap();
+    let clip = video.join("ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    let status = Command::new(ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=2:size=320x180:rate=10")
+        .args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg could not make the fixture clip");
+    Library::new(root)
+}
+
+fn options(scratch: &Scratch, fps: u32) -> VideoOptions {
+    VideoOptions {
+        ffmpeg: None,
+        cache_root: scratch.path("cache"),
+        cache_limit_bytes: 1 << 30,
+        fps,
+    }
+}
+
+fn corner(jpeg: &[u8]) -> [u8; 3] {
+    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).unwrap();
+    image.to_rgb8().get_pixel(3, 3).0
+}
+
+fn near(actual: [u8; 3], expected: [u8; 3]) -> bool {
+    actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) < 40)
+}
+
+fn sent_frames(transport: &aioscreen_lcd::fake::FakeTransport) -> Vec<Vec<u8>> {
+    sent(transport)
+        .into_iter()
+        .filter_map(|s| match s {
+            Sent::Frame(jpeg) => Some(jpeg),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn frames_arrive_in_order_at_the_configured_rate_and_loop_seamlessly() {
+    let scratch = Scratch::new();
+    let backdrop = VideoBackdrop::new(rgb_cache(&scratch.path("cache"), 10)).unwrap();
+    let theme = theme("WatchingUniverse");
+    let mut player = Player::new(
+        connected_lcd(),
+        renderer(&theme),
+        Box::new(backdrop),
+        NoSensors,
+        clock(),
+    );
+    // Three seconds at 10 fps: 30 frames, through the 3-frame loop ten times.
+    player
+        .run(|clock| clock.monotonic() < Duration::from_secs(3))
+        .unwrap();
+    let (lcd, clock) = player.into_parts();
+    assert_eq!(clock.monotonic(), Duration::from_secs(3), "no drift");
+    let frames = sent_frames(&lcd.into_transport());
+    assert_eq!(frames.len(), 30, "one frame per 100 ms");
+    let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+    for (n, jpeg) in frames.iter().enumerate() {
+        assert!(
+            near(corner(jpeg), colors[n % 3]),
+            "frame {n} is out of order: {:?}",
+            corner(jpeg)
+        );
+    }
+}
+
+#[test]
+fn the_rate_is_the_caches_rate_up_to_thirty_frames_a_second() {
+    let scratch = Scratch::new();
+    let backdrop = VideoBackdrop::new(rgb_cache(&scratch.path("cache"), 30)).unwrap();
+    let theme = theme("WatchingUniverse");
+    let mut player = Player::new(
+        connected_lcd(),
+        renderer(&theme),
+        Box::new(backdrop),
+        NoSensors,
+        clock(),
+    );
+    player
+        .run(|clock| clock.monotonic() < Duration::from_secs(2))
+        .unwrap();
+    let (lcd, _) = player.into_parts();
+    assert_eq!(sent_frames(&lcd.into_transport()).len(), 60);
+}
+
+#[test]
+fn a_cached_video_theme_plays_from_a_cache_built_once() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let themes = library.themes().unwrap();
+    let theme = find(&themes, "1780640224000_ONCE").unwrap();
+    let lcd = connected_lcd();
+    let max = lcd.info().max_frame_bytes();
+    let backdrop = load_backdrop(
+        theme,
+        &library,
+        lcd.info().frame_size(),
+        max,
+        &options(&scratch, 10),
+    )
+    .unwrap();
+    let mut player = Player::new(
+        lcd,
+        renderer(theme),
+        backdrop,
+        FakeSensors::default(),
+        clock(),
+    );
+    // The clip is 2 s at 10 fps: 20 frames, then it loops.
+    player
+        .run(|clock| clock.monotonic() < Duration::from_millis(2500))
+        .unwrap();
+    let (lcd, _) = player.into_parts();
+    let frames = sent_frames(&lcd.into_transport());
+    assert_eq!(frames.len(), 25);
+    assert_ne!(frames[0], frames[1], "the picture moves");
+    assert_eq!(
+        frames[0], frames[20],
+        "frame 20 is the loop's first frame again"
+    );
+    assert_eq!(frames[4], frames[24]);
+    assert!(frames.iter().all(|f| f.len() <= max));
+}
+
+#[test]
+fn building_a_frame_cache_is_deterministic_and_reused() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    let request = CacheRequest {
+        theme_id: "1780640224000_ONCE",
+        video: &video,
+        frame_size: SIZE,
+        area: (0, 0, SIZE.0, SIZE.1),
+        fps: 10,
+        max_frame_bytes: LIMIT,
+    };
+    let build = |root: &str| {
+        let store = FrameCacheStore::new(scratch.path(root), 1 << 30);
+        let cache = store.ensure(|| Ok(ffmpeg()), &request).unwrap();
+        assert_eq!(cache.len(), 20);
+        let dir = fs::read_dir(scratch.path(root))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        (store, dir)
+    };
+    let (store, first) = build("one");
+    let (_, second) = build("two");
+    assert_eq!(first.file_name(), second.file_name(), "same key");
+    for file in ["frames.bin", "index.bin"] {
+        assert_eq!(
+            fs::read(first.join(file)).unwrap(),
+            fs::read(second.join(file)).unwrap(),
+            "{file} differs between two builds"
+        );
+    }
+    // A second request is a hit: the frames are not rewritten.
+    let before = fs::metadata(first.join("frames.bin"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    store.ensure(|| Ok(ffmpeg()), &request).unwrap();
+    let after = fs::metadata(first.join("frames.bin"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(before, after);
+    // The key follows the media, the rate and the frame budget.
+    let other = CacheRequest { fps: 20, ..request };
+    let cache = store.ensure(|| Ok(ffmpeg()), &other).unwrap();
+    assert_eq!(cache.len(), 40);
+    assert_eq!(fs::read_dir(scratch.path("one")).unwrap().count(), 2);
+    // Every frame fits the LCD's budget and has the frame size.
+    let mut cache = FrameCache::open(&first).unwrap();
+    let mut jpeg = Vec::new();
+    for n in 0..cache.len() {
+        cache.read(n, &mut jpeg).unwrap();
+        assert!(jpeg.len() <= LIMIT);
+        let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!((image.width(), image.height()), SIZE);
+    }
+}
+
+#[test]
+fn eviction_drops_the_least_recently_used_caches_past_the_cap() {
+    let scratch = Scratch::new();
+    let root = scratch.path("cache");
+    let mut size = 0;
+    for (name, age_s) in [("a", 300), ("b", 100), ("c", 200), ("d", 50)] {
+        let dir = root.join(name);
+        rgb_cache(&dir, 10);
+        size = dir_bytes(&dir);
+        // Used `age_s` seconds ago.
+        let used = SystemTime::now() - Duration::from_secs(age_s);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("index.bin"))
+            .unwrap();
+        file.set_modified(used).unwrap();
+    }
+    let exists = |name: &str| root.join(name).is_dir();
+    // Room for two and a half: the two oldest-used (a at 300 s, c at 200 s) go.
+    let store = FrameCacheStore::new(&root, size * 5 / 2);
+    store.evict(None);
+    assert!(!exists("a") && !exists("c"), "oldest used must go first");
+    assert!(exists("b") && exists("d"));
+    // Under the cap nothing more goes.
+    store.evict(None);
+    assert!(exists("b") && exists("d"));
+    // A cap below one cache still keeps the one in use.
+    let store = FrameCacheStore::new(&root, 1);
+    store.evict(Some(&root.join("b")));
+    assert!(exists("b") && !exists("d"));
+}
+
+fn dir_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().metadata().unwrap().len())
+        .sum()
+}
+
+#[test]
+fn a_missing_ffmpeg_is_a_clear_error_not_a_crash() {
+    let nowhere = Some(std::ffi::OsString::from(""));
+    let err = find_ffmpeg_in(None, nowhere.clone(), None).unwrap_err();
+    assert!(matches!(err, PlayerError::Media(_)));
+    assert!(err.to_string().contains("ffmpeg not found"), "{err}");
+    assert!(err.to_string().contains("--ffmpeg"), "{err}");
+
+    let err = find_ffmpeg_in(Some(Path::new("Z:/no/ffmpeg.exe")), nowhere, None).unwrap_err();
+    assert!(err.to_string().contains("Z:/no/ffmpeg.exe"), "{err}");
+}
+
+#[test]
+fn a_video_theme_with_no_usable_ffmpeg_fails_before_playing() {
+    let scratch = Scratch::new();
+    // The video file need not exist for the missing-media message, but the
+    // ffmpeg message must come for a Theme whose video is there.
+    let library = video_library(&scratch);
+    let themes = library.themes().unwrap();
+    let theme = find(&themes, "1780640224000_ONCE").unwrap();
+    let mut video = options(&scratch, 10);
+    video.ffmpeg = Some(scratch.path("no-such-ffmpeg.exe"));
+    let err = load_backdrop(theme, &library, SIZE, LIMIT, &video)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("ffmpeg not found"), "{err}");
+
+    // Something that exists but is not ffmpeg: the run fails, cleanly.
+    let fake = scratch.path("not-ffmpeg.exe");
+    fs::write(&fake, "not a program").unwrap();
+    video.ffmpeg = Some(fake);
+    let err = load_backdrop(theme, &library, SIZE, LIMIT, &video)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("cannot run ffmpeg"), "{err}");
+    assert_eq!(
+        fs::read_dir(scratch.path("cache")).map_or(0, Iterator::count),
+        0,
+        "a failed build leaves nothing behind"
+    );
+}
+
+#[test]
+fn next_change_lands_on_the_next_frame_boundary() {
+    let scratch = Scratch::new();
+    let backdrop = VideoBackdrop::new(rgb_cache(&scratch.path("cache"), 30)).unwrap();
+    let wait = backdrop.next_change(Duration::from_millis(10)).unwrap();
+    assert_eq!(wait, Duration::from_nanos(33_333_334 - 10_000_000));
+    let mut backdrop = backdrop;
+    let (_, before) = backdrop.frame(Duration::from_millis(10));
+    let (_, after) = backdrop.frame(Duration::from_millis(10) + wait);
+    assert_eq!(after, before + 1);
+}
+
+#[test]
+fn a_built_cache_plays_without_ffmpeg() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let themes = library.themes().unwrap();
+    let theme = find(&themes, "1780640224000_ONCE").unwrap();
+    let mut video = options(&scratch, 10);
+    load_backdrop(theme, &library, SIZE, LIMIT, &video).unwrap();
+    video.ffmpeg = Some(scratch.path("gone.exe"));
+    load_backdrop(theme, &library, SIZE, LIMIT, &video).expect("ffmpeg is only needed to build");
+}
+
+#[test]
+fn a_background_hanging_off_the_frame_keeps_only_its_visible_part() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    // A box twice the frame's width, shifted left by half the frame.
+    let request = CacheRequest {
+        theme_id: "off",
+        video: &video,
+        frame_size: SIZE,
+        area: (-600, 0, 2400, 540),
+        fps: 10,
+        max_frame_bytes: LIMIT,
+    };
+    let store = FrameCacheStore::new(scratch.path("cache"), 1 << 30);
+    let mut cache = store.ensure(|| Ok(ffmpeg()), &request).unwrap();
+    let mut jpeg = Vec::new();
+    cache.read(0, &mut jpeg).unwrap();
+    let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((image.width(), image.height()), SIZE);
+}

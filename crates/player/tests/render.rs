@@ -107,3 +107,28 @@ fn every_sensor_widget_kind_a_theme_uses_is_drawn() {
         &render("WatchingUniverse", &mut sensors, afternoon()),
     );
 }
+
+#[test]
+fn a_video_frame_from_the_cache_has_the_widgets_composited_on_it() {
+    // A diagonal gradient through the Frame Cache's JPEG, then the widgets of
+    // WatchingUniverse drawn on it, as the player does for each video frame.
+    use aioscreen_player::{encode_jpeg, FrameCache, FrameCacheWriter, VideoBackdrop};
+    use std::time::Duration;
+    let gradient = RgbImage::from_fn(SIZE.0, SIZE.1, |x, y| {
+        image::Rgb([(x * 255 / SIZE.0) as u8, (y * 255 / SIZE.1) as u8, 140])
+    });
+    let dir = std::env::temp_dir().join(format!("aioscreen-golden-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut writer = FrameCacheWriter::create(&dir, 30).unwrap();
+    writer
+        .push(&encode_jpeg(&gradient, 200 * 1024).unwrap())
+        .unwrap();
+    writer.finish().unwrap();
+    let mut backdrop = VideoBackdrop::new(FrameCache::open(&dir).unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let theme = theme("WatchingUniverse");
+    let renderer = renderer(&theme);
+    let texts = renderer.texts(&afternoon(), &mut NoSensors);
+    let (picture, _) = aioscreen_player::Backdrop::frame(&mut backdrop, Duration::ZERO);
+    assert_golden("video_frame_widgets", &renderer.draw(picture, &texts));
+}
