@@ -229,7 +229,7 @@ fn building_a_frame_cache_is_deterministic_and_reused() {
     };
     let build = |root: &str| {
         let store = FrameCacheStore::new(scratch.path(root), 1 << 30);
-        let cache = store.ensure(&ffmpeg(), &request).unwrap();
+        let cache = store.ensure(|| Ok(ffmpeg()), &request).unwrap();
         assert_eq!(cache.len(), 20);
         let dir = fs::read_dir(scratch.path(root))
             .unwrap()
@@ -254,7 +254,7 @@ fn building_a_frame_cache_is_deterministic_and_reused() {
         .unwrap()
         .modified()
         .unwrap();
-    store.ensure(&ffmpeg(), &request).unwrap();
+    store.ensure(|| Ok(ffmpeg()), &request).unwrap();
     let after = fs::metadata(first.join("frames.bin"))
         .unwrap()
         .modified()
@@ -262,7 +262,7 @@ fn building_a_frame_cache_is_deterministic_and_reused() {
     assert_eq!(before, after);
     // The key follows the media, the rate and the frame budget.
     let other = CacheRequest { fps: 20, ..request };
-    let cache = store.ensure(&ffmpeg(), &other).unwrap();
+    let cache = store.ensure(|| Ok(ffmpeg()), &other).unwrap();
     assert_eq!(cache.len(), 40);
     assert_eq!(fs::read_dir(scratch.path("one")).unwrap().count(), 2);
     // Every frame fits the LCD's budget and has the frame size.
@@ -367,4 +367,38 @@ fn next_change_lands_on_the_next_frame_boundary() {
     let (_, before) = backdrop.frame(Duration::from_millis(10));
     let (_, after) = backdrop.frame(Duration::from_millis(10) + wait);
     assert_eq!(after, before + 1);
+}
+
+#[test]
+fn a_built_cache_plays_without_ffmpeg() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let themes = library.themes().unwrap();
+    let theme = find(&themes, "1780640224000_ONCE").unwrap();
+    let mut video = options(&scratch, 10);
+    load_backdrop(theme, &library, SIZE, LIMIT, &video).unwrap();
+    video.ffmpeg = Some(scratch.path("gone.exe"));
+    load_backdrop(theme, &library, SIZE, LIMIT, &video).expect("ffmpeg is only needed to build");
+}
+
+#[test]
+fn a_background_hanging_off_the_frame_keeps_only_its_visible_part() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    // A box twice the frame's width, shifted left by half the frame.
+    let request = CacheRequest {
+        theme_id: "off",
+        video: &video,
+        frame_size: SIZE,
+        area: (-600, 0, 2400, 540),
+        fps: 10,
+        max_frame_bytes: LIMIT,
+    };
+    let store = FrameCacheStore::new(scratch.path("cache"), 1 << 30);
+    let mut cache = store.ensure(|| Ok(ffmpeg()), &request).unwrap();
+    let mut jpeg = Vec::new();
+    cache.read(0, &mut jpeg).unwrap();
+    let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((image.width(), image.height()), SIZE);
 }

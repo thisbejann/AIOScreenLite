@@ -180,25 +180,15 @@ pub fn load_backdrop(
             path.display()
         )));
     }
-    let ffmpeg = find_ffmpeg(video.ffmpeg.as_deref())?;
     let (x, y, w, h) = background_box(&theme.background.placement, frame_size);
-    let inside = x >= 0
-        && y >= 0
-        && x + i64::from(w) <= i64::from(frame_size.0)
-        && y + i64::from(h) <= i64::from(frame_size.1);
-    let area = if inside {
-        (x as u32, y as u32, w, h)
-    } else {
-        (0, 0, frame_size.0, frame_size.1)
-    };
     let store = FrameCacheStore::new(&video.cache_root, video.cache_limit_bytes);
     let cache = store.ensure(
-        &ffmpeg,
+        || find_ffmpeg(video.ffmpeg.as_deref()),
         &CacheRequest {
             theme_id: &theme.id,
             video: &path,
             frame_size,
-            area,
+            area: (x, y, w, h),
             fps: video.fps.clamp(1, MAX_FPS),
             max_frame_bytes,
         },
