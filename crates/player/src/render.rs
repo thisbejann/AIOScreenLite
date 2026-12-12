@@ -5,8 +5,7 @@ use image::{Rgb, RgbImage};
 use crate::timefmt::format_time;
 use crate::{FontBook, LocalTime, SensorSource};
 
-/// What a widget shows right now. Readings the source cannot give, and
-/// sources no reader exists for yet, show "--".
+/// What a widget shows right now. Readings the source cannot give show "--".
 pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> String {
     match widget.kind {
         WidgetKind::Text => widget.text.clone(),
@@ -44,6 +43,7 @@ fn unit_of(source: &str) -> &'static str {
         Some("utilization") => "%",
         Some("powerDraw") => "W",
         Some("fanSpeed") => "RPM",
+        Some("used") | Some("total") => "GB",
         _ => "",
     }
 }
