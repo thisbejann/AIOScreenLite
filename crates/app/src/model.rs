@@ -74,11 +74,21 @@ pub fn when_at(index: usize) -> RuleWhen {
     WHENS.get(index).map_or(RuleWhen::Running, |(w, _)| *w)
 }
 
+/// The settings in `path`; a missing file is the defaults.
+fn read(path: &Path) -> Result<Settings, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Settings::parse(&text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 pub struct SettingsModel {
     path: PathBuf,
     settings: Settings,
     /// Why the file could not be read, when it could not. The window shows
-    /// it; the next change saves good settings over the broken file.
+    /// it, and nothing is saved over the file until it reads again: it may
+    /// hold App Rules and Triggers the user typed by hand.
     problem: Option<String>,
 }
 
@@ -87,13 +97,9 @@ impl SettingsModel {
     /// defaults plus a problem to show.
     pub fn load(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let (settings, problem) = match std::fs::read_to_string(&path) {
-            Ok(text) => match Settings::parse(&text) {
-                Ok(settings) => (settings, None),
-                Err(why) => (Settings::default(), Some(why)),
-            },
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
-            Err(err) => (Settings::default(), Some(err.to_string())),
+        let (settings, problem) = match read(&path) {
+            Ok(settings) => (settings, None),
+            Err(why) => (Settings::default(), Some(why)),
         };
         Self {
             path,
@@ -114,10 +120,27 @@ impl SettingsModel {
         self.problem.as_deref()
     }
 
+    /// Applies `change` to the file as it is now (a hand edit made while the
+    /// window was open is kept) and saves it. A file that does not read is
+    /// never overwritten: the edit is refused with the reason.
     fn edit(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        match read(&self.path) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.problem = None;
+            }
+            Err(why) => {
+                self.problem = Some(why.clone());
+                return Err(format!(
+                    "{} has a mistake, so nothing was saved: {why}. Fix it by hand, or delete it \
+                     to start from the defaults.",
+                    self.path.display()
+                ));
+            }
+        }
         let mut next = self.settings.clone();
         change(&mut next);
-        if next == self.settings && self.problem.is_none() {
+        if next == self.settings {
             return Ok(());
         }
         next.save(&self.path)

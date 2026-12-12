@@ -102,7 +102,7 @@ Everything the window sets lives in `%APPDATA%\AIOScreenLite\settings.toml`, whi
 | A Theme "would not load" | Its Background file is gone, or ffmpeg is missing for a video Theme (it is found on `PATH`, then in the Vendor App's folder). The previous Theme keeps playing. |
 | The LCD does not pause for a game | The game may be borderless but not covering its whole monitor, so it counts as maximized, not fullscreen. Set the maximized Trigger, or add an App Rule for the game's `.exe`. |
 | "AIOScreenLite is already running" | It is in the tray, maybe in the hidden-icons overflow. |
-| The settings file has a mistake | The window shows the parse error at the top of the page; the next change you make there saves a good file. |
+| The settings file has a mistake | The player keeps the last good settings. The window shows the error at the top of the page, and nothing (the window or the tray) saves over the file until it reads again: fix it by hand, or delete it to start from the defaults. |
 
 ## How it is verified
 

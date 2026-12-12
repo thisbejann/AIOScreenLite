@@ -200,20 +200,31 @@ fn the_window_saves_a_file_that_reads_back_as_the_same_settings() {
 }
 
 #[test]
-fn a_hand_edit_with_a_mistake_is_reported_and_the_next_change_repairs_it() {
+fn a_hand_edit_with_a_mistake_is_reported_and_never_overwritten() {
     let path = scratch("broken");
-    std::fs::write(&path, "[triggers]\nmaximized = \"explode\"\n").unwrap();
+    let typo = "[triggers]\nmaximized = \"explode\"\n\n[[app_rule]]\nprogram = \"game.exe\"\nwhen = \"focused\"\naction = \"lcd-off\"\n";
+    std::fs::write(&path, typo).unwrap();
     let mut model = SettingsModel::load(&path);
     assert!(
         model.problem().is_some(),
         "the window says the file is wrong"
     );
-    assert_eq!(model.settings(), &Settings::default());
+    // Neither the window nor the tray (a fresh model) saves over it.
+    let refused = model.set_trigger(Trigger::Audio, TriggerAction::Pause);
+    assert!(refused.is_err_and(|why| why.contains("nothing was saved")));
+    let refused = SettingsModel::load(&path).set_theme("1796304118000_77aM");
+    assert!(refused.is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), typo, "untouched");
+    // Fixed by hand, the next change keeps what was typed.
+    std::fs::write(&path, typo.replace("explode", "stop")).unwrap();
     model
         .set_trigger(Trigger::Audio, TriggerAction::Pause)
         .unwrap();
     assert!(model.problem().is_none());
-    assert!(Settings::parse(&std::fs::read_to_string(&path).unwrap()).is_ok());
+    let saved = Settings::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.triggers.maximized, TriggerAction::Stop);
+    assert_eq!(saved.triggers.audio, TriggerAction::Pause);
+    assert_eq!(saved.app_rules.len(), 1, "the hand-typed App Rule stays");
 }
 
 #[test]

@@ -456,6 +456,13 @@ impl App {
             window
                 .ui
                 .set_problem(result.as_ref().err().cloned().unwrap_or_default().into());
+        } else if let Err(why) = &result {
+            // From the tray, with no window to show it in. Shown once the
+            // callback has returned, so the box does not hold the app.
+            let why = why.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                message(&why, false);
+            });
         }
         if result.is_ok() {
             self.engine.send(Command::SettingsSaved);
