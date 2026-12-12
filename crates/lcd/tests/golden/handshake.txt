@@ -1,0 +1,5 @@
+pause 500ms
+write FF D9 FF D9
+write 00 00 00 00
+pause 200ms
+write 55 AA 07 00 06 0C 01

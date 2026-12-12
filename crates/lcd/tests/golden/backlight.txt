@@ -1,0 +1,11 @@
+pause 500ms
+write FF D9 FF D9
+write 00 00 00 00
+pause 200ms
+write 55 AA 07 00 06 0C 01
+write 55 AA 07 00 11 17 01
+write 08 00 00 00 FF D8 01 02 03 04 FF D9 C1 03
+write FF D9 FF D9
+pause 500ms
+write 55 AA 09 00 14 00 00 1C 01
+write 55 AA 08 00 03 64 6E 01
