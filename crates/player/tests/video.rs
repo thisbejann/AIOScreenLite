@@ -102,7 +102,7 @@ fn video_library(scratch: &Scratch) -> Library {
 
 fn options(scratch: &Scratch, fps: u32) -> VideoOptions {
     VideoOptions {
-        ffmpeg: None,
+        ffmpeg: Some(ffmpeg()),
         cache_root: scratch.path("cache"),
         cache_limit_bytes: 1 << 30,
         fps,
