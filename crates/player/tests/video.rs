@@ -402,3 +402,73 @@ fn a_background_hanging_off_the_frame_keeps_only_its_visible_part() {
     let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
     assert_eq!((image.width(), image.height()), SIZE);
 }
+
+/// Sets a file's or a folder's modified time.
+fn set_modified(path: &Path, when: SystemTime) {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+#[test]
+fn an_unchanged_video_is_not_read_again_to_name_its_cache() {
+    use aioscreen_player::frame_cache::media_hash;
+    let scratch = Scratch::new();
+    let video = scratch.path("clip.mp4");
+    fs::write(&video, vec![1u8; 1 << 20]).unwrap();
+    let when = SystemTime::now() - Duration::from_secs(60);
+    set_modified(&video, when);
+    let first = media_hash(&video).unwrap();
+    // Same size and time but other bytes: a re-read would hash differently.
+    fs::write(&video, vec![2u8; 1 << 20]).unwrap();
+    set_modified(&video, when);
+    assert_eq!(
+        media_hash(&video).unwrap(),
+        first,
+        "remembered, not re-read"
+    );
+    // A file that changed (its time moved) is read again.
+    set_modified(&video, when + Duration::from_secs(10));
+    assert_ne!(media_hash(&video).unwrap(), first);
+}
+
+#[test]
+fn builds_of_keys_that_differ_after_a_dot_never_share_a_folder() {
+    use aioscreen_player::frame_cache::build_dir;
+    let root = Path::new("cache");
+    let a = build_dir(&root.join("t-0123-1200x540-at0.0.1200.540-30fps-120k-v1"));
+    let b = build_dir(&root.join("t-0123-1200x540-at0.0.1200.540-60fps-120k-v1"));
+    assert_ne!(a, b);
+    let pid = std::process::id().to_string();
+    assert!(
+        a.to_string_lossy().ends_with(&format!(".tmp-{pid}")),
+        "{a:?}"
+    );
+}
+
+#[test]
+fn a_long_build_still_writing_is_not_evicted_as_stale() {
+    let scratch = Scratch::new();
+    let root = scratch.path("cache");
+    let building = root.join("t-0123-at0.0.1200.540-30fps.tmp-999999");
+    fs::create_dir_all(&building).unwrap();
+    fs::write(building.join("frames.bin"), b"still growing").unwrap();
+    // The folder was made two hours ago; its frames were written just now.
+    set_modified(&building, SystemTime::now() - Duration::from_secs(7200));
+    FrameCacheStore::new(&root, 1).evict(None);
+    assert!(building.is_dir(), "a build that is still writing stays");
+    // Nothing written for two hours: a build that died, and it goes.
+    set_modified(
+        &building.join("frames.bin"),
+        SystemTime::now() - Duration::from_secs(7200),
+    );
+    FrameCacheStore::new(&root, 1).evict(None);
+    assert!(!building.exists(), "a dead build is cleaned up");
+}

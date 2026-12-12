@@ -136,7 +136,7 @@ impl FrameCacheStore {
     }
 
     fn build(&self, ffmpeg: &Path, request: &CacheRequest, dir: &Path) -> Result<(), PlayerError> {
-        let tmp = dir.with_extension("tmp");
+        let tmp = build_dir(dir);
         let _ = fs::remove_dir_all(&tmp);
         let mut writer = FrameCacheWriter::create(&tmp, request.fps)?;
         let decoded = run_ffmpeg(ffmpeg, request, |jpeg| {
@@ -154,7 +154,18 @@ impl FrameCacheStore {
             let _ = fs::remove_dir_all(&tmp);
             return Err(err);
         }
-        fs::rename(&tmp, dir).map_err(|e| media(format!("cannot finish the Frame Cache: {e}")))
+        match fs::rename(&tmp, dir) {
+            Ok(()) => Ok(()),
+            // Another process built the same cache first: theirs is as good.
+            Err(_) if dir.join("index.bin").is_file() => {
+                let _ = fs::remove_dir_all(&tmp);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&tmp);
+                Err(media(format!("cannot finish the Frame Cache: {e}")))
+            }
+        }
     }
 
     /// Deletes least recently used caches until the rest fit the cap.
@@ -192,8 +203,25 @@ impl FrameCacheStore {
     }
 }
 
+/// Where the cache `dir` is built: its whole name (keys hold dots, so no
+/// extension is swapped) plus this process's id, so two processes building
+/// at once never share or delete each other's half-written frames.
+pub fn build_dir(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".tmp-{}", std::process::id()));
+    dir.with_file_name(name)
+}
+
+/// A build nobody has written to for an hour: `frames.bin` grows while a
+/// build runs (its folder's time does not change), so it is judged by that.
 fn is_stale(path: &Path) -> bool {
-    fs::metadata(path)
+    let frames = path.join("frames.bin");
+    let written = if frames.is_file() {
+        frames
+    } else {
+        path.to_owned()
+    };
+    fs::metadata(written)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
@@ -224,7 +252,7 @@ fn media(why: String) -> PlayerError {
 }
 
 fn cache_key(request: &CacheRequest) -> Result<String, PlayerError> {
-    let hash = hash_file(request.video)?;
+    let hash = media_hash(request.video)?;
     let theme: String = request
         .theme_id
         .chars()
@@ -237,6 +265,28 @@ fn cache_key(request: &CacheRequest) -> Result<String, PlayerError> {
         request.fps,
         request.max_frame_bytes / 1024
     ))
+}
+
+/// [`hash_file`], remembered per path, size and modified time: leaving
+/// Stopped reloads the Background, and re-reading a video of hundreds of MB
+/// each time would cost a CPU and disk spike for nothing.
+pub fn media_hash(path: &Path) -> Result<u64, PlayerError> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Seen = HashMap<(PathBuf, u64, Option<SystemTime>), u64>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let meta =
+        fs::metadata(path).map_err(|e| media(format!("cannot read {}: {e}", path.display())))?;
+    let id = (path.to_owned(), meta.len(), meta.modified().ok());
+    if let Some(hash) = SEEN.lock().unwrap().as_ref().and_then(|s| s.get(&id)) {
+        return Ok(*hash);
+    }
+    let hash = hash_file(path)?;
+    SEEN.lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(id, hash);
+    Ok(hash)
 }
 
 /// FNV-1a over the file: a stable name for the media, not a security hash.
