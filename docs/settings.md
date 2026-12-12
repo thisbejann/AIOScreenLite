@@ -1,11 +1,25 @@
 # Settings
 
-`aioscreen play` reads `%APPDATA%\AIOScreenLite\settings.toml` (or the file `--settings` names) and applies a save to the running player within a second. A missing file means the defaults; a file that does not parse leaves the last good settings in force and says so in `aioscreen diag` (`settings=`).
+The tray app's settings window and `aioscreen play` both use `%APPDATA%\AIOScreenLite\settings.toml` (or the file `--settings` names). The window saves it on every change; the player applies a save within a second, whoever made it. A missing file means the defaults; a file that does not parse leaves the last good settings in force and says so in `aioscreen diag` (`settings=`).
 
 ```toml
+# The Theme the tray app plays: its id, as `aioscreen themes` lists it.
+# Left out: the first Theme that fits the LCD.
+theme = "1796304118000_77aM"
+
 # How long a change must hold before the LCD follows it. Alt-tabbing past a
 # maximized window changes nothing.
 debounce_ms = 500
+
+# Video Backgrounds play at this rate, 1 to 60. A change reloads the Theme
+# (the Frame Cache for a new rate is built once).
+fps = 30
+
+# The LCD backlight, 0 to 100. Applies at once.
+brightness = 100
+
+# Frame Caches together stay under this many MB; the least recently used go first.
+cache_limit_mb = 2048
 
 # What each Trigger does: "keep" (keep running), "pause", "stop" or "lcd-off".
 # When several fire, the strongest wins: lcd-off > stop > pause > keep.
