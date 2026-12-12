@@ -96,6 +96,7 @@ mod adlx {
 
     pub struct Adlx {
         _dll: Dll,
+        terminate: unsafe extern "system" fn() -> i32,
         perf: *mut c_void,
         gpu: *mut c_void,
     }
@@ -110,12 +111,16 @@ mod adlx {
         let init = dll
             .symbol("ADLXInitialize")
             .ok_or("amdadlx64.dll has no ADLXInitialize")?;
+        let terminate = dll
+            .symbol("ADLXTerminate")
+            .ok_or("amdadlx64.dll has no ADLXTerminate")?;
         // SAFETY: the signatures are those of the ADLX SDK (ADLX.h); every
         // interface pointer comes from ADLX and is used with its own vtable.
         unsafe {
             let query: unsafe extern "system" fn(*mut u64) -> i32 = std::mem::transmute(query);
             let init: unsafe extern "system" fn(u64, *mut *mut c_void) -> i32 =
                 std::mem::transmute(init);
+            let terminate: unsafe extern "system" fn() -> i32 = std::mem::transmute(terminate);
             let mut version = 0u64;
             if query(&mut version) != ADLX_OK {
                 return Err("ADLX would not report its version".into());
@@ -128,6 +133,7 @@ mod adlx {
 
             let mut list = std::ptr::null_mut();
             if call(system, SYSTEM_GET_GPUS)(system, &mut list) != ADLX_OK || list.is_null() {
+                terminate();
                 return Err("ADLX lists no GPUs".into());
             }
             let size: unsafe extern "system" fn(*mut c_void) -> u32 =
@@ -158,15 +164,18 @@ mod adlx {
             }
             release(list);
             if chosen.is_null() {
+                terminate();
                 return Err("ADLX lists no GPUs".into());
             }
             let mut perf = std::ptr::null_mut();
             if call(system, SYSTEM_GET_PERF)(system, &mut perf) != ADLX_OK || perf.is_null() {
                 release(chosen);
+                terminate();
                 return Err("ADLX has no performance monitoring on this GPU".into());
             }
             Ok(Adlx {
                 _dll: dll,
+                terminate,
                 perf,
                 gpu: chosen,
             })
@@ -210,6 +219,8 @@ mod adlx {
             unsafe {
                 release(self.perf);
                 release(self.gpu);
+                // Ends the ADLX session `open` started.
+                (self.terminate)();
             }
         }
     }

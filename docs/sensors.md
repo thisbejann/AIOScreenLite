@@ -23,6 +23,8 @@ CPU temperature needs the signed PawnIO driver, its `AMDFamily17` module, and an
 2. Download the PawnIO.Modules release from <https://github.com/namazso/PawnIO.Modules/releases> and copy `AMDFamily17.bin` to `C:\Program Files\PawnIO\modules\`. The player also looks in a `modules` folder beside `aioscreen.exe`, and in the folder named by the environment variable `AIOSCREEN_PAWNIO_MODULES`.
 3. Run the player from an elevated terminal.
 
+The module is loaded into a kernel driver, so keep the folder you put it in writable by administrators only (the `Program Files` folder already is).
+
 Without these, `cpuLayout_temperature` shows "--" and the player logs `CPU temperature shows "--": <reason>` (not installed, module missing, or needs elevation).
 
 Only AMD Ryzen (family 17h and later) is supported. GPU readings need an AMD Radeon driver (`amdadlx64.dll`).

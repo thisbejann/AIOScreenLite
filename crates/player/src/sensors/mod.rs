@@ -83,6 +83,9 @@ impl LiveSensors {
                 Err(why) => eprintln!("aioscreen: CPU temperature shows \"--\": {why}"),
             }
         }
+        // CPU load is a difference between two samples; let the first one
+        // cover a real interval so the first frame already shows it.
+        std::thread::sleep(std::time::Duration::from_millis(150));
         Self::from_readers(readers)
     }
 }
