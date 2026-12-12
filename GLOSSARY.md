@@ -1,0 +1,62 @@
+# AIOScreenLite
+
+Drives the LCD on the user's AIO cooler with far less CPU and memory than the vendor app, and adds Wallpaper Engine–style rules for when the animation plays.
+
+## Hardware and vendor app
+
+**LCD**:
+The display on the AIO cooler pump: a 6.67" 2400×1080 panel reached over USB serial.
+_Avoid_: screen, monitor, device (ambiguous with the PC's own monitors)
+
+**Vendor App**:
+LOVINGCOOL MONITOR, the Electron app that ships with the cooler and that this project replaces at runtime.
+_Avoid_: original app, LOVINGCOOL
+
+**Live Mode**:
+The **LCD** mode where the PC streams every frame to it, as opposed to the **LCD** playing content from its own storage.
+
+## Content
+
+**Theme**:
+A layout the **Vendor App** saved: a **Background** plus **Sensor Widgets**, positioned for the **LCD**.
+_Avoid_: skin, wallpaper
+
+**Background**:
+The video or image that fills a **Theme**.
+
+**Sensor Widget**:
+An element of a **Theme** that shows live PC data, such as a temperature, a load or the clock.
+_Avoid_: overlay, gauge (unless it is literally a gauge)
+
+## Playback
+
+**Playback State**:
+One of **Playing**, **Paused**, **Stopped** or **LCD Off**.
+
+**Playing**:
+The **Background** animates and frames stream to the **LCD**.
+
+**Paused**:
+The **Background** is frozen on its last frame, kept ready for an instant resume; **Sensor Widgets** still refresh about once a second.
+_Avoid_: suspended
+
+**Stopped**:
+The **Background** is unloaded to free memory and the **LCD** shows a static snapshot; **Sensor Widgets** still refresh about once a second.
+_Avoid_: off, killed
+
+**LCD Off**:
+The **LCD** backlight is off; nothing is drawn and nothing streams.
+_Avoid_: blank, sleep
+
+**Frame Cache**:
+A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution, so playback doesn't decode the video again.
+
+**Trigger**:
+A condition on the PC that can change the **Playback State**: another app focused, maximized, fullscreen or playing audio, or the display asleep.
+
+**Trigger Action**:
+What a **Trigger** does when it fires: keep running, pause, stop, or turn the **LCD Off**. When several fire, the strongest wins, in that order.
+
+**App Rule**:
+A **Trigger Action** bound to a specific program while it is running or while it is focused; it takes precedence over the general **Triggers**.
+_Avoid_: application rule, per-app setting
