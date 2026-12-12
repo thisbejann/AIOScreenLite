@@ -524,8 +524,15 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
 
     /// One tick, then the wait it asks for (cut short when the PC changes).
     pub fn step(&mut self) -> Result<(), PlayerError> {
+        self.step_then(|_| {})
+    }
+
+    /// [`Player::step`], calling `after_tick` between the tick and the wait,
+    /// so whoever shows the player's state shows it as soon as it changes.
+    pub fn step_then(&mut self, after_tick: impl FnOnce(&Self)) -> Result<(), PlayerError> {
         let began = self.clock.monotonic();
         let wait = self.tick()?;
+        after_tick(self);
         // Encoding and sending take time; do not add it to the interval.
         let spent = self.clock.monotonic().saturating_sub(began);
         let wait = wait.saturating_sub(spent);

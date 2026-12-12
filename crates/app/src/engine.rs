@@ -106,6 +106,18 @@ impl Engine {
         }
     }
 
+    /// The tray's Pause and Resume. The wanted state flips here, at once,
+    /// so a second click undoes the first even before the player has seen it.
+    pub fn toggle_hold(&self) -> bool {
+        let held = {
+            let mut status = self.status.lock().unwrap();
+            status.held = !status.held;
+            status.held
+        };
+        self.send(Command::Hold(held));
+        held
+    }
+
     pub fn status(&self) -> Status {
         self.status.lock().unwrap().clone()
     }
@@ -317,7 +329,16 @@ where
                 Command::Quit => break 'run,
             }
         }
-        if let Err(why) = player.step() {
+        // Published between the tick and the wait: the tray shows a change
+        // as soon as the LCD does, not a wait (up to a second) later.
+        let stepped = player.step_then(|player| {
+            let (state, reason) = (player.playback_state(), player.reason().to_owned());
+            shared.update(|s| {
+                s.state = Some(state);
+                s.reason = reason;
+            });
+        });
+        if let Err(why) = stepped {
             shared.note(Some(format!("The player stopped: {why}")));
             break;
         }
@@ -351,16 +372,6 @@ where
                 }
             }
         }
-        let (state, reason, held) = (
-            player.playback_state(),
-            player.reason().to_owned(),
-            player.hold().is_some(),
-        );
-        shared.update(|s| {
-            s.state = Some(state);
-            s.reason = reason;
-            s.held = held;
-        });
     }
     let _ = player.lcd_off();
     shared.update(|s| s.state = Some(PlaybackState::LcdOff));

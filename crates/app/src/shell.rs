@@ -471,8 +471,8 @@ fn on_menu(id: &str) {
     match id {
         "pause" => {
             with_app(|app| {
-                let held = app.engine.status().held;
-                app.engine.send(Command::Hold(!held));
+                app.engine.toggle_hold();
+                app.refresh();
             });
         }
         "settings" => open_settings(),
