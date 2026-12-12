@@ -80,7 +80,8 @@ pub struct CacheRequest<'a> {
     /// The LCD's frame size.
     pub frame_size: (u32, u32),
     /// Where the video goes on the frame: x, y, width, height in pixels.
-    pub area: (u32, u32, u32, u32),
+    /// May hang over the frame's edges; only the part on it is kept.
+    pub area: (i64, i64, u32, u32),
     pub fps: u32,
     pub max_frame_bytes: usize,
 }
@@ -99,13 +100,18 @@ impl FrameCacheStore {
         }
     }
 
-    /// The cache for `request`: reused when built, else built with `ffmpeg`.
+    /// The cache for `request`: reused when built, else built with the ffmpeg
+    /// `ffmpeg` finds (only then is it needed).
     /// Afterwards the oldest-used other caches go until the cap holds.
-    pub fn ensure(&self, ffmpeg: &Path, request: &CacheRequest) -> Result<FrameCache, PlayerError> {
+    pub fn ensure(
+        &self,
+        ffmpeg: impl FnOnce() -> Result<PathBuf, PlayerError>,
+        request: &CacheRequest,
+    ) -> Result<FrameCache, PlayerError> {
         let key = cache_key(request)?;
         let dir = self.root.join(&key);
         if !dir.join("index.bin").is_file() {
-            self.build(ffmpeg, request, &dir)?;
+            self.build(&ffmpeg()?, request, &dir)?;
         }
         let cache = FrameCache::open(&dir)?;
         touch(&dir.join("index.bin"));
@@ -242,12 +248,25 @@ fn run_ffmpeg(
 ) -> Result<(), PlayerError> {
     let (fw, fh) = request.frame_size;
     let (x, y, w, h) = request.area;
+    let (vx, vy) = (x.max(0), y.max(0));
+    let visible_w = (x + i64::from(w)).min(i64::from(fw)) - vx;
+    let visible_h = (y + i64::from(h)).min(i64::from(fh)) - vy;
+    if visible_w <= 0 || visible_h <= 0 {
+        return Err(media("the Background lies outside the LCD".to_owned()));
+    }
     let mut filter = format!(
         "fps={},scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h}",
         request.fps
     );
-    if (x, y, w, h) != (0, 0, fw, fh) {
-        filter.push_str(&format!(",pad={fw}:{fh}:{x}:{y}:black"));
+    if (visible_w, visible_h) != (i64::from(w), i64::from(h)) {
+        filter.push_str(&format!(
+            ",crop={visible_w}:{visible_h}:{}:{}",
+            vx - x,
+            vy - y
+        ));
+    }
+    if (vx, vy, visible_w, visible_h) != (0, 0, i64::from(fw), i64::from(fh)) {
+        filter.push_str(&format!(",pad={fw}:{fh}:{vx}:{vy}:black"));
     }
     let mut child = Command::new(ffmpeg)
         .args(["-v", "error", "-nostdin", "-i"])
