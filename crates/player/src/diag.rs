@@ -1,0 +1,315 @@
+//! Diag: the running player reports its own state over a named pipe, so a
+//! check reads ground truth instead of trusting a window. Nothing runs, and
+//! nothing is counted, unless the player was started with a [`DiagHub`].
+
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use aioscreen_lcd::DeviceInfo;
+
+use crate::PlaybackState;
+
+/// The pipe `aioscreen play --diag` serves and `aioscreen diag` reads.
+pub const DEFAULT_PIPE: &str = "aioscreenlite-diag";
+
+#[derive(Default)]
+struct Live {
+    theme: String,
+    lcd: String,
+    state: Option<PlaybackState>,
+    reason: String,
+    widgets: Vec<String>,
+}
+
+/// Shared between the player (writes, once per tick) and the pipe thread
+/// (reads, once per request).
+pub struct DiagHub {
+    started: Instant,
+    frames: AtomicU64,
+    keep_alives: AtomicU64,
+    live: Mutex<Live>,
+}
+
+impl DiagHub {
+    pub fn new(theme: &str, info: &DeviceInfo) -> Arc<Self> {
+        let (w, h) = info.frame_size();
+        Arc::new(Self {
+            started: Instant::now(),
+            frames: AtomicU64::new(0),
+            keep_alives: AtomicU64::new(0),
+            live: Mutex::new(Live {
+                theme: theme.to_owned(),
+                lcd: format!(
+                    "connected model={} firmware={} frame={w}x{h}",
+                    info.model, info.version
+                ),
+                ..Live::default()
+            }),
+        })
+    }
+
+    pub(crate) fn frame_sent(&self, state: PlaybackState, reason: &str, widgets: &[String]) {
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        let mut live = self.live.lock().unwrap();
+        live.state = Some(state);
+        reason.clone_into(&mut live.reason);
+        live.widgets = widgets.to_vec();
+    }
+
+    pub(crate) fn kept_alive(&self, state: PlaybackState, reason: &str) {
+        self.keep_alives.fetch_add(1, Ordering::Relaxed);
+        let mut live = self.live.lock().unwrap();
+        live.state = Some(state);
+        reason.clone_into(&mut live.reason);
+    }
+
+    /// The report: `key=value` lines. `usage` is the process's CPU and memory
+    /// since the previous report.
+    pub fn report(&self, usage: &Usage) -> String {
+        let live = self.live.lock().unwrap();
+        let frames = self.frames.load(Ordering::Relaxed);
+        let uptime = self.started.elapsed().as_secs_f64();
+        let mut out = String::new();
+        let line = |out: &mut String, k: &str, v: &dyn std::fmt::Display| {
+            let _ = writeln!(out, "{k}={v}");
+        };
+        line(
+            &mut out,
+            "state",
+            &live.state.map_or("starting", PlaybackState::name),
+        );
+        line(&mut out, "reason", &live.reason);
+        line(&mut out, "theme", &live.theme);
+        line(&mut out, "lcd", &live.lcd);
+        line(&mut out, "frames_sent", &frames);
+        line(
+            &mut out,
+            "keep_alives",
+            &self.keep_alives.load(Ordering::Relaxed),
+        );
+        line(&mut out, "fps", &format!("{:.2}", usage.fps(frames)));
+        line(&mut out, "uptime_s", &format!("{uptime:.1}"));
+        line(
+            &mut out,
+            "cpu_percent",
+            &format!("{:.2}", usage.cpu_percent),
+        );
+        line(
+            &mut out,
+            "working_set_mb",
+            &format!("{:.1}", usage.working_set_mb),
+        );
+        for (i, text) in live.widgets.iter().enumerate() {
+            line(&mut out, &format!("widget.{i}"), text);
+        }
+        out
+    }
+}
+
+/// Process CPU and memory, measured at report time.
+pub struct Usage {
+    /// Of the whole machine (all logical processors), since the last report.
+    pub cpu_percent: f64,
+    pub working_set_mb: f64,
+    frames_since: f64,
+    window_s: f64,
+}
+
+impl Usage {
+    fn fps(&self, frames: u64) -> f64 {
+        if self.window_s <= 0.0 {
+            return 0.0;
+        }
+        (frames as f64 - self.frames_since) / self.window_s
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::io::Write;
+    use std::os::windows::io::FromRawHandle;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use super::{DiagHub, Usage};
+
+    type Handle = *mut c_void;
+    const INVALID: Handle = -1isize as Handle;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateNamedPipeW(
+            name: *const u16,
+            open_mode: u32,
+            pipe_mode: u32,
+            max_instances: u32,
+            out_buffer: u32,
+            in_buffer: u32,
+            default_timeout: u32,
+            security: *mut c_void,
+        ) -> Handle;
+        fn ConnectNamedPipe(pipe: Handle, overlapped: *mut c_void) -> i32;
+        fn FlushFileBuffers(file: Handle) -> i32;
+        fn GetCurrentProcess() -> Handle;
+        fn GetProcessTimes(
+            process: Handle,
+            creation: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+        fn K32GetProcessMemoryInfo(process: Handle, counters: *mut MemoryCounters, cb: u32) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemoryCounters {
+        cb: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        rest: [usize; 6],
+    }
+
+    /// CPU time of this process in 100 ns units.
+    fn cpu_time() -> u64 {
+        let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+        // SAFETY: the pointers are to live locals of the FILETIME size.
+        unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) };
+        k + u
+    }
+
+    fn working_set() -> usize {
+        let mut counters = MemoryCounters {
+            cb: std::mem::size_of::<MemoryCounters>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `counters` is a PROCESS_MEMORY_COUNTERS-sized buffer.
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        counters.working_set
+    }
+
+    /// Serves reports on `\\.\pipe\<name>` from a background thread that
+    /// sleeps in `ConnectNamedPipe` until a client asks.
+    pub fn serve(hub: Arc<DiagHub>, name: &str) -> std::io::Result<()> {
+        let wide: Vec<u16> = format!(r"\\.\pipe\{name}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // Create the first instance now, so the pipe exists when we return
+        // and a bad name fails here.
+        let first = create(&wide)? as usize;
+        std::thread::Builder::new()
+            .name("diag".into())
+            .spawn(move || {
+                let cpus = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+                let mut last = (Instant::now(), cpu_time(), 0.0f64);
+                let mut pipe = Some(first);
+                loop {
+                    let handle = match pipe.take() {
+                        Some(h) => h as Handle,
+                        None => match create(&wide) {
+                            Ok(h) => h,
+                            Err(_) => return,
+                        },
+                    };
+                    // SAFETY: `handle` is a pipe we created.
+                    unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+                    let now = Instant::now();
+                    let cpu = cpu_time();
+                    let window = now.duration_since(last.0).as_secs_f64();
+                    let cpu_s = (cpu - last.1) as f64 / 1e7;
+                    let frames = hub.frames.load(std::sync::atomic::Ordering::Relaxed);
+                    let usage = Usage {
+                        cpu_percent: if window > 0.0 {
+                            cpu_s / window / cpus * 100.0
+                        } else {
+                            0.0
+                        },
+                        working_set_mb: working_set() as f64 / (1024.0 * 1024.0),
+                        frames_since: last.2,
+                        window_s: window,
+                    };
+                    last = (now, cpu, frames as f64);
+                    let text = hub.report(&usage);
+                    // SAFETY: File takes ownership of the handle and closes it.
+                    let mut file = unsafe { File::from_raw_handle(handle) };
+                    let _ = file.write_all(text.as_bytes());
+                    // Flushing a pipe waits until the client has read it all;
+                    // closing is what ends the client's read, a disconnect would fail it.
+                    unsafe {
+                        FlushFileBuffers(file_handle(&file));
+                    }
+                    drop(file);
+                }
+            })?;
+        Ok(())
+    }
+
+    fn file_handle(file: &File) -> Handle {
+        use std::os::windows::io::AsRawHandle;
+        file.as_raw_handle()
+    }
+
+    fn create(wide: &[u16]) -> std::io::Result<Handle> {
+        const OUTBOUND: u32 = 2;
+        const BYTE_WAIT: u32 = 0;
+        // Local clients only: the report names the Theme and widget texts.
+        const REJECT_REMOTE_CLIENTS: u32 = 0x8;
+        // SAFETY: `wide` is NUL-terminated.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                OUTBOUND,
+                BYTE_WAIT | REJECT_REMOTE_CLIENTS,
+                1,
+                8192,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(handle)
+    }
+
+    /// Reads one report from a running player.
+    pub fn read(name: &str) -> std::io::Result<String> {
+        use std::io::Read;
+        let path = format!(r"\\.\pipe\{name}");
+        let mut last = None;
+        for _ in 0..20 {
+            match File::open(&path) {
+                Ok(mut file) => {
+                    let mut text = String::new();
+                    file.read_to_string(&mut text)?;
+                    return Ok(text);
+                }
+                Err(err) => {
+                    last = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+        Err(last.unwrap())
+    }
+}
+
+#[cfg(windows)]
+pub use windows::{read, serve};
+
+#[cfg(not(windows))]
+pub fn serve(_hub: Arc<DiagHub>, _name: &str) -> std::io::Result<()> {
+    Err(std::io::Error::other("Diag needs Windows"))
+}
+
+#[cfg(not(windows))]
+pub fn read(_name: &str) -> std::io::Result<String> {
+    Err(std::io::Error::other("Diag needs Windows"))
+}

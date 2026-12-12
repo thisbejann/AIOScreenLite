@@ -9,6 +9,7 @@
 
 mod backdrop;
 mod clock;
+pub mod diag;
 mod encode;
 mod error;
 pub mod fake;
@@ -16,13 +17,18 @@ mod fonts;
 mod player;
 mod render;
 mod sensors;
+mod state;
+mod tap;
 mod timefmt;
 
 pub use backdrop::{load_scene, Backdrop, StaticBackdrop};
 pub use clock::{Clock, LocalTime, SystemClock};
+pub use diag::DiagHub;
 pub use encode::encode_jpeg;
 pub use error::PlayerError;
 pub use fonts::FontBook;
 pub use player::{Player, REFRESH};
 pub use render::{widget_text, Renderer};
 pub use sensors::{NoSensors, SensorSource};
+pub use state::PlaybackState;
+pub use tap::FrameTap;

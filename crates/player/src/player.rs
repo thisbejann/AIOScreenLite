@@ -1,12 +1,20 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use aioscreen_lcd::{Lcd, Transport};
 
-use crate::{encode_jpeg, Backdrop, Clock, PlayerError, Renderer, SensorSource};
+use crate::{
+    encode_jpeg, Backdrop, Clock, DiagHub, FrameTap, PlaybackState, PlayerError, Renderer,
+    SensorSource,
+};
 
 /// Widgets are checked this often, and the LCD is told Live Mode is still on
 /// (it must hear something at least every 1.5 s).
 pub const REFRESH: Duration = Duration::from_secs(1);
+
+/// Until Triggers exist (#6) the player is always Playing.
+const STATE: PlaybackState = PlaybackState::Playing;
+const REASON: &str = "no Triggers yet";
 
 /// Plays one Theme on the LCD.
 ///
@@ -21,6 +29,8 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     clock: C,
     start: Duration,
     shown: Option<(u64, Vec<String>)>,
+    tap: Option<FrameTap>,
+    diag: Option<Arc<DiagHub>>,
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
@@ -40,7 +50,21 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             clock,
             start,
             shown: None,
+            tap: None,
+            diag: None,
         }
+    }
+
+    /// Writes every frame sent from now on to `tap`.
+    pub fn with_tap(mut self, tap: FrameTap) -> Self {
+        self.tap = Some(tap);
+        self
+    }
+
+    /// Reports to `diag` after every tick.
+    pub fn with_diag(mut self, diag: Arc<DiagHub>) -> Self {
+        self.diag = Some(diag);
+        self
     }
 
     /// One pass: sends a frame if anything on it changed, else a keep-alive.
@@ -54,10 +78,20 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         let wanted = (id, texts);
         if self.shown.as_ref() == Some(&wanted) {
             self.lcd.keep_alive()?;
+            if let Some(diag) = &self.diag {
+                diag.kept_alive(STATE, REASON);
+            }
         } else {
             let image = self.renderer.draw(picture, &wanted.1);
             let jpeg = encode_jpeg(&image, self.lcd.info().max_frame_bytes())?;
             self.lcd.send_frame(&jpeg)?;
+            if let Some(tap) = &mut self.tap {
+                // A full disk must not stop the LCD; the tap is an observer.
+                let _ = tap.record(&jpeg, STATE);
+            }
+            if let Some(diag) = &self.diag {
+                diag.frame_sent(STATE, REASON, &wanted.1);
+            }
             self.shown = Some(wanted);
         }
         Ok(match self.backdrop.next_change(elapsed) {
