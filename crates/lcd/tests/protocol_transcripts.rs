@@ -107,7 +107,7 @@ fn brightness() {
 fn backlight_off_and_on() {
     let mut lcd = connected("4.0");
     lcd.send_frame(&JPEG).unwrap();
-    lcd.screen_off().unwrap();
+    lcd.lcd_off().unwrap();
     lcd.set_backlight(100).unwrap();
     assert_golden("backlight", &lcd.into_transport().transcript());
 }

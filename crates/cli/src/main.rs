@@ -16,8 +16,8 @@ Commands:
                         Keeps the picture up until Ctrl+C, or sends it once
                         with --once.
   brightness <0-100>    Set the backlight level.
-  off                   End Live Mode and turn the screen off.
-  on [--brightness N]   Turn the screen back on (default level 100).
+  off                   End Live Mode and turn the LCD off.
+  on [--brightness N]   Turn the LCD back on (default level 100).
   info                  Print what the LCD reports about itself.
 
 Without --port, the LCD is found by its USB ID.";
@@ -31,9 +31,9 @@ enum Action {
         rotation: Rotation,
         once: bool,
     },
-    Brightness(u8),
+    /// `brightness <level>` and `on`, which both set the backlight level.
+    Backlight(u8),
     Off,
-    On(u8),
     Info,
 }
 
@@ -79,18 +79,16 @@ fn run(args: Args) -> Result<(), String> {
                 info.max_frame_bytes() / 1024
             );
         }
-        Action::Brightness(level) => lcd.set_backlight(level).map_err(lcd_err)?,
-        Action::On(level) => lcd.set_backlight(level).map_err(lcd_err)?,
-        Action::Off => lcd.screen_off().map_err(lcd_err)?,
+        Action::Backlight(level) => lcd.set_backlight(level).map_err(lcd_err)?,
+        Action::Off => lcd.lcd_off().map_err(lcd_err)?,
         Action::Show {
             image,
             rotation,
             once,
         } => {
             let info = lcd.info();
-            let jpeg =
-                frame::jpeg_frame(&image, info.frame_size(), rotation, info.max_frame_bytes())?;
             let (w, h) = info.frame_size();
+            let jpeg = frame::jpeg_frame(&image, (w, h), rotation, info.max_frame_bytes())?;
             println!("sending {w}x{h} JPEG, {} KB", jpeg.len().div_ceil(1024));
             lcd.send_frame(&jpeg).map_err(lcd_err)?;
             if !once {
@@ -109,16 +107,16 @@ fn run(args: Args) -> Result<(), String> {
 fn parse(raw: Vec<String>) -> Result<Args, String> {
     let mut positional = Vec::new();
     let mut port = None;
-    let mut rotate = 0u32;
+    let mut rotate = None;
     let mut once = false;
-    let mut level = 100u8;
+    let mut level = None;
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().ok_or(format!("{flag} needs a value"));
         match arg.as_str() {
             "--port" => port = Some(value("--port")?),
-            "--rotate" => rotate = number(&value("--rotate")?, "--rotate")?,
-            "--brightness" => level = percent(&value("--brightness")?)?,
+            "--rotate" => rotate = Some(number(&value("--rotate")?, "--rotate")?),
+            "--brightness" => level = Some(percent(&value("--brightness")?)?),
             "--once" => once = true,
             "-h" | "--help" => return Err(String::new()),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
@@ -128,15 +126,26 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     let mut positional = positional.into_iter();
     let command = positional.next().ok_or("missing command")?;
     let mut operand = || positional.next();
+    let only_for = |flag: &str, set: bool, owner: &str| {
+        if set && command != owner {
+            Err(format!("{flag} only applies to {owner}"))
+        } else {
+            Ok(())
+        }
+    };
+    only_for("--rotate", rotate.is_some(), "show")?;
+    only_for("--once", once, "show")?;
+    only_for("--brightness", level.is_some(), "on")?;
     let action = match command.as_str() {
         "show" => Action::Show {
             image: operand().ok_or("show needs an image path")?.into(),
-            rotation: Rotation::from_degrees(rotate).ok_or("--rotate takes 0, 90, 180 or 270")?,
+            rotation: Rotation::from_degrees(rotate.unwrap_or(0))
+                .ok_or("--rotate takes 0, 90, 180 or 270")?,
             once,
         },
-        "brightness" => Action::Brightness(percent(&operand().ok_or("brightness needs a level")?)?),
+        "brightness" => Action::Backlight(percent(&operand().ok_or("brightness needs a level")?)?),
         "off" => Action::Off,
-        "on" => Action::On(level),
+        "on" => Action::Backlight(level.unwrap_or(100)),
         "info" => Action::Info,
         other => return Err(format!("unknown command {other}")),
     };

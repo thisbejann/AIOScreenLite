@@ -56,7 +56,7 @@ Example, `getDeviceInfo` with no payload: `55 AA 07 00 06 0C 01` (0x55 + 0xAA + 
 | `0x03` | `[level]`, 0–100 | none | `setLight` | `device.js` `getActions().setLight`; called with 100 after connecting (`_baseClass/deviceList.js` `connectDevice`) and 95 (`util/deviceList.js`) |
 | `0x06` | none | device-info JSON | `getDeviceInfo` | `device.js` `getActions().getDeviceInfo` |
 | `0x11` | none | none | Live Mode on / keep-alive | `device.js` `sendPic`, `keepSending` |
-| `0x14` | `[0, 0]` | none | `setMotionBeforeOffScreen` | `device.js` `getActions().setMotionBeforeOffScreen` |
+| `0x14` | `[0, 0]` | none | `setMotionBeforeOffScreen`, used for **LCD Off** | `device.js` `getActions().setMotionBeforeOffScreen` |
 
 Other commands seen in the code and not used here: `0x01` restart, `0x0C` firmware upload header, `0x12`/`0x13` startup and standby animation upload, `0x15` motion timeout, `0x16` switch to USB display, `0x20` set region, `0x21` close, `0x23` set serial number, `0x25` motor, `0x26` real-time play timeout (firmware ≥ 4.1).
 

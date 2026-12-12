@@ -21,8 +21,8 @@ pub enum Command {
     /// Enter (or keep alive) Live Mode. Vendor App sends it before the first
     /// frame and every 1.5 s while streaming.
     Live = 0x11,
-    /// Screen off, payload `[0, 0]`. Vendor App name: `setMotionBeforeOffScreen`.
-    ScreenOff = 0x14,
+    /// LCD Off, payload `[0, 0]`. Vendor App name: `setMotionBeforeOffScreen`.
+    LcdOff = 0x14,
 }
 
 /// 16-bit sum of all bytes, as the LCD checks it.
@@ -65,40 +65,25 @@ pub struct Reply {
     pub payload: Vec<u8>,
 }
 
-/// Outcome of scanning received bytes for a reply.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Scan {
-    /// A full reply, and how many bytes of the buffer it consumed.
-    Reply(Reply, usize),
-    /// Not enough bytes yet.
-    Incomplete,
-}
-
-/// Finds the first complete reply in `buf`, skipping any noise before `55 AA`.
-pub fn scan_reply(buf: &[u8]) -> Scan {
-    let Some(start) = buf.windows(2).position(|w| w == MAGIC) else {
-        return Scan::Incomplete;
-    };
-    let packet = &buf[start..];
-    if packet.len() < 5 {
-        return Scan::Incomplete;
+/// Finds the first complete reply in `buf`, skipping noise and any `55 AA`
+/// whose length field is impossible. `None` means more bytes are needed.
+pub fn scan_reply(buf: &[u8]) -> Option<Reply> {
+    let mut from = 0;
+    while let Some(offset) = buf[from..].windows(2).position(|w| w == MAGIC) {
+        let packet = &buf[from + offset..];
+        if packet.len() < 5 {
+            return None;
+        }
+        let len = usize::from(u16::from_le_bytes([packet[2], packet[3]]));
+        if len >= 7 {
+            return (packet.len() >= len).then(|| Reply {
+                command: packet[4],
+                payload: packet[5..len - 2].to_vec(),
+            });
+        }
+        from += offset + 2;
     }
-    let len = usize::from(u16::from_le_bytes([packet[2], packet[3]]));
-    if len < 7 {
-        // A corrupt length can never complete; drop the magic and rescan.
-        return match scan_reply(&buf[start + 2..]) {
-            Scan::Reply(reply, used) => Scan::Reply(reply, start + 2 + used),
-            Scan::Incomplete => Scan::Incomplete,
-        };
-    }
-    if packet.len() < len {
-        return Scan::Incomplete;
-    }
-    let reply = Reply {
-        command: packet[4],
-        payload: packet[5..len - 2].to_vec(),
-    };
-    Scan::Reply(reply, start + len)
+    None
 }
 
 /// Status codes the LCD answers with instead of JSON

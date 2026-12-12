@@ -9,7 +9,7 @@ use std::fmt;
 use std::io;
 use std::time::Duration;
 
-use protocol::{Command, Scan};
+use protocol::Command;
 pub use transport::{find_port, SerialTransport, Transport, USB_PIDS, USB_VID};
 
 /// Everything that can go wrong talking to the LCD.
@@ -31,8 +31,8 @@ impl fmt::Display for LcdError {
         match self {
             Self::NotFound => write!(
                 f,
-                "no LCD found: no serial port with USB ID {USB_VID:04X}:{:04X} is connected",
-                USB_PIDS[0]
+                "no LCD found: no serial port with USB ID {USB_VID:04X}:{:04X} or {USB_VID:04X}:{:04X} is connected",
+                USB_PIDS[0], USB_PIDS[1]
             ),
             Self::PortBusy(port) => write!(
                 f,
@@ -125,7 +125,7 @@ impl DeviceInfo {
     pub fn max_frame_bytes(&self) -> usize {
         let kib = if self.is_667() || self.width.max(self.height) >= 1024 {
             120
-        } else if self.framed_frames() {
+        } else if self.wraps_frames() {
             80
         } else {
             50
@@ -134,7 +134,7 @@ impl DeviceInfo {
     }
 
     /// Firmware newer than 2.8 wants each frame wrapped with length and sum.
-    pub fn framed_frames(&self) -> bool {
+    pub fn wraps_frames(&self) -> bool {
         self.version > 2.8
     }
 
@@ -190,7 +190,7 @@ impl<T: Transport> Lcd<T> {
             self.send(Command::Live, &[])?;
             self.live = true;
         }
-        if self.info.framed_frames() {
+        if self.info.wraps_frames() {
             self.transport.write_all(&protocol::encode_frame(jpeg))?;
         } else {
             self.transport.write_all(jpeg)?;
@@ -203,12 +203,12 @@ impl<T: Transport> Lcd<T> {
         self.send(Command::Live, &[])
     }
 
-    /// Ends Live Mode and turns the screen off, as the Vendor App does when
+    /// Ends Live Mode and turns the LCD off, as the Vendor App does when
     /// Windows locks or sleeps.
-    pub fn screen_off(&mut self) -> Result<(), LcdError> {
+    pub fn lcd_off(&mut self) -> Result<(), LcdError> {
         self.end_stream()?;
         self.transport.pause(SETTLE_BEFORE_SCREEN_OFF);
-        self.send(Command::ScreenOff, &[0, 0])
+        self.send(Command::LcdOff, &[0, 0])
     }
 
     /// Ends Live Mode; the LCD goes back to its own content.
@@ -239,7 +239,7 @@ fn read_reply<T: Transport>(transport: &mut T) -> Result<protocol::Reply, LcdErr
             Ok(0) => idle += 1,
             Ok(n) => {
                 received.extend_from_slice(&chunk[..n]);
-                if let Scan::Reply(reply, _) = protocol::scan_reply(&received) {
+                if let Some(reply) = protocol::scan_reply(&received) {
                     return Ok(reply);
                 }
             }
