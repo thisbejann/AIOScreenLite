@@ -1,0 +1,453 @@
+{
+  "deviceWidth": 480,
+  "deviceHeight": 340,
+  "title": "1780638359000",
+  "children": [
+    {
+      "id": "1749213047000_sihC",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "block",
+      "label": "色块",
+      "type": "block",
+      "_group": "常规控件",
+      "children": {
+        "keepRatio": false,
+        "x": 80,
+        "y": 0.00000960238446623407,
+        "rotate": 0,
+        "width": 479,
+        "height": 48,
+        "borderRadius": 0,
+        "borderWidth": 0,
+        "borderColor": "255,255,255,1",
+        "borderStyle": "solid",
+        "backgroundColor": [
+          "74,144,226,0.34",
+          "0,0,0,1"
+        ]
+      },
+      "tx": -81,
+      "ty": 292,
+      "index": 13,
+      "editing": false
+    },
+    {
+      "id": "1749211191000_XWQD",
+      "_chosed": false,
+      "_checked": false,
+      "label": "文本",
+      "icon": "text",
+      "type": "text",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 172.80000729781221,
+        "y": 147.60001843657818,
+        "rotate": 0,
+        "text": "GPU",
+        "align": "center",
+        "fontFamily": "\"DejaVu Math TeX Gyre\"",
+        "fontSize": 24,
+        "color": "255,255,255,1"
+      },
+      "tx": 214,
+      "ty": 45,
+      "scale": [
+        0.8309889518290268,
+        0.8309889518290268
+      ],
+      "parentId": "1749213387000_tnUh",
+      "index": 2,
+      "editing": false
+    },
+    {
+      "id": "1749211144000_vL5n",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "data",
+      "label": "数据",
+      "type": "data",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "graphics_utilization",
+        "keepRatio": true,
+        "x": 218.54375038409538,
+        "y": 148.8000092182891,
+        "rotate": 0,
+        "align": "center",
+        "fontFamily": "Arial",
+        "fontSize": 24,
+        "color": "255,255,255,1",
+        "tofixCount": 0
+      },
+      "tx": 228,
+      "ty": 137,
+      "scale": [
+        0.6868076462866188,
+        0.6868076462866186
+      ],
+      "index": 2,
+      "editing": true
+    },
+    {
+      "id": "1749211031000_jEaU",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "loading",
+      "label": "进度条",
+      "type": "progress",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "graphics_utilization",
+        "keepRatio": true,
+        "x": 160.00000480119223,
+        "y": 152.00000384095378,
+        "rotate": 0,
+        "width": 200,
+        "height": 20,
+        "borderRadius": 16,
+        "dataRange": [
+          0,
+          100
+        ],
+        "borderWidth": 0,
+        "borderColor": "255,255,255,1",
+        "borderStyle": "solid",
+        "trailColor": "255,255,255,0.2",
+        "borderBgColor": [
+          "147,190,239,1",
+          "144,19,254,0.4"
+        ],
+        "borderBgType": "normal"
+      },
+      "tx": 142,
+      "ty": 159,
+      "scale": [
+        0.6066855474452613,
+        0.6066855474452609
+      ],
+      "index": 3,
+      "editing": false
+    },
+    {
+      "id": "1749210921000_9zSY",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "data",
+      "label": "数据",
+      "type": "data",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "graphics_temperature",
+        "keepRatio": true,
+        "x": 218.54375038409538,
+        "y": 148.8000092182891,
+        "rotate": 0,
+        "align": "center",
+        "fontFamily": "Arial",
+        "fontSize": 24,
+        "color": "255,255,255,1",
+        "tofixCount": 0
+      },
+      "tx": 192,
+      "ty": 3,
+      "parentId": "1749213387000_tnUh",
+      "index": 0,
+      "editing": false
+    },
+    {
+      "id": "1749213387000_tnUh",
+      "label": "1",
+      "type": "group",
+      "index": 6,
+      "_checked": false,
+      "children": {},
+      "_chosed": false,
+      "tx": 5,
+      "ty": 103,
+      "editing": false
+    },
+    {
+      "id": "1749210886000_Uo3E",
+      "_chosed": false,
+      "_checked": false,
+      "label": "文本",
+      "icon": "text",
+      "type": "text",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 172.80000729781221,
+        "y": 147.60001843657818,
+        "rotate": 0,
+        "text": "GPU USAGE",
+        "align": "center",
+        "fontFamily": "\"DejaVu Math TeX Gyre\"",
+        "fontSize": 24,
+        "color": "255,255,255,1"
+      },
+      "tx": 133,
+      "ty": 146,
+      "scale": [
+        0.4682073018040494,
+        0.46820730180404924
+      ],
+      "index": 5,
+      "editing": false
+    },
+    {
+      "id": "1749210821000_9sQz",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "cycle",
+      "label": "弧形条",
+      "type": "arc",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "graphics_temperature",
+        "keepRatio": true,
+        "x": 160.00000480119223,
+        "y": 77.20000230457228,
+        "rotate": 0,
+        "width": 200,
+        "height": 200,
+        "borderWidth": 0,
+        "dataRange": [
+          0,
+          100
+        ],
+        "radiusWidth": 50,
+        "strokeWidth": 10,
+        "trailColor": "255,255,255,0.2",
+        "borderBgColor": [
+          "147,190,239,1",
+          "0,0,0,1"
+        ],
+        "borderBgType": "cut"
+      },
+      "tx": 154,
+      "ty": -12,
+      "scale": [
+        0.5280221428391628,
+        0.528022142839163
+      ],
+      "parentId": "1749213387000_tnUh",
+      "index": 1,
+      "editing": false
+    },
+    {
+      "id": "1749210509000_yakg",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "data",
+      "label": "数据",
+      "type": "data",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_utilization",
+        "keepRatio": true,
+        "x": 218.54375038409538,
+        "y": 148.8000092182891,
+        "rotate": 0,
+        "align": "center",
+        "fontFamily": "Arial",
+        "fontSize": 24,
+        "color": "255,255,255,1",
+        "tofixCount": 0
+      },
+      "tx": -92,
+      "ty": 137,
+      "scale": [
+        0.7527969836361925,
+        0.752796983636192
+      ],
+      "index": 7,
+      "editing": false
+    },
+    {
+      "id": "1749210485000_tmnd",
+      "_chosed": false,
+      "_checked": false,
+      "label": "文本",
+      "icon": "text",
+      "type": "text",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 172.80000729781221,
+        "y": 147.60001843657818,
+        "rotate": 0,
+        "text": "CPU USAGE",
+        "align": "center",
+        "fontFamily": "\"DejaVu Math TeX Gyre\"",
+        "fontSize": 24,
+        "color": "255,255,255,1"
+      },
+      "tx": -190,
+      "ty": 144,
+      "scale": [
+        0.4649021344797971,
+        0.46490213447979756
+      ],
+      "index": 8,
+      "editing": false
+    },
+    {
+      "id": "1749210455000_IF7V",
+      "_chosed": false,
+      "_checked": false,
+      "label": "文本",
+      "icon": "text",
+      "type": "text",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 172.80000729781221,
+        "y": 147.60001843657818,
+        "rotate": 0,
+        "text": "CPU",
+        "align": "center",
+        "fontFamily": "\"DejaVu Math TeX Gyre\"",
+        "fontSize": 24,
+        "color": "255,255,255,1"
+      },
+      "tx": -137,
+      "ty": 44,
+      "scale": [
+        0.8579936300726752,
+        0.857993630072675
+      ],
+      "parentId": "1749213137000_oN0c",
+      "index": 2,
+      "editing": false
+    },
+    {
+      "id": "1749213137000_oN0c",
+      "type": "group",
+      "index": 11,
+      "_checked": false,
+      "_chosed": false,
+      "tx": -2,
+      "ty": 97,
+      "children": {},
+      "editing": false
+    },
+    {
+      "id": "1749210447000_DndK",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "data",
+      "label": "数据",
+      "type": "data",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 218.54375038409538,
+        "y": 148.8000092182891,
+        "rotate": 0,
+        "align": "center",
+        "fontFamily": "Arial",
+        "fontSize": 24,
+        "color": "255,255,255,1",
+        "tofixCount": 0
+      },
+      "tx": -151,
+      "ty": -1,
+      "parentId": "1749213137000_oN0c",
+      "index": 1,
+      "editing": false
+    },
+    {
+      "id": "1749210423000_DlfD",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "cycle",
+      "label": "弧形条",
+      "type": "arc",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 160.00000480119223,
+        "y": 77.20000230457228,
+        "rotate": 0,
+        "width": 200,
+        "height": 200,
+        "borderWidth": 0,
+        "dataRange": [
+          0,
+          100
+        ],
+        "radiusWidth": 50,
+        "strokeWidth": 10,
+        "trailColor": "255,255,255,0.2",
+        "borderBgColor": [
+          "147,190,239,1",
+          "144,19,254,1"
+        ],
+        "borderBgType": "cut"
+      },
+      "tx": -202,
+      "ty": -7,
+      "scale": [
+        0.5044244284923162,
+        0.5044244284923161
+      ],
+      "parentId": "1749213137000_oN0c",
+      "index": 0,
+      "editing": false
+    },
+    {
+      "id": "1749210404000_ZJWl",
+      "_chosed": true,
+      "_checked": true,
+      "icon": "loading",
+      "label": "进度条",
+      "type": "progress",
+      "_group": "常规控件",
+      "children": {
+        "dataSource": "cpuLayout_utilization",
+        "keepRatio": true,
+        "x": 160.00000480119223,
+        "y": 152.00000384095378,
+        "rotate": 0,
+        "width": 200,
+        "height": 20,
+        "borderRadius": 16,
+        "dataRange": [
+          0,
+          100
+        ],
+        "borderWidth": 0,
+        "borderColor": "255,255,255,1",
+        "borderStyle": "solid",
+        "trailColor": "255,255,255,0.2",
+        "borderBgColor": [
+          "147,190,239,1",
+          "119,2,208,0.4"
+        ],
+        "borderBgType": "normal"
+      },
+      "tx": -182,
+      "ty": 159,
+      "scale": [
+        0.610890761137695,
+        0.6108907611376955
+      ],
+      "index": 12,
+      "editing": false
+    }
+  ],
+  "bgMedia": [
+    "media/video/41.mp4"
+  ],
+  "id": "1749213435000_R5Hw",
+  "label": "3.5寸主题_金克丝",
+  "preView": "media/image/1749213435000_R5Hw.jpg"
+}

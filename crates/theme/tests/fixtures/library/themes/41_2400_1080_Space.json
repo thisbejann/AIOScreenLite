@@ -1,0 +1,20 @@
+{
+  "deviceWidth": 2400,
+  "deviceHeight": 1080,
+  "title": "1796304118000",
+  "bgConfig": {
+    "unit": "%",
+    "x": 2.75,
+    "y": 0,
+    "src": "media/image/ht_853f8598cc171e48a3b658696a67815d.jpg",
+    "aspect": 2.2222222222222223,
+    "width": 95.22569444444443,
+    "height": 100
+  },
+  "bgMedia": [
+    "media/image/ht_853f8598cc171e48a3b658696a67815d.jpg"
+  ],
+  "id": "1796304118000_77aM",
+  "label": "Space",
+  "preView": "media/image/1796304118000_77aM.jpg"
+}

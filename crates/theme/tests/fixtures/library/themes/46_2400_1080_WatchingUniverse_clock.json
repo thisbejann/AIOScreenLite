@@ -1,0 +1,750 @@
+{
+    "deviceWidth":  2400,
+    "deviceHeight":  1080,
+    "title":  "1796860656000",
+    "bgConfig":  {
+                     "unit":  "%",
+                     "x":  0,
+                     "y":  0,
+                     "src":  "media/image/ht_3818ce9b1b9402e219e3fbeb7b5c562a.gif",
+                     "aspect":  2.2222222222222223,
+                     "width":  100,
+                     "height":  99.99999393465087
+                 },
+    "bgMedia":  [
+                    "media/image/ht_3818ce9b1b9402e219e3fbeb7b5c562a.gif"
+                ],
+    "id":  "1796860656000_SIGI",
+    "label":  "WatchingUniverse",
+    "preView":  "media/image/1796860656000_SIGI.jpg",
+    "children":  [
+                     {
+                         "id":  "1796861900001_st01",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  67,
+                                          "y":  802,
+                                          "rotate":  0,
+                                          "text":  "CPU",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  44,
+                                          "color":  "255,255,255,0.97",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  6,
+                                                             "color":  "0,4,16"
+                                                         },
+                                          "letterSpacing":  "0.18em",
+                                          "fontStyle":  [
+                                                            "600"
+                                                        ]
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900002_st02",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "cpuLayout_temperature",
+                                          "keepRatio":  true,
+                                          "x":  67,
+                                          "y":  852,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  104,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900003_st03",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "cpuLayout_utilization",
+                                          "keepRatio":  true,
+                                          "x":  67,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900004_st04",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  145,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "text":  "·",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900005_st05",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "cpuLayout_powerDraw",
+                                          "keepRatio":  true,
+                                          "x":  237,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "align":  "right",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  true,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900006_st06",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  243,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "text":  "W",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900007_st07",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  413,
+                                          "y":  802,
+                                          "rotate":  0,
+                                          "text":  "GPU",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  44,
+                                          "color":  "255,255,255,0.97",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  6,
+                                                             "color":  "0,4,16"
+                                                         },
+                                          "letterSpacing":  "0.18em",
+                                          "fontStyle":  [
+                                                            "600"
+                                                        ]
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900008_st08",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "graphics_temperature",
+                                          "keepRatio":  true,
+                                          "x":  413,
+                                          "y":  852,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  104,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900009_st09",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "graphics_utilization",
+                                          "keepRatio":  true,
+                                          "x":  413,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900010_st10",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  491,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "text":  "·",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900011_st11",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "graphics_powerDraw",
+                                          "keepRatio":  true,
+                                          "x":  583,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "align":  "right",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  true,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900012_st12",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  589,
+                                          "y":  968,
+                                          "rotate":  0,
+                                          "text":  "W",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900013_st13",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  1599,
+                                          "y":  802,
+                                          "rotate":  0,
+                                          "text":  "RAM",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  44,
+                                          "color":  "255,255,255,0.97",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  6,
+                                                             "color":  "0,4,16"
+                                                         },
+                                          "letterSpacing":  "0.18em",
+                                          "fontStyle":  [
+                                                            "600"
+                                                        ]
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900014_st14",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "memLayout_utilization",
+                                          "keepRatio":  true,
+                                          "x":  1599,
+                                          "y":  852,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  104,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900015_st15",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "loading",
+                         "label":  "Progress Bar",
+                         "type":  "progress",
+                         "children":  {
+                                          "dataSource":  "memLayout_utilization",
+                                          "keepRatio":  false,
+                                          "x":  1599,
+                                          "y":  962,
+                                          "rotate":  0,
+                                          "width":  300,
+                                          "height":  12,
+                                          "borderRadius":  6,
+                                          "dataRange":  [
+                                                            0,
+                                                            100
+                                                        ],
+                                          "borderWidth":  0,
+                                          "borderColor":  "255,255,255,1",
+                                          "borderStyle":  "solid",
+                                          "trailColor":  "255,255,255,0.18",
+                                          "borderBgColor":  [
+                                                                "191,233,255,1",
+                                                                "63,182,255,1"
+                                                            ],
+                                          "borderBgType":  "normal"
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900016_st16",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "memLayout_used",
+                                          "keepRatio":  true,
+                                          "x":  1693,
+                                          "y":  984,
+                                          "rotate":  0,
+                                          "align":  "right",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  1,
+                                          "hideUnit":  true,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900017_st17",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  1697,
+                                          "y":  984,
+                                          "rotate":  0,
+                                          "text":  "/",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900018_st18",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "memLayout_total",
+                                          "keepRatio":  true,
+                                          "x":  1723,
+                                          "y":  984,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "tofixCount":  0,
+                                          "hideUnit":  true,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900019_st19",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  1777,
+                                          "y":  984,
+                                          "rotate":  0,
+                                          "text":  "GB",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  40,
+                                          "color":  "225,240,255,0.92",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         }
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900020_st20",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "text",
+                         "label":  "Text",
+                         "type":  "text",
+                         "children":  {
+                                          "keepRatio":  true,
+                                          "x":  2203,
+                                          "y":  802,
+                                          "rotate":  0,
+                                          "text":  "TIME",
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  44,
+                                          "color":  "255,255,255,0.97",
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  6,
+                                                             "color":  "0,4,16"
+                                                         },
+                                          "letterSpacing":  "0.18em",
+                                          "fontStyle":  [
+                                                            "600"
+                                                        ]
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900021_st21",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "time_current",
+                                          "keepRatio":  true,
+                                          "x":  2263,
+                                          "y":  852,
+                                          "rotate":  0,
+                                          "align":  "right",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  104,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         },
+                                          "format":  "h:mm"
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     },
+                     {
+                         "id":  "1796861900022_st22",
+                         "_chosed":  false,
+                         "_checked":  false,
+                         "icon":  "data",
+                         "label":  "Data",
+                         "type":  "data",
+                         "children":  {
+                                          "dataSource":  "time_current",
+                                          "keepRatio":  true,
+                                          "x":  2271,
+                                          "y":  900,
+                                          "rotate":  0,
+                                          "align":  "left",
+                                          "fontFamily":  "\"Cascadia Mono\"",
+                                          "fontSize":  52,
+                                          "color":  "255,255,255,1",
+                                          "tofixCount":  0,
+                                          "hideUnit":  false,
+                                          "textShadow":  {
+                                                             "offsetX":  0,
+                                                             "offsetY":  1,
+                                                             "blurRadius":  4,
+                                                             "color":  "0,6,20"
+                                                         },
+                                          "format":  "A"
+                                      },
+                         "tx":  0,
+                         "ty":  0,
+                         "scale":  [
+                                       1,
+                                       1
+                                   ]
+                     }
+                 ]
+}

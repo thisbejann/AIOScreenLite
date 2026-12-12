@@ -1,0 +1,20 @@
+{
+  "deviceWidth": 2400,
+  "deviceHeight": 1080,
+  "title": "1794659020000",
+  "bgConfig": {
+    "unit": "%",
+    "x": 0,
+    "y": 0,
+    "src": "media/image/ht_aa55b7ce173cb4bb6f613213b13568bf.gif",
+    "aspect": 2.2222222222222223,
+    "width": 100,
+    "height": 80.30112923462987
+  },
+  "bgMedia": [
+    "media/image/ht_aa55b7ce173cb4bb6f613213b13568bf.gif"
+  ],
+  "id": "1794659020000_NZUZ",
+  "label": "Ichigo",
+  "preView": "media/image/1794659020000_NZUZ.jpg"
+}
