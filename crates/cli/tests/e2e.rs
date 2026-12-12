@@ -429,11 +429,9 @@ fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
     if !window.is("foreground") {
         return skip("Windows refused foreground to a background process on this machine");
     }
-    let report = player.wait_state("stopped");
-    assert!(
-        report["reason"].starts_with("App Rule: testwin.exe focused"),
-        "{report:?}"
-    );
+    // The saved file applies within a second; until then the old rule holds.
+    let report = player.wait_for(|r| r["reason"].starts_with("App Rule: testwin.exe focused"));
+    assert_eq!(report["state"], "stopped", "{report:?}");
 }
 
 #[test]

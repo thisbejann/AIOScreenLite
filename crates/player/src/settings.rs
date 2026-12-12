@@ -165,6 +165,10 @@ impl SettingsFile {
         if self.seen == Some(stamp) {
             return Reload::Unchanged;
         }
+        if stamp.is_none() && matches!(self.seen, Some(Some(_))) {
+            // A failed lookup of a file we had loaded: keep what we have.
+            return Reload::Unchanged;
+        }
         self.seen = Some(stamp);
         if stamp.is_none() {
             // Absent: the defaults.

@@ -315,6 +315,8 @@ impl Signals for WatchedSignals {
             .audio_wanted
             .store(needs.audio, Ordering::Relaxed);
         self.audio.unpark();
+        // Answer "is it running?" before the first decision, not a message later.
+        scan_processes(&self.shared);
         let window = *self.shared.window.lock().unwrap();
         if window != 0 {
             // SAFETY: posting to a window of this process; failure is harmless.
