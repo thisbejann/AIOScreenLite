@@ -14,9 +14,8 @@ use std::time::{Duration, SystemTime};
 use aioscreen_player::fake::{FakeClock, FakeSensors};
 use aioscreen_player::frame_cache::find_ffmpeg_in;
 use aioscreen_player::{
-    encode_jpeg, find_ffmpeg, load_backdrop, Backdrop, CacheRequest, Clock, FrameCache,
-    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop,
-    VideoOptions,
+    encode_jpeg, load_backdrop, Backdrop, CacheRequest, Clock, FrameCache, FrameCacheStore,
+    FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop, VideoOptions,
 };
 use aioscreen_theme::{find, Library};
 use common::*;
@@ -71,7 +70,10 @@ fn rgb_cache(dir: &Path, fps: u32) -> FrameCache {
 }
 
 fn ffmpeg() -> PathBuf {
-    find_ffmpeg(None).expect("these tests need ffmpeg on PATH or the Vendor App installed")
+    // PATH on purpose: CI runs elevated, where the player itself skips PATH.
+    let (_, vendor) = aioscreen_player::frame_cache::ffmpeg_places(false);
+    find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor))
+        .expect("these tests need ffmpeg on PATH or the Vendor App installed")
 }
 
 /// A library whose only Theme is the fixture video Theme, with a 2 s clip.
