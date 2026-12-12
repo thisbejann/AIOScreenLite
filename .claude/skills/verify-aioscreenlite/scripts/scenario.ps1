@@ -18,7 +18,7 @@ param(
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $WindowsFile = Join-Path $StateDir 'windows.json'
-function Read-Windows { if (Test-Path $WindowsFile) { @(Get-Content $WindowsFile -Raw | ConvertFrom-Json) } else { @() } }
+function Read-Windows { if (Test-Path $WindowsFile) { foreach ($w in (ConvertFrom-Json (Get-Content $WindowsFile -Raw))) { $w } } }
 
 function Start-Window([string[]]$testwinArgs) {
     $state = Read-State
