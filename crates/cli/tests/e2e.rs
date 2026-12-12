@@ -355,6 +355,15 @@ fn a_playing_tone_pauses_when_the_audio_trigger_says_so_and_silence_resumes() {
     if window.info["tone"] != "playing" {
         return skip("no audio device here, so the tone scenario cannot run");
     }
+    // A virtual output device (CI runners) accepts the tone but its meter
+    // reads silence: nothing for the Trigger to hear.
+    let heard = (0..30).any(|_| {
+        std::thread::sleep(Duration::from_millis(250));
+        player.report()["pc"].contains("audio=true")
+    });
+    if !heard {
+        return skip("the output device's meter reads silence, so the tone cannot be heard");
+    }
     let report = player.wait_state("paused");
     assert!(report["reason"].contains("audio"), "{report:?}");
     drop(window);
