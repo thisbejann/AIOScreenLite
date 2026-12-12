@@ -119,7 +119,11 @@ impl Settings {
     /// `%APPDATA%\AIOScreenLite\settings.toml`.
     pub fn default_path() -> Option<PathBuf> {
         let appdata = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(appdata).join("AIOScreenLite").join("settings.toml"))
+        Some(
+            PathBuf::from(appdata)
+                .join("AIOScreenLite")
+                .join("settings.toml"),
+        )
     }
 }
 

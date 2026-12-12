@@ -5,9 +5,15 @@
 //!
 //!   testwin [--mode normal|maximized|fullscreen] [--monitor N]
 //!           [--title TEXT] [--tone] [--seconds N]
+//!   testwin --post-display on|off --player PID
 //!
 //! It prints one `ready ...` line once the window is up, then stays until
 //! killed or `--seconds` pass.
+//!
+//! `--post-display off|on --player PID` instead tells the player with that
+//! pid, started with `--test-signals` that the display went to sleep or woke, and exits. It
+//! posts the player's own developer message, so no monitor is touched; the
+//! real power broadcast is not exercised.
 
 #[cfg(not(windows))]
 fn main() {
@@ -76,6 +82,8 @@ mod win {
     #[link(name = "user32")]
     extern "system" {
         fn SetProcessDPIAware() -> i32;
+        fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
+        fn PostMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i32;
         fn RegisterClassExW(class: *const WndClass) -> u16;
         fn CreateWindowExW(
             ex: u32,
@@ -229,6 +237,15 @@ mod win {
         while let Some(arg) = args.next() {
             let mut value = || args.next().expect("a flag is missing its value");
             match arg.as_str() {
+                "--post-display" => {
+                    let state = value();
+                    let flag = args.next().filter(|f| f == "--player");
+                    let pid = args.next().and_then(|p| p.parse().ok());
+                    match (flag, pid) {
+                        (Some(_), Some(pid)) => post_display(&state, pid),
+                        _ => panic!("--post-display needs --player PID"),
+                    }
+                }
                 "--mode" => o.mode = value(),
                 "--monitor" => o.monitor = value().parse().expect("--monitor takes a number"),
                 "--title" => o.title = value(),
@@ -238,6 +255,22 @@ mod win {
             }
         }
         o
+    }
+
+    /// Tells a `--test-signals` player the display slept (`off`) or woke
+    /// (`on`), then exits: 0 delivered, 3 no such player.
+    fn post_display(state: &str, pid: u32) -> ! {
+        use aioscreen_player::{window_title, WINDOW_CLASS, WM_SIMULATE_DISPLAY};
+        let class = wide(WINDOW_CLASS);
+        let title = wide(&window_title(pid));
+        // SAFETY: finds a window by class and posts it one message.
+        let posted = unsafe {
+            let window = FindWindowW(class.as_ptr(), title.as_ptr());
+            window != 0
+                && PostMessageW(window, WM_SIMULATE_DISPLAY, usize::from(state == "off"), 0) != 0
+        };
+        println!("display={state} delivered={posted}");
+        std::process::exit(if posted { 0 } else { 3 });
     }
 
     pub fn run() {

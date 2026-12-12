@@ -27,6 +27,11 @@ type Hwnd = isize;
 
 /// The class of the hidden window; `testwin --post-display` finds it.
 pub const WINDOW_CLASS: &str = "AIOScreenLiteSignals";
+/// The hidden window's title, so a tool can address one player by its pid.
+pub fn window_title(pid: u32) -> String {
+    format!("{WINDOW_CLASS} {pid}")
+}
+
 /// A developer message (only with `simulate`): wParam 1 = display asleep.
 pub const WM_SIMULATE_DISPLAY: u32 = 0x8000 + 0x41;
 const WM_NEEDS: u32 = 0x8000 + 0x42;
@@ -219,7 +224,9 @@ fn cloaked(hwnd: Hwnd) -> bool {
             let dll = Dll::load("dwmapi.dll")?;
             let proc = dll.symbol("DwmGetWindowAttribute")?;
             // SAFETY: the export has this signature.
-            Some((dll, unsafe { std::mem::transmute::<*const c_void, Get>(proc) }))
+            Some((dll, unsafe {
+                std::mem::transmute::<*const c_void, Get>(proc)
+            }))
         });
         let mut value = 0u32;
         // SAFETY: writes one u32 for the cloaked attribute.
@@ -303,7 +310,9 @@ impl Signals for WatchedSignals {
 
     fn configure(&mut self, needs: &Needs) {
         *self.shared.watched.lock().unwrap() = needs.clone();
-        self.shared.audio_wanted.store(needs.audio, Ordering::Relaxed);
+        self.shared
+            .audio_wanted
+            .store(needs.audio, Ordering::Relaxed);
         self.audio.unpark();
         let window = *self.shared.window.lock().unwrap();
         if window != 0 {
@@ -355,10 +364,11 @@ fn message_loop(
             class_name: class.as_ptr(),
         };
         RegisterClassW(&class_def);
+        let title = wide(&window_title(GetCurrentProcessId()));
         let window = CreateWindowExW(
             0,
             class.as_ptr(),
-            class.as_ptr(),
+            title.as_ptr(),
             0,
             0,
             0,
@@ -475,7 +485,8 @@ unsafe extern "system" fn window_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) 
             let setting = unsafe { &*(l as *const PowerBroadcastSetting) };
             if setting.power_setting.0 == DISPLAY_STATE.0 && setting.data_length >= 4 {
                 // SAFETY: `data_length` bytes follow the header.
-                let state = unsafe { std::ptr::read_unaligned(setting.data.as_ptr().cast::<u32>()) };
+                let state =
+                    unsafe { std::ptr::read_unaligned(setting.data.as_ptr().cast::<u32>()) };
                 set_display(state == 0);
             }
             1
@@ -552,8 +563,8 @@ fn pid_of(hwnd: Hwnd) -> u32 {
 
 struct Scan {
     own: u32,
-    maximized: bool,
-    fullscreen: bool,
+    maximized_by: Vec<String>,
+    fullscreen_by: Vec<String>,
 }
 
 unsafe extern "system" fn visit(hwnd: Hwnd, param: isize) -> i32 {
@@ -595,20 +606,27 @@ unsafe extern "system" fn visit(hwnd: Hwnd, param: isize) -> i32 {
         // covers the whole monitor without one is "fullscreen".
         let captioned = style & WS_CAPTION == WS_CAPTION;
         if covers && !captioned {
-            scan.fullscreen = true;
+            push_program(&mut scan.fullscreen_by, hwnd);
         } else if zoomed {
-            scan.maximized = true;
+            push_program(&mut scan.maximized_by, hwnd);
         }
     }
     1
+}
+
+fn push_program(list: &mut Vec<String>, hwnd: Hwnd) {
+    let program = exe_key(pid_of(hwnd));
+    if !list.contains(&program) {
+        list.push(program);
+    }
 }
 
 fn scan_windows(shared: &Shared) {
     let mut scan = Scan {
         // SAFETY: no arguments.
         own: unsafe { GetCurrentProcessId() },
-        maximized: false,
-        fullscreen: false,
+        maximized_by: Vec::new(),
+        fullscreen_by: Vec::new(),
     };
     // SAFETY: `scan` outlives the synchronous call.
     unsafe { EnumWindows(visit, (&mut scan as *mut Scan) as isize) };
@@ -617,8 +635,10 @@ fn scan_windows(shared: &Shared) {
     let focused = (foreground != 0 && pid_of(foreground) != scan.own && !is_shell(foreground))
         .then(|| exe_key(pid_of(foreground)));
     shared.update(|pc| {
-        pc.maximized = scan.maximized;
-        pc.fullscreen = scan.fullscreen;
+        pc.maximized = !scan.maximized_by.is_empty();
+        pc.fullscreen = !scan.fullscreen_by.is_empty();
+        pc.maximized_by = scan.maximized_by;
+        pc.fullscreen_by = scan.fullscreen_by;
         pc.focused = focused;
     });
 }
@@ -717,7 +737,8 @@ mod meter {
 
     impl Meter {
         pub fn open() -> Option<Self> {
-            type Default = unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32;
+            type Default =
+                unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32;
             type Activate = unsafe extern "system" fn(
                 *mut c_void,
                 *const Guid,

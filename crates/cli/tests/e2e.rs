@@ -2,10 +2,12 @@
 //! (`--dry-run`) while real windows change the PC's state, and every check
 //! reads Diag and Frame Tap, not a window.
 //!
-//! Triggers arrive with #6. Until then the player ignores the PC, so each
-//! scenario asserts that the state the harness created is real (the window
-//! really is maximized, fullscreen, focused) and that the player stays
-//! Playing; `expected_state` is the one place that changes when Triggers land.
+//! Triggers (#6) move the player between Playing States, so each scenario
+//! creates a real PC state with a window or a tone it spawns, and asserts the
+//! Playback State and reason Diag reports. Only the Trigger under test is
+//! switched on in the settings file, so other windows on the machine do not
+//! decide the result; a scenario that finds the PC already in that state
+//! before it starts says so and skips.
 //!
 //! Scenarios that need hardware the machine lacks (no audio device on CI,
 //! the OS refusing foreground to a background process) print `SKIPPED` with
@@ -43,11 +45,32 @@ struct Player {
     child: Child,
     pipe: String,
     tap: PathBuf,
+    settings_file: PathBuf,
+}
+
+/// Settings with every Trigger set to keep running, so the PC cannot move
+/// the player; scenarios switch on the one they test.
+const QUIET: &str = "debounce_ms = 300\n[triggers]\nfocused = \"keep\"\nmaximized = \"keep\"\nfullscreen = \"keep\"\naudio = \"keep\"\ndisplay_asleep = \"keep\"\n";
+
+/// `QUIET` with one Trigger set.
+fn only(trigger: &str, action: &str) -> String {
+    QUIET.replace(
+        &format!("{trigger} = \"keep\""),
+        &format!("{trigger} = \"{action}\""),
+    )
 }
 
 impl Player {
-    /// Starts `play Space` on the made-up LCD, with Diag on or off.
+    /// Starts `play Space` on the made-up LCD with every Trigger off, with
+    /// Diag on or off.
     fn start(diag: bool) -> Self {
+        Self::with_settings(diag, QUIET)
+    }
+
+    /// Like [`start`](Self::start), following `settings` (TOML).
+    fn with_settings(diag: bool, settings: &str) -> Self {
+        let settings_file = std::env::temp_dir().join(format!("{}.toml", unique("settings")));
+        std::fs::write(&settings_file, settings).unwrap();
         let pipe = unique("pipe");
         let tap = std::env::temp_dir().join(unique("tap"));
         let library =
@@ -56,7 +79,10 @@ impl Player {
         cmd.args(["play", "Space", "--dry-run", "--seconds", "120", "--tap"])
             .arg(&tap)
             .arg("--library")
-            .arg(library);
+            .arg(library)
+            .arg("--settings")
+            .arg(&settings_file)
+            .arg("--test-signals");
         if diag {
             cmd.args(["--diag-pipe", &pipe]);
         }
@@ -65,7 +91,12 @@ impl Player {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let player = Self { child, pipe, tap };
+        let player = Self {
+            child,
+            pipe,
+            tap,
+            settings_file,
+        };
         if diag {
             player.wait_for(|r| r["frames_sent"].parse::<u32>().unwrap() >= 1);
         }
@@ -126,6 +157,7 @@ impl Drop for Player {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.tap);
+        let _ = std::fs::remove_file(&self.settings_file);
     }
 }
 
@@ -163,13 +195,6 @@ impl Drop for Window {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// What the player should do while a scenario holds. Triggers (#6) turn this
-/// into the defaults (TODO #6: until then these scenarios only prove the
-/// harness; the reaction is asserted vacuously): maximized pauses, fullscreen stops, and so on.
-fn expected_state(_scenario: &str) -> &'static str {
-    "playing"
 }
 
 /// Reports a scenario the machine cannot run. The test still passes, so the
@@ -242,21 +267,57 @@ fn diag_without_a_player_says_so() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("no player answers"));
 }
 
-#[test]
-fn a_maximized_window_on_each_monitor_is_really_maximized() {
-    let player = Player::start(true);
-    for monitor in 0..monitor_count() {
-        let window = Window::open(&["--mode", "maximized", "--monitor", &monitor.to_string()]);
-        // A maximized window covers the work area, not the taskbar.
-        assert!(window.is("zoomed"), "{:?}", window.info);
-        std::thread::sleep(Duration::from_millis(800));
-        assert_eq!(player.report()["state"], expected_state("maximized"));
+impl Player {
+    fn state(&self) -> String {
+        self.report()["state"].clone()
+    }
+
+    /// Waits for `state`, then returns the report.
+    fn wait_state(&self, state: &str) -> HashMap<String, String> {
+        self.wait_for(|r| r["state"] == state)
+    }
+
+    /// Whether the PC leaves the player Playing before any scenario window.
+    fn calm(&self) -> bool {
+        std::thread::sleep(Duration::from_millis(900));
+        self.state() == "playing"
+    }
+
+    fn save_settings(&self, settings: &str) {
+        std::fs::write(&self.settings_file, settings).unwrap();
     }
 }
 
 #[test]
-fn a_fullscreen_window_on_each_monitor_covers_it() {
-    let player = Player::start(true);
+fn a_maximized_window_on_each_monitor_pauses_and_closing_it_resumes() {
+    let player = Player::with_settings(true, &only("maximized", "pause"));
+    let calm = player.calm();
+    if !calm {
+        skip("another maximized window is open on this PC, so only the detection is proven");
+    }
+    for monitor in 0..monitor_count() {
+        let window = Window::open(&["--mode", "maximized", "--monitor", &monitor.to_string()]);
+        // A maximized window covers the work area, not the taskbar.
+        assert!(window.is("zoomed"), "{:?}", window.info);
+        let report = player
+            .wait_for(|r| r["pc"].contains("maximized=true [") && r["pc"].contains("testwin.exe"));
+        assert!(report["pc"].contains("testwin.exe"), "{report:?}");
+        let report = player.wait_state("paused");
+        assert!(report["reason"].contains("maximized"), "{report:?}");
+        drop(window);
+        if calm {
+            player.wait_state("playing");
+        }
+    }
+}
+
+#[test]
+fn a_fullscreen_window_on_each_monitor_stops_and_closing_it_resumes() {
+    let player = Player::with_settings(true, &only("fullscreen", "stop"));
+    let calm = player.calm();
+    if !calm {
+        skip("a fullscreen window is open on this PC, so only the detection is proven");
+    }
     for monitor in 0..monitor_count() {
         let window = Window::open(&["--mode", "fullscreen", "--monitor", &monitor.to_string()]);
         assert!(
@@ -264,29 +325,148 @@ fn a_fullscreen_window_on_each_monitor_covers_it() {
             "{:?}",
             window.info
         );
-        std::thread::sleep(Duration::from_millis(800));
-        assert_eq!(player.report()["state"], expected_state("fullscreen"));
+        let report = player.wait_for(|r| r["pc"].contains("fullscreen=true [testwin.exe"));
+        assert!(report["pc"].contains("testwin.exe"), "{report:?}");
+        let report = player.wait_state("stopped");
+        assert!(report["reason"].contains("fullscreen"), "{report:?}");
+        drop(window);
+        if calm {
+            player.wait_state("playing");
+        }
     }
 }
 
 #[test]
-fn a_focused_window_takes_the_foreground() {
-    let player = Player::start(true);
+fn a_focused_window_pauses_when_the_focus_trigger_says_so() {
+    let player = Player::with_settings(true, &only("focused", "pause"));
     let window = Window::open(&["--mode", "normal"]);
     if !window.is("foreground") {
         return skip("Windows refused foreground to a background process on this machine");
     }
-    std::thread::sleep(Duration::from_millis(800));
-    assert_eq!(player.report()["state"], expected_state("focus"));
+    let report = player.wait_state("paused");
+    assert!(report["reason"].contains("focused"), "{report:?}");
+    assert!(report["pc"].contains("testwin.exe"), "{report:?}");
 }
 
 #[test]
-fn a_playing_tone_is_a_real_audio_session() {
-    let player = Player::start(true);
+fn a_playing_tone_pauses_when_the_audio_trigger_says_so_and_silence_resumes() {
+    let player = Player::with_settings(true, &only("audio", "pause"));
     let window = Window::open(&["--mode", "normal", "--tone"]);
     if window.info["tone"] != "playing" {
         return skip("no audio device here, so the tone scenario cannot run");
     }
-    std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(player.report()["state"], expected_state("audio"));
+    let report = player.wait_state("paused");
+    assert!(report["reason"].contains("audio"), "{report:?}");
+    drop(window);
+    player.wait_state("playing");
+}
+
+#[test]
+fn a_display_going_to_sleep_turns_the_lcd_off_and_waking_it_resumes() {
+    let player = Player::with_settings(true, &only("display_asleep", "lcd-off"));
+    let post = |state: &str| {
+        let out = Command::new(TESTWIN)
+            .args([
+                "--post-display",
+                state,
+                "--player",
+                &player.child.id().to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    };
+    post("off");
+    let report = player.wait_state("lcd-off");
+    assert!(report["reason"].contains("display asleep"), "{report:?}");
+    let frames = report["frames_sent"].clone();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        player.report()["frames_sent"],
+        frames,
+        "nothing drawn while off"
+    );
+    post("on");
+    player.wait_state("playing");
+}
+
+#[test]
+fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
+    // The rule says: while testwin.exe is running, stop.
+    let rule = |when: &str| {
+        format!(
+            "{QUIET}\n[[app_rule]]\nprogram = \"TestWin.exe\"\nwhen = \"{when}\"\naction = \"stop\"\n"
+        )
+    };
+    let player = Player::with_settings(true, &rule("running"));
+    assert_eq!(player.state(), "playing");
+    {
+        let _window = Window::open(&["--mode", "normal"]);
+        let report = player.wait_state("stopped");
+        assert!(
+            report["reason"].starts_with("App Rule: testwin.exe running"),
+            "{report:?}"
+        );
+    }
+    player.wait_state("playing");
+
+    // Focused: only while its window has the foreground.
+    player.save_settings(&rule("focused"));
+    let window = Window::open(&["--mode", "normal"]);
+    if !window.is("foreground") {
+        return skip("Windows refused foreground to a background process on this machine");
+    }
+    let report = player.wait_state("stopped");
+    assert!(
+        report["reason"].starts_with("App Rule: testwin.exe focused"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn an_alt_tab_flicker_is_suppressed_and_a_steady_change_is_applied() {
+    let mut settings = only("fullscreen", "stop");
+    settings = settings.replace("debounce_ms = 300", "debounce_ms = 2500");
+    let player = Player::with_settings(true, &settings);
+    if !player.calm() {
+        return skip("a fullscreen window is already open on this PC");
+    }
+    let before = player.report()["frames_sent"].clone();
+    // Up for under a second: well inside the 2.5 s debounce.
+    let window = Window::open(&["--mode", "fullscreen"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(player.state(), "playing", "still inside the debounce");
+    drop(window);
+    std::thread::sleep(Duration::from_millis(3500));
+    let report = player.report();
+    assert_eq!(
+        report["state"], "playing",
+        "the flicker changed nothing: {report:?}"
+    );
+    assert_eq!(report["frames_sent"], before, "and the LCD saw nothing");
+
+    let _steady = Window::open(&["--mode", "fullscreen"]);
+    player.wait_state("stopped");
+}
+
+#[test]
+fn saving_the_settings_file_applies_to_the_running_player() {
+    let player = Player::with_settings(true, QUIET);
+    if !player.calm() {
+        return skip("the PC is not calm");
+    }
+    let _window = Window::open(&["--mode", "maximized"]);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(
+        player.state(),
+        "playing",
+        "maximized keeps running in this file"
+    );
+    player.save_settings(&only("maximized", "pause"));
+    let report = player.wait_state("paused");
+    assert!(report["settings"].contains("ok"), "{report:?}");
 }

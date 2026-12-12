@@ -22,16 +22,23 @@ pub struct PcState {
     pub display_asleep: bool,
     /// Which of the programs App Rules watch are running (lower-case).
     pub running: Vec<String>,
+    /// Which programs hold the maximized and fullscreen windows. The policy
+    /// reads only the two flags; Diag shows these so a check can tell whose
+    /// window it is.
+    pub maximized_by: Vec<String>,
+    pub fullscreen_by: Vec<String>,
 }
 
 impl PcState {
     /// One line for Diag.
     pub fn summary(&self) -> String {
         format!(
-            "focused={} maximized={} fullscreen={} audio={} display_asleep={} running=[{}]",
+            "focused={} maximized={} [{}] fullscreen={} [{}] audio={} display_asleep={} running=[{}]",
             self.focused.as_deref().unwrap_or("-"),
             self.maximized,
+            self.maximized_by.join(","),
             self.fullscreen,
+            self.fullscreen_by.join(","),
             self.audio,
             self.display_asleep,
             self.running.join(",")
@@ -64,7 +71,7 @@ pub fn decide(settings: &Settings, pc: &PcState) -> Decision {
     let matching = settings.app_rules.iter().filter(|rule| {
         let key = program_key(&rule.program);
         match rule.when {
-            RuleWhen::Running => pc.running.iter().any(|p| *p == key),
+            RuleWhen::Running => pc.running.contains(&key),
             RuleWhen::Focused => pc.focused.as_deref() == Some(key.as_str()),
         }
     });

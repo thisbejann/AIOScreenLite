@@ -37,7 +37,8 @@ action = "stop"
 "#;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("aioscreen-settings-{name}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("aioscreen-settings-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("settings.toml")
 }
@@ -53,7 +54,11 @@ fn the_defaults_are_the_documented_ones_and_round_trip() {
     assert_eq!(settings.triggers.display_asleep, TriggerAction::LcdOff);
     assert!(settings.app_rules.is_empty());
     assert_eq!(Settings::parse(&settings.to_toml()).unwrap(), settings);
-    assert_eq!(Settings::parse("").unwrap(), settings, "an empty file is the defaults");
+    assert_eq!(
+        Settings::parse("").unwrap(),
+        settings,
+        "an empty file is the defaults"
+    );
 }
 
 #[test]
@@ -72,7 +77,11 @@ fn a_hand_written_file_reads_as_written_and_round_trips() {
 
 #[test]
 fn a_bad_file_is_an_error_not_a_crash() {
-    for bad in ["debounce_ms = \"soon\"", "[triggers]\nmaximized = \"explode\"", "[[[nope"] {
+    for bad in [
+        "debounce_ms = \"soon\"",
+        "[triggers]\nmaximized = \"explode\"",
+        "[[[nope",
+    ] {
         assert!(Settings::parse(bad).is_err(), "{bad}");
     }
 }
@@ -125,7 +134,11 @@ fn saving_the_file_changes_a_running_player_without_a_restart() {
         player.playback_state()
     };
     assert_eq!(run_to(4), PlaybackState::Playing, "this file keeps running");
-    std::fs::write(&path, "[triggers]\nmaximized = \"pause\"\n# saved while running\n").unwrap();
+    std::fs::write(
+        &path,
+        "[triggers]\nmaximized = \"pause\"\n# saved while running\n",
+    )
+    .unwrap();
     assert_eq!(run_to(8), PlaybackState::Paused, "the save applied");
     std::fs::write(&path, "[triggers]\nmaximized = \"lcd-off\"\n").unwrap();
     assert_eq!(run_to(12), PlaybackState::LcdOff);

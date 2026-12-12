@@ -42,18 +42,17 @@ pub use frame_cache::{
 };
 pub use player::{Loader, Player, Reconnect, BACKLIGHT, REFRESH};
 pub use policy::{decide, program_key, Debounce, Decision, PcState};
-pub use settings::{
-    AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers,
-    DEFAULT_DEBOUNCE_MS,
-};
-pub use signals::{Needs, NoSignals, Signals};
-#[cfg(windows)]
-pub use winsignals::{WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};
 pub use render::{widget_text, Renderer};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
     LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SmnPort,
     SystemPort, THM_TCON_CUR_TMP,
 };
+pub use settings::{
+    AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_DEBOUNCE_MS,
+};
+pub use signals::{Needs, NoSignals, Signals};
 pub use state::PlaybackState;
 pub use tap::FrameTap;
+#[cfg(windows)]
+pub use winsignals::{window_title, WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};

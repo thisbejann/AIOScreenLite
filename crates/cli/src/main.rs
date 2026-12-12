@@ -139,9 +139,8 @@ fn run(args: Args) -> Result<(), String> {
     let transport = SerialTransport::open(args.port.as_deref()).map_err(|e| e.to_string())?;
     let lcd = Lcd::connect(transport).map_err(|e| e.to_string())?;
     // After an unplug the same port comes back: find it again by USB ID.
-    let reconnect: Reconnect<SerialTransport> = Box::new(move || {
-        Lcd::connect(SerialTransport::open(port.as_deref())?)
-    });
+    let reconnect: Reconnect<SerialTransport> =
+        Box::new(move || Lcd::connect(SerialTransport::open(port.as_deref())?));
     act(lcd, args.action, &options, Some(reconnect))
 }
 

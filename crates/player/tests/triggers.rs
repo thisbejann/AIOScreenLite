@@ -145,7 +145,9 @@ impl Backdrop for Ticker {
     }
 
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
-        Some(Duration::from_millis(250 - (elapsed.as_millis() % 250) as u64))
+        Some(Duration::from_millis(
+            250 - (elapsed.as_millis() % 250) as u64,
+        ))
     }
 }
 
@@ -352,7 +354,11 @@ fn a_running_app_rule_applies_while_its_program_runs() {
     );
     rig.pc(|pc| pc.running.clear());
     rig.run_to(6.0);
-    assert_eq!(rig.state(), PlaybackState::Playing, "closing it ends the rule");
+    assert_eq!(
+        rig.state(),
+        PlaybackState::Playing,
+        "closing it ends the rule"
+    );
 }
 
 #[test]
@@ -409,7 +415,11 @@ fn the_strongest_action_wins_when_several_triggers_fire() {
     assert_eq!(rig.state(), PlaybackState::LcdOff);
     rig.pc(|pc| pc.display_asleep = false);
     rig.run_to(8.0);
-    assert_eq!(rig.state(), PlaybackState::Stopped, "back to the next strongest");
+    assert_eq!(
+        rig.state(),
+        PlaybackState::Stopped,
+        "back to the next strongest"
+    );
 }
 
 // ---- debounce -----------------------------------------------------------
@@ -435,7 +445,11 @@ fn a_change_that_holds_for_the_debounce_is_applied_once_it_has() {
     rig.run_to(2.0);
     rig.pc(|pc| pc.maximized = true);
     rig.run_to(2.4);
-    assert_eq!(rig.state(), PlaybackState::Playing, "not yet: 400 ms of 500");
+    assert_eq!(
+        rig.state(),
+        PlaybackState::Playing,
+        "not yet: 400 ms of 500"
+    );
     rig.run_to(2.6);
     assert_eq!(rig.state(), PlaybackState::Paused);
 }
@@ -476,11 +490,18 @@ fn paused_holds_the_last_frame_and_resumes_instantly_where_it_left_off() {
     assert_eq!(rig.state(), PlaybackState::Paused);
     let frozen = count(&rig.sent(), &Sent::Frame);
     let media_at_pause = rig.media.get();
-    assert!(frozen >= 8, "it played four frames a second before: {frozen}");
+    assert!(
+        frozen >= 8,
+        "it played four frames a second before: {frozen}"
+    );
 
     rig.run_to(12.0);
     let sent = rig.sent();
-    assert_eq!(count(&sent, &Sent::Frame), frozen, "no new frame for nine seconds");
+    assert_eq!(
+        count(&sent, &Sent::Frame),
+        frozen,
+        "no new frame for nine seconds"
+    );
     assert!(
         sent.iter().rev().take(9).all(|s| *s == Sent::Live),
         "but the LCD is still told Live Mode goes on"
@@ -493,7 +514,10 @@ fn paused_holds_the_last_frame_and_resumes_instantly_where_it_left_off() {
     rig.run_to(13.6);
     assert_eq!(rig.state(), PlaybackState::Playing);
     rig.run_to(14.5);
-    assert!(count(&rig.sent(), &Sent::Frame) > frozen, "frames flow at once");
+    assert!(
+        count(&rig.sent(), &Sent::Frame) > frozen,
+        "frames flow at once"
+    );
     let drift = rig.media.get().saturating_sub(media_at_pause);
     assert!(
         drift < Duration::from_secs(2),
@@ -538,11 +562,17 @@ fn sensors_still_tick_about_once_a_second_while_paused_and_stopped() {
         });
         rig.run_to(4.0);
         assert_ne!(rig.state(), PlaybackState::Playing);
-        let (frames, samples) = (count(&rig.sent(), &Sent::Frame), rig.sensors.refreshes.get());
+        let (frames, samples) = (
+            count(&rig.sent(), &Sent::Frame),
+            rig.sensors.refreshes.get(),
+        );
         rig.sensors.celsius.set(77.0);
         rig.run_to(14.0);
         let ticks = rig.sensors.refreshes.get() - samples;
-        assert!((9..=11).contains(&ticks), "{trigger}: {ticks} samples in 10 s");
+        assert!(
+            (9..=11).contains(&ticks),
+            "{trigger}: {ticks} samples in 10 s"
+        );
         assert_eq!(
             count(&rig.sent(), &Sent::Frame),
             frames + 1,
@@ -610,7 +640,10 @@ fn the_lcd_is_reacquired_after_an_unplug_and_replug() {
     let sent = rig.sent();
     let after = &sent[before..];
     assert!(after.contains(&Sent::Backlight(100)), "{after:?}");
-    assert!(after.contains(&Sent::Frame), "the picture is back: {after:?}");
+    assert!(
+        after.contains(&Sent::Frame),
+        "the picture is back: {after:?}"
+    );
     assert_eq!(rig.state(), PlaybackState::Playing);
 }
 
