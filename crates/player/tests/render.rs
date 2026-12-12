@@ -84,3 +84,26 @@ fn scaled_widgets_keep_their_editor_scale() {
     let texts = renderer.texts(&afternoon(), &mut sensors);
     assert_golden("yamamoto_widgets", &renderer.draw(&black.0, &texts));
 }
+
+#[test]
+fn every_sensor_widget_kind_a_theme_uses_is_drawn() {
+    // CPU and GPU temperature, both loads, GPU power, memory use, used and
+    // total, as the live readers report them (GB, percent, watts).
+    let mut sensors = FakeSensors::default();
+    for (source, value) in [
+        ("cpuLayout_temperature", 61.4),
+        ("cpuLayout_utilization", 7.0),
+        ("graphics_temperature", 43.0),
+        ("graphics_utilization", 12.0),
+        ("graphics_powerDraw", 40.0),
+        ("memLayout_utilization", 42.0),
+        ("memLayout_used", 13.46),
+        ("memLayout_total", 32.0),
+    ] {
+        sensors.0.insert(source.into(), value);
+    }
+    assert_golden(
+        "watching_universe_all_sensors",
+        &render("WatchingUniverse", &mut sensors, afternoon()),
+    );
+}

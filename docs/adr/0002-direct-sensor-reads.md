@@ -5,3 +5,5 @@ Sensor Widgets need CPU temperature, GPU temperature and load. On a Ryzen CPU, t
 ## Consequences
 
 PawnIO is installed once, and the player must run elevated to talk to it. Supporting NVIDIA or Intel GPUs later means adding another vendor API.
+
+CPU load comes from `GetSystemTimes`, the kernel counters that "% Processor Time" is built from, not from PDH: same number, without PDH's start-up time and memory. It matches Task Manager's older "Processor Time", not the newer frequency-scaled "Utility". Memory comes from `GlobalMemoryStatusEx`. CPU package power has no reader yet and shows "--".
