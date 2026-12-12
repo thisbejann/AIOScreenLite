@@ -1,11 +1,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use aioscreen_lcd::{Lcd, Transport};
+use aioscreen_lcd::{Lcd, LcdError, Transport};
+use image::RgbImage;
 
+use crate::policy::{decide, program_key, Debounce};
+use crate::settings::{Reload, RuleWhen, Settings, SettingsFile, TriggerAction};
 use crate::{
-    encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, PlaybackState, PlayerError, Renderer,
-    SensorSource,
+    encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, Needs, NoSignals, PlaybackState,
+    PlayerError, Renderer, SensorSource, Signals,
 };
 
 /// Widgets are checked this often, and the LCD is told Live Mode is still on
@@ -15,19 +18,50 @@ pub const REFRESH: Duration = Duration::from_secs(1);
 /// A little under [`REFRESH`], so a tick that lands early still samples.
 const SAMPLE_EVERY: Duration = Duration::from_millis(900);
 
-/// Until Triggers exist (#6) the player is always Playing.
-const STATE: PlaybackState = PlaybackState::Playing;
-const REASON: &str = "no Triggers yet";
+/// The settings file is looked at this often.
+const SETTINGS_EVERY: Duration = Duration::from_secs(1);
+
+/// A lost LCD is tried again this often.
+const RECONNECT_EVERY: Duration = Duration::from_secs(1);
+
+/// The backlight level the player turns the LCD back on to.
+pub const BACKLIGHT: u8 = 100;
+
+/// Loads the Background again after a Stop freed it.
+pub type Loader = Box<dyn FnMut() -> Result<Box<dyn Backdrop>, PlayerError>>;
+
+/// Opens the LCD again after the transport was lost (unplug and replug).
+pub type Reconnect<T> = Box<dyn FnMut() -> Result<Lcd<T>, LcdError>>;
+
+/// What a Stopped player shows in place of its Background.
+struct Snapshot {
+    image: RgbImage,
+    id: u64,
+}
+
+impl Backdrop for Snapshot {
+    fn frame(&mut self, _elapsed: Duration) -> (&RgbImage, u64) {
+        (&self.image, self.id)
+    }
+}
 
 /// Plays one Theme on the LCD.
 ///
-/// Each [`tick`](Self::tick) reads the clock and the sensors, and sends a new
-/// frame only when the Backdrop or some widget's text differs from the frame
-/// the LCD already shows. Otherwise it only sends the Live Mode keep-alive.
+/// Each [`tick`](Self::tick) reads the signals, decides the Playback State
+/// (the pure [`decide`](crate::decide) plus a debounce), applies a change,
+/// and then sends a new frame only when the Background or some widget's text
+/// differs from the frame the LCD already shows. Otherwise it only sends the
+/// Live Mode keep-alive. Without [`with_signals`](Self::with_signals) the
+/// player is always Playing.
 pub struct Player<T: Transport, S: SensorSource, C: Clock> {
-    lcd: Lcd<T>,
+    lcd: Option<Lcd<T>>,
+    reconnect: Option<Reconnect<T>>,
+    retry_at: Duration,
     renderer: Renderer,
     backdrop: Box<dyn Backdrop>,
+    loader: Option<Loader>,
+    unloaded: bool,
+    reload_at: Duration,
     sensors: S,
     clock: C,
     start: Duration,
@@ -38,6 +72,17 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     quality: u8,
     tap: Option<FrameTap>,
     diag: Option<Arc<DiagHub>>,
+    signals: Box<dyn Signals>,
+    settings: Settings,
+    settings_file: Option<SettingsFile>,
+    settings_checked: Option<Duration>,
+    debounce: Debounce,
+    mode: PlaybackState,
+    reason: String,
+    /// When the Background's time stopped, while it is not Playing.
+    frozen_at: Option<Duration>,
+    /// Time spent frozen, taken off the Background's clock on resume.
+    frozen_total: Duration,
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
@@ -50,9 +95,14 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     ) -> Self {
         let start = clock.monotonic();
         Self {
-            lcd,
+            lcd: Some(lcd),
+            reconnect: None,
+            retry_at: Duration::ZERO,
             renderer,
             backdrop,
+            loader: None,
+            unloaded: false,
+            reload_at: Duration::ZERO,
             sensors,
             clock,
             start,
@@ -61,6 +111,15 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             quality: 95,
             tap: None,
             diag: None,
+            signals: Box::new(NoSignals),
+            settings: Settings::default(),
+            settings_file: None,
+            settings_checked: None,
+            debounce: Debounce::new(),
+            mode: PlaybackState::Playing,
+            reason: "no Trigger fired".to_owned(),
+            frozen_at: None,
+            frozen_total: Duration::ZERO,
         }
     }
 
@@ -76,55 +135,299 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         self
     }
 
-    /// One pass: sends a frame if anything on it changed, else a keep-alive.
-    /// Returns how long to wait before the next pass.
+    /// Follows the PC through `signals` and the Triggers in the settings.
+    pub fn with_signals(mut self, signals: impl Signals + 'static) -> Self {
+        self.signals = Box::new(signals);
+        self.configure_signals();
+        self
+    }
+
+    pub fn with_settings(mut self, settings: Settings) -> Self {
+        self.settings = settings;
+        self.configure_signals();
+        self
+    }
+
+    /// Reads the settings from `file`, and again whenever it is saved.
+    pub fn with_settings_file(mut self, file: SettingsFile) -> Self {
+        self.settings_file = Some(file);
+        self
+    }
+
+    /// Lets a Stop free the Background: `loader` brings it back.
+    pub fn with_loader(mut self, loader: Loader) -> Self {
+        self.loader = Some(loader);
+        self
+    }
+
+    /// Reacquires the LCD after the transport fails, instead of ending.
+    pub fn with_reconnect(mut self, reconnect: Reconnect<T>) -> Self {
+        self.reconnect = Some(reconnect);
+        self
+    }
+
+    pub fn playback_state(&self) -> PlaybackState {
+        self.mode
+    }
+
+    fn configure_signals(&mut self) {
+        let triggers = &self.settings.triggers;
+        let mut programs: Vec<String> = self
+            .settings
+            .app_rules
+            .iter()
+            .filter(|rule| rule.when == RuleWhen::Running)
+            .map(|rule| program_key(&rule.program))
+            .collect();
+        programs.sort();
+        programs.dedup();
+        let needs = Needs {
+            audio: triggers.audio != TriggerAction::Keep,
+            programs,
+        };
+        self.signals.configure(&needs);
+    }
+
+    fn reload_settings(&mut self, now: Duration) {
+        let due = self
+            .settings_checked
+            .is_none_or(|at| now.saturating_sub(at) >= SETTINGS_EVERY);
+        let Some(file) = self.settings_file.as_mut().filter(|_| due) else {
+            return;
+        };
+        self.settings_checked = Some(now);
+        match file.poll() {
+            Reload::Unchanged => {}
+            Reload::Loaded(settings) => {
+                self.settings = settings;
+                self.configure_signals();
+                if let Some(diag) = &self.diag {
+                    diag.set_settings("ok");
+                }
+            }
+            Reload::Invalid(why) => {
+                if let Some(diag) = &self.diag {
+                    diag.set_settings(&format!("invalid, keeping the last good ones: {why}"));
+                }
+            }
+        }
+    }
+
+    /// Runs `f` on the LCD. A transport failure drops the LCD to be reacquired
+    /// when a reconnect was set up, and ends the run otherwise.
+    fn with_lcd<R>(
+        &mut self,
+        f: impl FnOnce(&mut Lcd<T>) -> Result<R, LcdError>,
+    ) -> Result<Option<R>, PlayerError> {
+        let Some(lcd) = self.lcd.as_mut() else {
+            return Ok(None);
+        };
+        match f(lcd) {
+            Ok(value) => Ok(Some(value)),
+            Err(err) if self.reconnect.is_some() => {
+                self.lcd = None;
+                self.shown = None;
+                self.retry_at = self.since_start() + RECONNECT_EVERY;
+                if let Some(diag) = &self.diag {
+                    diag.set_lcd(&format!("disconnected: {err}"));
+                }
+                Ok(None)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn since_start(&self) -> Duration {
+        self.clock.monotonic().saturating_sub(self.start)
+    }
+
+    /// Tries to get a lost LCD back, then puts it in the state it should be in.
+    fn reacquire(&mut self, now: Duration) -> Result<(), PlayerError> {
+        if self.lcd.is_some() || now < self.retry_at {
+            return Ok(());
+        }
+        let Some(reconnect) = self.reconnect.as_mut() else {
+            return Ok(());
+        };
+        match reconnect() {
+            Ok(lcd) => {
+                if let Some(diag) = &self.diag {
+                    let info = lcd.info();
+                    let (w, h) = info.frame_size();
+                    diag.set_lcd(&format!(
+                        "connected model={} firmware={} frame={w}x{h}",
+                        info.model, info.version
+                    ));
+                }
+                self.lcd = Some(lcd);
+                self.shown = None;
+                if self.mode == PlaybackState::LcdOff {
+                    self.with_lcd(Lcd::lcd_off)?;
+                } else {
+                    self.with_lcd(|lcd| lcd.set_backlight(BACKLIGHT))?;
+                }
+            }
+            Err(_) => self.retry_at = now + RECONNECT_EVERY,
+        }
+        Ok(())
+    }
+
+    /// The Background's own time: it stands still while not Playing.
+    fn media_time(&self, now: Duration) -> Duration {
+        self.frozen_at
+            .unwrap_or(now)
+            .saturating_sub(self.frozen_total)
+    }
+
+    fn enter(&mut self, target: PlaybackState, now: Duration) -> Result<(), PlayerError> {
+        let from = self.mode;
+        if from == PlaybackState::LcdOff && target != PlaybackState::LcdOff {
+            self.with_lcd(|lcd| lcd.set_backlight(BACKLIGHT))?;
+            self.shown = None;
+        }
+        if target == PlaybackState::Playing {
+            if let Some(at) = self.frozen_at.take() {
+                self.frozen_total += now.saturating_sub(at);
+            }
+        } else if self.frozen_at.is_none() {
+            self.frozen_at = Some(now);
+        }
+        match target {
+            PlaybackState::Stopped => self.unload(now),
+            PlaybackState::Playing | PlaybackState::Paused => self.reload(now),
+            PlaybackState::LcdOff => {
+                self.with_lcd(Lcd::lcd_off)?;
+            }
+        }
+        self.mode = target;
+        Ok(())
+    }
+
+    /// Frees the Background and keeps a picture of where it was.
+    fn unload(&mut self, now: Duration) {
+        if self.unloaded || self.loader.is_none() {
+            return;
+        }
+        let media = self.media_time(now);
+        let (image, id) = self.backdrop.frame(media);
+        let snapshot = Snapshot {
+            image: image.clone(),
+            id,
+        };
+        self.backdrop = Box::new(snapshot);
+        self.unloaded = true;
+    }
+
+    /// Brings the Background back after a Stop. A failure (the Frame Cache
+    /// was evicted, the file is gone) leaves the snapshot up and is tried
+    /// again in a second; it never ends the player.
+    fn reload(&mut self, now: Duration) {
+        if !self.unloaded || now < self.reload_at {
+            return;
+        }
+        let Some(loader) = self.loader.as_mut() else {
+            return;
+        };
+        match loader() {
+            Ok(backdrop) => {
+                self.backdrop = backdrop;
+                self.unloaded = false;
+                self.shown = None;
+            }
+            Err(why) => {
+                self.reload_at = now + RECONNECT_EVERY;
+                if let Some(diag) = &self.diag {
+                    diag.set_settings(&format!("Background not reloaded yet: {why}"));
+                }
+            }
+        }
+    }
+
+    /// One pass: follows the PC, sends a frame if anything on it changed,
+    /// else a keep-alive. Returns how long to wait before the next pass.
     pub fn tick(&mut self) -> Result<Duration, PlayerError> {
-        let elapsed = self.clock.monotonic().saturating_sub(self.start);
+        let now = self.since_start();
+        self.reload_settings(now);
+        self.reacquire(now)?;
+
+        let pc = self.signals.state();
+        let decision = decide(&self.settings, &pc);
+        let debounce = self.settings.debounce();
+        let target = self.debounce.step(decision.state(), now, debounce);
+        if target == decision.state() {
+            self.reason = decision.reason;
+        }
+        if target != self.mode {
+            self.enter(target, now)?;
+        } else if matches!(self.mode, PlaybackState::Playing | PlaybackState::Paused) {
+            self.reload(now);
+        }
+        if let Some(diag) = &self.diag {
+            diag.set_pc(&pc.summary());
+        }
+        let pending = self.debounce.pending(now, debounce);
+
+        if self.mode == PlaybackState::LcdOff {
+            if let Some(diag) = &self.diag {
+                diag.idle(self.mode, &self.reason);
+            }
+            return Ok(pending.map_or(REFRESH, |p| p.min(REFRESH)));
+        }
+
         let due = self
             .texts
             .as_ref()
-            .is_none_or(|(at, _)| elapsed.saturating_sub(*at) >= SAMPLE_EVERY);
+            .is_none_or(|(at, _)| now.saturating_sub(*at) >= SAMPLE_EVERY);
         if due {
             self.sensors.refresh();
             let texts = self
                 .renderer
                 .texts(&self.clock.local_time(), &mut self.sensors);
-            self.texts = Some((elapsed, texts));
+            self.texts = Some((now, texts));
         }
         let texts = self
             .texts
             .as_ref()
             .map(|(_, t)| t.clone())
             .unwrap_or_default();
-        let (picture, id) = self.backdrop.frame(elapsed);
+        let media = self.media_time(now);
+        let (picture, id) = self.backdrop.frame(media);
         let wanted = (id, texts);
-        if self.shown.as_ref() == Some(&wanted) {
-            self.lcd.keep_alive()?;
+        if self.lcd.is_none() {
             if let Some(diag) = &self.diag {
-                diag.kept_alive(STATE, REASON);
+                diag.idle(self.mode, &self.reason);
+            }
+        } else if self.shown.as_ref() == Some(&wanted) {
+            if self.with_lcd(Lcd::keep_alive)?.is_some() {
+                if let Some(diag) = &self.diag {
+                    diag.kept_alive(self.mode, &self.reason);
+                }
             }
         } else {
             let image = self.renderer.draw(picture, &wanted.1);
-            let (jpeg, quality) = encode_jpeg_from(
-                &image,
-                self.lcd.info().max_frame_bytes(),
-                self.quality.saturating_add(5),
-            )?;
+            let max = self.lcd.as_ref().map_or(0, |l| l.info().max_frame_bytes());
+            let (jpeg, quality) = encode_jpeg_from(&image, max, self.quality.saturating_add(5))?;
             self.quality = quality;
-            self.lcd.send_frame(&jpeg)?;
-            if let Some(tap) = &mut self.tap {
-                // A full disk must not stop the LCD; the tap is an observer.
-                let _ = tap.record(&jpeg, STATE);
+            if self.with_lcd(|lcd| lcd.send_frame(&jpeg))?.is_some() {
+                if let Some(tap) = &mut self.tap {
+                    // A full disk must not stop the LCD; the tap is an observer.
+                    let _ = tap.record(&jpeg, self.mode);
+                }
+                if let Some(diag) = &self.diag {
+                    diag.frame_sent(self.mode, &self.reason, &wanted.1);
+                }
+                self.shown = Some(wanted);
             }
-            if let Some(diag) = &self.diag {
-                diag.frame_sent(STATE, REASON, &wanted.1);
-            }
-            self.shown = Some(wanted);
         }
-        Ok(match self.backdrop.next_change(elapsed) {
-            Some(change) => change.min(REFRESH),
-            None => REFRESH,
-        })
+        // Only a Playing Background moves; otherwise just the widgets tick.
+        let next = match self.mode {
+            PlaybackState::Playing => self
+                .backdrop
+                .next_change(media)
+                .map_or(REFRESH, |change| change.min(REFRESH)),
+            _ => REFRESH,
+        };
+        Ok(pending.map_or(next, |p| p.min(next)))
     }
 
     /// Ticks and waits until `keep_going` says stop. It is asked before every
@@ -135,18 +438,30 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             let wait = self.tick()?;
             // Encoding and sending take time; do not add it to the interval.
             let spent = self.clock.monotonic().saturating_sub(began);
-            self.clock.sleep(wait.saturating_sub(spent));
+            let wait = wait.saturating_sub(spent);
+            // Real signals sleep until the PC changes; scripted ones do not.
+            if !self.signals.wait(wait) {
+                self.clock.sleep(wait);
+            }
         }
         Ok(())
     }
 
     /// Turns the LCD off, as a clean quit does.
     pub fn lcd_off(&mut self) -> Result<(), PlayerError> {
-        Ok(self.lcd.lcd_off()?)
+        self.mode = PlaybackState::LcdOff;
+        if let Some(diag) = &self.diag {
+            diag.idle(self.mode, "quit");
+        }
+        match self.lcd.as_mut() {
+            Some(lcd) => Ok(lcd.lcd_off()?),
+            None => Ok(()),
+        }
     }
 
-    /// Hands the LCD and clock back, for tests to inspect.
+    /// Hands the LCD and clock back, for tests to inspect. The LCD must be
+    /// connected.
     pub fn into_parts(self) -> (Lcd<T>, C) {
-        (self.lcd, self.clock)
+        (self.lcd.expect("the LCD is connected"), self.clock)
     }
 }

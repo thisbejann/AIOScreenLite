@@ -49,3 +49,32 @@ impl SensorSource for FakeSensors {
         self.0.get(source).copied()
     }
 }
+
+/// Signals a test scripts: it holds a [`PcState`] and the test changes it,
+/// through the handle, while the player runs.
+#[derive(Clone, Default)]
+pub struct FakeSignals {
+    state: std::sync::Arc<std::sync::Mutex<crate::PcState>>,
+    needs: std::sync::Arc<std::sync::Mutex<crate::Needs>>,
+}
+
+impl FakeSignals {
+    pub fn set(&self, change: impl FnOnce(&mut crate::PcState)) {
+        change(&mut self.state.lock().unwrap());
+    }
+
+    /// What the player last asked to have watched.
+    pub fn needs(&self) -> crate::Needs {
+        self.needs.lock().unwrap().clone()
+    }
+}
+
+impl crate::Signals for FakeSignals {
+    fn state(&mut self) -> crate::PcState {
+        self.state.lock().unwrap().clone()
+    }
+
+    fn configure(&mut self, needs: &crate::Needs) {
+        self.needs.lock().unwrap().clone_from(needs);
+    }
+}

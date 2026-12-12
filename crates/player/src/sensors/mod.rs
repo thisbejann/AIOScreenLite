@@ -11,7 +11,7 @@
 
 mod cpu_temp;
 #[cfg(windows)]
-mod dll;
+pub(crate) mod dll;
 mod gpu;
 #[cfg(windows)]
 mod pawnio;
