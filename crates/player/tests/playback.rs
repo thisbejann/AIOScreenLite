@@ -40,11 +40,13 @@ fn a_static_theme_sends_one_frame_then_only_keep_alives() {
     let (lcd, _) = player.into_parts();
     let sent = sent(&lcd.into_transport());
     assert_eq!(frames(&sent), 1, "ten idle minutes cost one frame");
-    // Entering Live Mode, then a keep-alive for each of the remaining 599 seconds.
-    assert_eq!(sent.first(), Some(&Sent::Live));
-    assert!(matches!(sent[1], Sent::Frame(_)));
-    assert!(sent[2..].iter().all(|s| *s == Sent::Live));
-    assert_eq!(sent.len(), 2 + 599);
+    // The backlight level once, entering Live Mode, then a keep-alive for each
+    // of the remaining 599 seconds.
+    assert!(matches!(sent[0], Sent::Command(_)), "{:?}", sent[0]);
+    assert_eq!(sent[1], Sent::Live);
+    assert!(matches!(sent[2], Sent::Frame(_)));
+    assert!(sent[3..].iter().all(|s| *s == Sent::Live));
+    assert_eq!(sent.len(), 3 + 599);
 }
 
 #[test]

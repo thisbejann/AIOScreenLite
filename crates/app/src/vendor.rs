@@ -45,9 +45,11 @@ pub fn vendor_processes(processes: &[Process]) -> Vec<u32> {
 
 fn starts_with_ci(path: &Path, dir: &Path) -> bool {
     let (path, dir) = (path.to_string_lossy(), dir.to_string_lossy());
+    // Bytes, not str slices: a multibyte character may straddle dir.len().
+    let (path, dir) = (path.as_bytes(), dir.as_bytes());
     path.len() > dir.len()
-        && path[..dir.len()].eq_ignore_ascii_case(&dir)
-        && matches!(path.as_bytes()[dir.len()], b'\\' | b'/')
+        && path[..dir.len()].eq_ignore_ascii_case(dir)
+        && matches!(path[dir.len()], b'\\' | b'/')
 }
 
 /// The Vendor App's logon task, as `schtasks` reports it.

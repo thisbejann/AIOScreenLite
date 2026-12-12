@@ -92,3 +92,14 @@ fn turning_the_autostart_off_is_offered_once_and_only_while_it_is_on() {
     assert!(!offer_autostart_off(Autostart::Disabled, false));
     assert!(!offer_autostart_off(Autostart::Missing, false));
 }
+
+#[test]
+fn a_path_with_a_multibyte_character_at_the_folder_length_is_not_a_crash() {
+    // "C:\Program Files\LOVINGCOOL MONITOR" is 35 bytes; put "é" across byte 35.
+    let list = [process(
+        7000,
+        "app.exe",
+        Some(r"C:\Users\someone\AppData\Local\Proé\app.exe"),
+    )];
+    assert!(vendor_processes(&list).is_empty());
+}

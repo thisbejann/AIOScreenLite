@@ -255,3 +255,21 @@ fn the_trays_pause_holds_the_player_at_once_and_resume_lets_the_triggers_decide(
         PlaybackState::Playing
     );
 }
+
+#[test]
+fn the_default_brightness_is_sent_when_the_player_starts() {
+    // The LCD keeps the last level it was given, maybe the Vendor App's.
+    let path = scratch("first-brightness");
+    let signals = FakeSignals::default();
+    SettingsModel::load(&path);
+    let mut player = player(&path, &signals);
+    run_for(&mut player, 1);
+    let (lcd, _) = player.into_parts();
+    let wanted = encode_command(Command::SetBacklight, &[100]);
+    let sent = lcd
+        .into_transport()
+        .events
+        .into_iter()
+        .any(|e| matches!(e, Event::Write(bytes) if bytes == wanted));
+    assert!(sent, "the LCD was given the default level");
+}

@@ -85,6 +85,8 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     hold: Option<TriggerAction>,
     /// The next decision skips the debounce: the user asked for it.
     urgent: bool,
+    /// Whether this LCD has been given the settings' brightness yet.
+    backlight_set: bool,
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
@@ -124,6 +126,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             frozen_total: Duration::ZERO,
             hold: None,
             urgent: false,
+            backlight_set: false,
         }
     }
 
@@ -414,6 +417,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         let now = self.since_start();
         self.reload_settings(now);
         self.reacquire(now)?;
+        // The LCD keeps whatever level it was last given: set ours once.
+        if !self.backlight_set && self.lcd.is_some() && self.mode != PlaybackState::LcdOff {
+            self.restore_backlight()?;
+            self.backlight_set = true;
+        }
 
         let pc = self.signals.state();
         let mut decision = decide(&self.settings, &pc);
