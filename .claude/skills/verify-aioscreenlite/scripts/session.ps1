@@ -54,9 +54,10 @@ switch ($Command) {
             ConvertTo-Json | Set-Content $StateFile -Encoding UTF8
 
         $deadline = (Get-Date).AddSeconds(30)
+        $failure = "aioscreen pid=$($proc.Id) sent no frame within 30 s"
         while ((Get-Date) -lt $deadline) {
             Start-Sleep -Milliseconds 500
-            if ($proc.HasExited) { throw "aioscreen exited with code $($proc.ExitCode) during startup (run it by hand to see why)" }
+            if ($proc.HasExited) { $failure = "aioscreen exited with code $($proc.ExitCode) during startup (run it by hand to see why)"; break }
             $d = Get-Diag $exe $PipeName
             if ($d -and [int]$d.frames_sent -ge 1) {
                 "ready: pid=$($proc.Id) sha=$($sha.Substring(0, 8)) theme=`"$Theme`" $(if ($Fake) { 'fake LCD' } else { 'real LCD' })"
@@ -65,7 +66,10 @@ switch ($Command) {
                 return
             }
         }
-        throw "aioscreen pid=$($proc.Id) sent no frame within 30 s. Run 'session.ps1 doctor'."
+        # A failed launch leaves nothing recorded, so the next launch starts clean.
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Remove-Item $StateFile -Force
+        throw $failure
     }
 
     'doctor' {

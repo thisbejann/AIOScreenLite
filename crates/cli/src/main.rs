@@ -138,7 +138,9 @@ fn act<T: Transport>(mut lcd: Lcd<T>, action: Action, options: &PlayOptions) -> 
         Action::Off => lcd.lcd_off().map_err(lcd_err)?,
         Action::Themes => {
             let (w, h) = lcd.info().content_size();
-            let themes = library(None)?.themes_for(w, h).map_err(|e| e.to_string())?;
+            let themes = library(options.library.as_ref())?
+                .themes_for(w, h)
+                .map_err(|e| e.to_string())?;
             println!("Themes for {w}x{h}:");
             for theme in themes {
                 let kind = match theme.background.media.as_ref().map(|m| m.kind) {
@@ -267,7 +269,8 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             }
             "--library" => options.library = Some(value("--library")?.into()),
             "--diag" => pipe_flag = pipe_flag.or(Some(DEFAULT_PIPE.to_owned())),
-            "--diag-pipe" | "--pipe" => pipe_flag = Some(value("--diag-pipe")?),
+            "--diag-pipe" => pipe_flag = Some(value("--diag-pipe")?),
+            "--pipe" => pipe_flag = Some(value("--pipe")?),
             "--once" => once = true,
             "-h" | "--help" => return Err(String::new()),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
@@ -290,7 +293,12 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--seconds", seconds.is_some(), "play")?;
     only_for("--tap", options.tap.is_some(), "play")?;
     only_for("--tap-keep", options.tap_keep.is_some(), "play")?;
-    only_for("--library", options.library.is_some(), "play")?;
+    if options.library.is_some() && command != "play" && command != "themes" {
+        return Err("--library only applies to play and themes".into());
+    }
+    if options.tap_keep.is_some() && options.tap.is_none() {
+        return Err("--tap-keep needs --tap".into());
+    }
     if pipe_flag.is_some() && command != "play" && command != "diag" {
         return Err("--diag only applies to play and diag".into());
     }

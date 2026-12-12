@@ -24,6 +24,8 @@ function Get-Vendor {
 
 # `aioscreen diag` as a hashtable, or $null when no player answers.
 function Get-Diag($exe, $pipe) {
+    # No player answering is a normal result: stderr must not become an exception.
+    $ErrorActionPreference = 'Continue'
     $out = & $exe diag --pipe $pipe 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
     $h = @{}

@@ -51,6 +51,12 @@ _Avoid_: blank, sleep
 **Frame Cache**:
 A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution, so playback doesn't decode the video again.
 
+**Frame Tap**:
+A developer option that writes every frame sent to the **LCD** into a folder, stamped with the **Playback State**. It is the screenshot of the **LCD**.
+
+**Diag**:
+A developer option by which the running player reports its own **Playback State**, the reason, frame counts, CPU and memory, read with `aioscreen diag`.
+
 **Trigger**:
 A condition on the PC that can change the **Playback State**: another app focused, maximized, fullscreen or playing audio, or the display asleep.
 

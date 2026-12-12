@@ -116,6 +116,8 @@ def main():
         if not a.out:
             sys.exit("lcd-gif needs <tap dir> <out.gif>")
         picked = [f for f in tapped_frames(a.src_or_out) if frame_meta(f)[1] >= a.since_ms][-a.last:]
+        if not picked:
+            sys.exit("no tapped frame at or after --since-ms")
         images, stamps = zip(*(captioned(f) for f in picked))
         durations = [max(100, min(2000, b - a_)) for a_, b in zip(stamps, stamps[1:])] + [1000]
         images[0].save(a.out, save_all=True, append_images=list(images[1:]), duration=durations, loop=0, optimize=True)

@@ -258,12 +258,14 @@ mod windows {
     fn create(wide: &[u16]) -> std::io::Result<Handle> {
         const OUTBOUND: u32 = 2;
         const BYTE_WAIT: u32 = 0;
+        // Local clients only: the report names the Theme and widget texts.
+        const REJECT_REMOTE_CLIENTS: u32 = 0x8;
         // SAFETY: `wide` is NUL-terminated.
         let handle = unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
                 OUTBOUND,
-                BYTE_WAIT,
+                BYTE_WAIT | REJECT_REMOTE_CLIENTS,
                 1,
                 8192,
                 0,

@@ -25,9 +25,10 @@ function Measure-Play([string]$theme) {
     Start-Sleep -Seconds 3   # startup is not steady state
     $p.Refresh(); $cpu0 = $p.TotalProcessorTime.TotalSeconds; $t0 = Get-Date
     $ws = @()
-    for ($i = 0; $i -lt $Seconds; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); if ($p.HasExited) { throw "the player exited early" }; $ws += $p.WorkingSet64 }
-    $cpu = ($p.TotalProcessorTime.TotalSeconds - $cpu0) / ((Get-Date) - $t0).TotalSeconds / $cpus * 100
-    Stop-Process -Id $p.Id -Force
+    try {
+        for ($i = 0; $i -lt $Seconds; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); if ($p.HasExited) { throw "the player exited early" }; $ws += $p.WorkingSet64 }
+        $cpu = ($p.TotalProcessorTime.TotalSeconds - $cpu0) / ((Get-Date) - $t0).TotalSeconds / $cpus * 100
+    } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
     [pscustomobject]@{ Cpu = $cpu; Mean = ($ws | Measure-Object -Average).Average / 1MB; Max = ($ws | Measure-Object -Maximum).Maximum / 1MB }
 }
 

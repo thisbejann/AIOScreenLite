@@ -33,7 +33,7 @@ function Start-Window([string[]]$testwinArgs) {
         if ($p.HasExited) { throw "testwin exited with code $($p.ExitCode)" }
         $line = Get-Content $out -ErrorAction SilentlyContinue | Where-Object { $_ -like 'ready*' } | Select-Object -First 1
         if ($line) {
-            ,@(Read-Windows) + [pscustomobject]@{ Pid = $p.Id; Mode = $testwinArgs[1] } | ConvertTo-Json | Set-Content $WindowsFile
+            ConvertTo-Json -InputObject (@(Read-Windows) + [pscustomobject]@{ Pid = $p.Id; Mode = $testwinArgs[1] }) | Set-Content $WindowsFile
             return $line
         }
     }
