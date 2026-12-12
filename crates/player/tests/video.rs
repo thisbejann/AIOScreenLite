@@ -14,8 +14,9 @@ use std::time::{Duration, SystemTime};
 use aioscreen_player::fake::{FakeClock, FakeSensors};
 use aioscreen_player::frame_cache::find_ffmpeg_in;
 use aioscreen_player::{
-    encode_jpeg, load_backdrop, Backdrop, CacheRequest, Clock, FrameCache, FrameCacheStore,
-    FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop, VideoOptions,
+    encode_jpeg, load_backdrop, load_scene, Backdrop, CacheRequest, Clock, FrameCache,
+    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop,
+    VideoOptions,
 };
 use aioscreen_theme::{find, Library};
 use common::*;
@@ -567,5 +568,18 @@ fn a_one_frame_gif_stays_still_and_never_wakes_the_player() {
     let themes = library().themes().unwrap();
     let theme = find(&themes, "WatchingUniverse").unwrap();
     let backdrop = load_backdrop(theme, &library(), SIZE, LIMIT, &options(&scratch, 30)).unwrap();
+    assert_eq!(backdrop.next_change(Duration::ZERO), None);
+}
+
+#[test]
+fn a_gif_without_ffmpeg_shows_its_first_frame_instead_of_failing() {
+    let scratch = Scratch::new();
+    let themes = library().themes().unwrap();
+    let theme = find(&themes, "WatchingUniverse").unwrap();
+    let mut video = options(&scratch, 30);
+    video.ffmpeg = Some(scratch.path("no-such-ffmpeg.exe"));
+    let mut backdrop = load_backdrop(theme, &library(), SIZE, LIMIT, &video).unwrap();
+    let still = load_scene(theme, &library(), SIZE).unwrap().0;
+    assert_eq!(backdrop.frame(Duration::ZERO).0, &still);
     assert_eq!(backdrop.next_change(Duration::ZERO), None);
 }

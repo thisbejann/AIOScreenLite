@@ -207,7 +207,7 @@ pub fn load_backdrop(
     }
     let (x, y, w, h) = crop_window(&theme.background.placement, frame_size);
     let store = FrameCacheStore::new(&video.cache_root, video.cache_limit_bytes);
-    let cache = store.ensure(
+    let built = store.ensure(
         || find_ffmpeg(video.ffmpeg.as_deref()),
         &CacheRequest {
             theme_id: &theme.id,
@@ -217,7 +217,16 @@ pub fn load_backdrop(
             fps: video.fps.clamp(1, MAX_FPS),
             max_frame_bytes,
         },
-    )?;
+    );
+    let cache = match built {
+        Ok(cache) => cache,
+        // A GIF still has its first frame to show without ffmpeg.
+        Err(why) if media.kind == MediaKind::Animation => {
+            eprintln!("aioscreen: \"{}\" shows its GIF still: {why}", theme.label);
+            return Ok(Box::new(load_scene(theme, library, frame_size)?));
+        }
+        Err(why) => return Err(why),
+    };
     Ok(Box::new(VideoBackdrop::new(cache)?))
 }
 
