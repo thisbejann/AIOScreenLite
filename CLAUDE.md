@@ -18,7 +18,7 @@ Every feature follows this loop. Write no project code, pick no stack and add no
 - Never mix unrelated commits in one PR. Check the branch before committing.
 - After opening a PR, watch it until every check is green.
 - A PR that changes anything visible (windows, pages, menus, tray icons, CLI output layout) shows it in its description: screenshots or GIFs of the real app, with before/after when it changes existing UI. The user reviews from the PR without checking out the branch.
-  - Capture from the running app, with the project's verification skill if it has one.
+  - Capture from the running app with `/verify-aioscreenlite` (`.claude/skills/verify-aioscreenlite`): a desktop GIF of the cause paired with an LCD-mirror GIF or PNG (Frame Tap) of the effect, read back through `aioscreen diag`. Every PR from #5 on includes both.
   - Commit the images to `pr-<number>/` on the orphan `pr-screenshots` branch (never to the feature branch).
   - Embed them with `https://github.com/thisbejann/AIOScreenLite/blob/pr-screenshots/pr-<number>/<file>?raw=true`. These links render in private repos too; `raw.githubusercontent.com` links don't.
 
