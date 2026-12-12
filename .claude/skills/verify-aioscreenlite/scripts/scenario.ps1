@@ -60,10 +60,10 @@ switch ($Name) {
     'display-sim' {
         # The display-asleep path without touching a monitor: posts the player's developer message
         # (the player must run with -Fake, which starts it with --test-signals). `-State off|on`.
-        $state = Read-State
-        if (-not $state) { throw 'no session: run session.ps1 launch -Fake first' }
-        $testwin = Join-Path (Split-Path $state.Exe) 'testwin.exe'
-        & $testwin --post-display $State --player $state.Pid
+        $session = Read-State
+        if (-not $session) { throw 'no session: run session.ps1 launch -Fake first' }
+        $testwin = Join-Path (Split-Path $session.Exe) 'testwin.exe'
+        & $testwin --post-display $State --player $session.Pid
     }
     'list' { Read-Windows | % { $p = Get-Process -Id $_.Pid -ErrorAction SilentlyContinue; "pid=$($_.Pid) mode=$($_.Mode) $(if ($p) { 'running' } else { 'gone' })" } }
     'clear' {

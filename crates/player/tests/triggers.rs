@@ -177,6 +177,7 @@ struct Rig {
     alive: Rc<Cell<u32>>,
     media: Rc<Cell<Duration>>,
     sensors: Sensors,
+    fail_reload: Rc<Cell<bool>>,
 }
 
 impl Rig {
@@ -199,9 +200,19 @@ impl Rig {
         };
         let theme = theme(label);
         let lcd = Lcd::connect(LogTransport::new(&log, &broken)).unwrap();
+        let fail_reload = Rc::new(Cell::new(false));
         let loader = {
-            let (alive, media) = (Rc::clone(&alive), Rc::clone(&media));
-            Box::new(move || Ok(Ticker::boxed(&alive, &media)))
+            let (alive, media, fail) = (
+                Rc::clone(&alive),
+                Rc::clone(&media),
+                Rc::clone(&fail_reload),
+            );
+            Box::new(move || {
+                if fail.get() {
+                    return Err(aioscreen_player::PlayerError::Media("gone".into()));
+                }
+                Ok(Ticker::boxed(&alive, &media))
+            })
         };
         let reconnect = {
             let (log, broken, plugged) = (Rc::clone(&log), Rc::clone(&broken), Rc::clone(&plugged));
@@ -233,6 +244,7 @@ impl Rig {
             alive,
             media,
             sensors,
+            fail_reload,
         }
     }
 
@@ -662,4 +674,51 @@ fn an_lcd_that_was_off_stays_off_after_it_is_reacquired() {
     let sent = rig.sent();
     assert_eq!(sent.last(), Some(&Sent::LcdOff), "{sent:?}");
     assert_eq!(rig.state(), PlaybackState::LcdOff);
+}
+
+// ---- the audio Trigger's "real signal for about a second" ----------------
+
+#[test]
+fn audio_counts_after_about_a_second_of_signal_and_ignores_clicks_and_silence() {
+    use aioscreen_player::AudioGate;
+    let feed = |loud: &[bool]| {
+        let mut gate = AudioGate::default();
+        loud.iter().map(|l| gate.push(*l)).last().unwrap()
+    };
+    // Five polls a second. 1.2 s of signal: on. 0.3 s (a click): not.
+    assert!(feed(&[true; 6]));
+    assert!(!feed(&[true; 2]));
+    assert!(!feed(&[false; 50]), "a silent session never fires");
+    // Music with gaps still counts; two quiet seconds end it.
+    assert!(feed(&[true, true, false, true, false, true, true]));
+    let mut gate = AudioGate::default();
+    (0..6).for_each(|_| {
+        gate.push(true);
+    });
+    assert!(
+        (0..9).all(|_| gate.push(false)),
+        "a short quiet spell holds"
+    );
+    assert!(!gate.push(false), "ten quiet polls end it");
+}
+
+#[test]
+fn a_background_that_fails_to_reload_leaves_the_snapshot_up_and_the_player_running() {
+    let mut rig = Rig::new(|_| {});
+    rig.run_to(2.0);
+    rig.pc(|pc| pc.fullscreen = true);
+    rig.run_to(4.0);
+    assert_eq!(rig.state(), PlaybackState::Stopped);
+    rig.pc(|pc| pc.fullscreen = false);
+    rig.fail_reload.set(true);
+    rig.run_to(8.0);
+    assert_eq!(
+        rig.state(),
+        PlaybackState::Playing,
+        "still running, on the snapshot"
+    );
+    assert_eq!(rig.alive.get(), 0);
+    rig.fail_reload.set(false);
+    rig.run_to(11.0);
+    assert_eq!(rig.alive.get(), 1, "loaded once it can");
 }

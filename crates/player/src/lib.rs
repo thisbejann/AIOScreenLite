@@ -51,7 +51,7 @@ pub use sensors::{
 pub use settings::{
     AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_DEBOUNCE_MS,
 };
-pub use signals::{Needs, NoSignals, Signals};
+pub use signals::{AudioGate, Needs, NoSignals, Signals};
 pub use state::PlaybackState;
 pub use tap::FrameTap;
 #[cfg(windows)]

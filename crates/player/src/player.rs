@@ -61,6 +61,7 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     backdrop: Box<dyn Backdrop>,
     loader: Option<Loader>,
     unloaded: bool,
+    reload_at: Duration,
     sensors: S,
     clock: C,
     start: Duration,
@@ -101,6 +102,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             backdrop,
             loader: None,
             unloaded: false,
+            reload_at: Duration::ZERO,
             sensors,
             clock,
             start,
@@ -292,7 +294,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         }
         match target {
             PlaybackState::Stopped => self.unload(now),
-            PlaybackState::Playing | PlaybackState::Paused => self.reload()?,
+            PlaybackState::Playing | PlaybackState::Paused => self.reload(now),
             PlaybackState::LcdOff => {
                 self.with_lcd(Lcd::lcd_off)?;
             }
@@ -316,15 +318,29 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         self.unloaded = true;
     }
 
-    fn reload(&mut self) -> Result<(), PlayerError> {
-        if self.unloaded {
-            if let Some(loader) = self.loader.as_mut() {
-                self.backdrop = loader()?;
+    /// Brings the Background back after a Stop. A failure (the Frame Cache
+    /// was evicted, the file is gone) leaves the snapshot up and is tried
+    /// again in a second; it never ends the player.
+    fn reload(&mut self, now: Duration) {
+        if !self.unloaded || now < self.reload_at {
+            return;
+        }
+        let Some(loader) = self.loader.as_mut() else {
+            return;
+        };
+        match loader() {
+            Ok(backdrop) => {
+                self.backdrop = backdrop;
                 self.unloaded = false;
                 self.shown = None;
             }
+            Err(why) => {
+                self.reload_at = now + RECONNECT_EVERY;
+                if let Some(diag) = &self.diag {
+                    diag.set_settings(&format!("Background not reloaded yet: {why}"));
+                }
+            }
         }
-        Ok(())
     }
 
     /// One pass: follows the PC, sends a frame if anything on it changed,
@@ -343,6 +359,8 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         }
         if target != self.mode {
             self.enter(target, now)?;
+        } else if matches!(self.mode, PlaybackState::Playing | PlaybackState::Paused) {
+            self.reload(now);
         }
         if let Some(diag) = &self.diag {
             diag.set_pc(&pc.summary());

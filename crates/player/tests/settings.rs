@@ -144,3 +144,14 @@ fn saving_the_file_changes_a_running_player_without_a_restart() {
     assert_eq!(run_to(12), PlaybackState::LcdOff);
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn a_misspelled_key_is_reported_not_silently_ignored() {
+    for bad in [
+        "[triggers]\nfullscren = \"pause\"",
+        "debounce = 5",
+        "[[app_rule]]\nprogram = \"a.exe\"\nwhen = \"running\"\naction = \"stop\"\nextra = 1",
+    ] {
+        assert!(Settings::parse(bad).is_err(), "{bad}");
+    }
+}

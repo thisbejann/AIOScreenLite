@@ -21,7 +21,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Needs, PcState, Signals};
+use crate::{AudioGate, Needs, PcState, Signals};
 
 type Hwnd = isize;
 
@@ -44,6 +44,7 @@ const SETTLE: u32 = 100;
 const PROCESS_POLL: u32 = 2000;
 
 const EVENT_SYSTEM_FOREGROUND: u32 = 0x3;
+const EVENT_SYSTEM_MINIMIZESTART: u32 = 0x16;
 const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x17;
 const EVENT_OBJECT_DESTROY: u32 = 0x8001;
 const EVENT_OBJECT_HIDE: u32 = 0x8003;
@@ -335,7 +336,6 @@ struct Context {
     window: Hwnd,
     timer_armed: bool,
     simulate: bool,
-    display_asleep: bool,
 }
 
 thread_local! {
@@ -387,7 +387,7 @@ fn message_loop(
         RegisterPowerSettingNotification(window, &DISPLAY_STATE, 0);
         let hooks = [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (0x16, EVENT_SYSTEM_MINIMIZEEND), // minimize start..end
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
             (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
         ]
@@ -398,7 +398,6 @@ fn message_loop(
                 window,
                 timer_armed: false,
                 simulate,
-                display_asleep: false,
             });
         });
         scan_windows(&shared);
@@ -504,12 +503,7 @@ unsafe extern "system" fn window_proc(hwnd: Hwnd, msg: u32, w: usize, l: isize) 
 }
 
 fn set_display(asleep: bool) {
-    let shared = CONTEXT.with(|c| {
-        c.borrow_mut().as_mut().map(|ctx| {
-            ctx.display_asleep = asleep;
-            Arc::clone(&ctx.shared)
-        })
-    });
+    let shared = CONTEXT.with(|c| c.borrow_mut().as_mut().map(|ctx| Arc::clone(&ctx.shared)));
     if let Some(shared) = shared {
         shared.update(|pc| pc.display_asleep = asleep);
     }
@@ -563,6 +557,8 @@ fn pid_of(hwnd: Hwnd) -> u32 {
 
 struct Scan {
     own: u32,
+    maximized: bool,
+    fullscreen: bool,
     maximized_by: Vec<String>,
     fullscreen_by: Vec<String>,
 }
@@ -606,8 +602,10 @@ unsafe extern "system" fn visit(hwnd: Hwnd, param: isize) -> i32 {
         // covers the whole monitor without one is "fullscreen".
         let captioned = style & WS_CAPTION == WS_CAPTION;
         if covers && !captioned {
+            scan.fullscreen = true;
             push_program(&mut scan.fullscreen_by, hwnd);
         } else if zoomed {
+            scan.maximized = true;
             push_program(&mut scan.maximized_by, hwnd);
         }
     }
@@ -616,7 +614,8 @@ unsafe extern "system" fn visit(hwnd: Hwnd, param: isize) -> i32 {
 
 fn push_program(list: &mut Vec<String>, hwnd: Hwnd) {
     let program = exe_key(pid_of(hwnd));
-    if !list.contains(&program) {
+    // An elevated app's name cannot be read; it still counts, unnamed.
+    if !program.is_empty() && !list.contains(&program) {
         list.push(program);
     }
 }
@@ -625,6 +624,8 @@ fn scan_windows(shared: &Shared) {
     let mut scan = Scan {
         // SAFETY: no arguments.
         own: unsafe { GetCurrentProcessId() },
+        maximized: false,
+        fullscreen: false,
         maximized_by: Vec::new(),
         fullscreen_by: Vec::new(),
     };
@@ -635,8 +636,8 @@ fn scan_windows(shared: &Shared) {
     let focused = (foreground != 0 && pid_of(foreground) != scan.own && !is_shell(foreground))
         .then(|| exe_key(pid_of(foreground)));
     shared.update(|pc| {
-        pc.maximized = !scan.maximized_by.is_empty();
-        pc.fullscreen = !scan.fullscreen_by.is_empty();
+        pc.maximized = scan.maximized;
+        pc.fullscreen = scan.fullscreen;
         pc.maximized_by = scan.maximized_by;
         pc.fullscreen_by = scan.fullscreen_by;
         pc.focused = focused;
@@ -809,9 +810,7 @@ fn audio_loop(shared: Arc<Shared>) {
     meter::init_thread();
     let mut open: Option<meter::Meter> = None;
     let mut opened = Instant::now();
-    // One bit per poll, newest lowest: speech and music have gaps, so about
-    // a second is three loud polls of the last five, and silence is ten quiet.
-    let mut history = 0u32;
+    let mut gate = AudioGate::default();
     let mut on = false;
     loop {
         if !shared.audio_wanted.load(Ordering::Relaxed) {
@@ -819,7 +818,7 @@ fn audio_loop(shared: Arc<Shared>) {
                 on = false;
                 shared.update(|pc| pc.audio = false);
             }
-            history = 0;
+            gate.reset();
             open = None;
             thread::park();
             continue;
@@ -830,12 +829,7 @@ fn audio_loop(shared: Arc<Shared>) {
             opened = Instant::now();
         }
         let peak = open.as_ref().map_or(0.0, meter::Meter::peak);
-        history = (history << 1 | u32::from(peak > LOUD)) & 0x3FF;
-        let next = if on {
-            history != 0
-        } else {
-            (history & 0x1F).count_ones() >= 3
-        };
+        let next = gate.push(peak > LOUD);
         if next != on {
             on = next;
             shared.update(|pc| pc.audio = on);

@@ -43,7 +43,7 @@ impl TriggerAction {
 
 /// The action of each general Trigger.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Triggers {
     pub focused: TriggerAction,
     pub maximized: TriggerAction,
@@ -75,6 +75,7 @@ pub enum RuleWhen {
 /// A Trigger Action bound to one program (an executable name such as
 /// `game.exe`, compared without regard to case).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AppRule {
     pub program: String,
     pub when: RuleWhen,
@@ -84,7 +85,7 @@ pub struct AppRule {
 pub const DEFAULT_DEBOUNCE_MS: u64 = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// A change must hold this long before the player follows it.
     pub debounce_ms: u64,

@@ -42,3 +42,29 @@ impl Signals for NoSignals {
         PcState::default()
     }
 }
+
+/// Decides "audio is playing" from one loudness reading per poll (five a
+/// second): on once three of the last five polls were loud (about a second
+/// of real signal, so a click is ignored and speech or music with gaps counts),
+/// off after ten quiet polls (about two seconds).
+#[derive(Default)]
+pub struct AudioGate {
+    history: u32,
+    on: bool,
+}
+
+impl AudioGate {
+    pub fn push(&mut self, loud: bool) -> bool {
+        self.history = (self.history << 1 | u32::from(loud)) & 0x3FF;
+        self.on = if self.on {
+            self.history != 0
+        } else {
+            (self.history & 0x1F).count_ones() >= 3
+        };
+        self.on
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
