@@ -24,6 +24,9 @@ use crate::Args;
 const TEST_HOOK_TITLE: &str = "AIOScreenLite test hook";
 /// Opens the tray menu, as a right-click on the icon does.
 const WM_SHOW_TRAY_MENU: u32 = wm::WM_APP + 1;
+/// Opens the settings window, as a left-click on the icon does (for
+/// measuring it without UI Automation loaded into the app).
+const WM_OPEN_SETTINGS: u32 = wm::WM_APP + 2;
 
 struct App {
     engine: Engine,
@@ -729,8 +732,9 @@ fn wire(ui: &SettingsWindow) {
 }
 
 /// With `--test-ui`: a hidden window titled [`TEST_HOOK_TITLE`] that opens
-/// the tray menu when sent [`WM_SHOW_TRAY_MENU`], so `ui.ps1` can drive the
-/// real menu without clicking the taskbar (which belongs to Explorer).
+/// the tray menu when sent [`WM_SHOW_TRAY_MENU`] (and the settings window on
+/// [`WM_OPEN_SETTINGS`]), so `ui.ps1` can drive the real menu without
+/// clicking the taskbar (which belongs to Explorer).
 fn test_hook() -> Result<(), String> {
     unsafe extern "system" fn proc(
         hwnd: windows_sys::Win32::Foundation::HWND,
@@ -747,6 +751,10 @@ fn test_hook() -> Result<(), String> {
                     tray.show_menu();
                 }
             });
+            return 0;
+        }
+        if msg == WM_OPEN_SETTINGS {
+            let _ = slint::invoke_from_event_loop(open_settings);
             return 0;
         }
         // SAFETY: the default handling for every other message.

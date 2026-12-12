@@ -5,8 +5,9 @@ Measures the player's CPU and memory over a window and prints a table to paste i
   perf.ps1 -TrayApp [-Seconds 60] -StaticTheme <name> -VideoTheme <name>
         the tray app (aioscreenlite.exe), as installed: Playing static, Playing video, Paused
   perf.ps1 -SettingsWindow [-Seconds 20]
-        the tray app's working set before the settings window opens, while it is open, and after
-        it is closed (opened from the tray menu, closed with its X, through ui.ps1)
+        the tray app's private memory and working set before the settings window opens, while it
+        is open, and after it is closed, twice (opened through the --test-ui hook, closed with
+        WM_CLOSE: no UI Automation in the measured process)
 
 Always the real process, measured from outside (Get-Process once a second), on a made-up LCD so
 no hardware is touched. CPU% is of the whole machine: CPU seconds / wall seconds / logical processors.
@@ -89,25 +90,41 @@ function Sample($p, [int]$secs) {
 }
 
 if ($SettingsWindow) {
-    $ui = Join-Path $PSScriptRoot 'ui.ps1'
+    # Opened and closed by window messages only (the --test-ui hook, then WM_CLOSE), so no UI
+    # Automation client loads its provider into the app and inflates what is measured.
+    if (-not ('AioPerf.Native' -as [type])) {
+        Add-Type -Namespace AioPerf -Name Native -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+'@
+    }
+    function Find([string]$title) { [AioPerf.Native]::FindWindowW([NullString]::Value, $title) }
+    function Measure-Memory($p, [int]$secs) {
+        $ws = @(); $priv = @()
+        for ($i = 0; $i -lt $secs; $i++) { Start-Sleep -Seconds 1; $p.Refresh(); $ws += $p.WorkingSet64; $priv += $p.PrivateMemorySize64 }
+        [pscustomobject]@{ Ws = ($ws | Measure-Object -Average).Average / 1MB; Private = ($priv | Measure-Object -Average).Average / 1MB }
+    }
     $p = Start-App "debounce_ms = 500`n" @('--test-ui')
+    $rows = @()
     try {
         Start-Sleep -Seconds 5
-        $before = Sample $p $Seconds
-        & $ui tray-menu | Out-Null; & $ui menu-invoke 'Settings' | Out-Null
-        for ($i = 0; $i -lt 40 -and -not ((& $ui windows) -match 'AIOScreenLite settings'); $i++) { Start-Sleep -Milliseconds 250 }
-        Start-Sleep -Seconds 3
-        $open = Sample $p $Seconds
-        & $ui close 'AIOScreenLite settings' | Out-Null
-        Start-Sleep -Seconds 3
-        $after = Sample $p $Seconds
+        $rows += , @('Before the settings window opens', (Measure-Memory $p $Seconds))
+        foreach ($round in 1, 2) {
+            [AioPerf.Native]::PostMessageW((Find 'AIOScreenLite test hook'), 0x8002, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            for ($i = 0; $i -lt 80 -and (Find 'AIOScreenLite settings') -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250 }
+            if ((Find 'AIOScreenLite settings') -eq [IntPtr]::Zero) { throw 'the settings window did not open' }
+            Start-Sleep -Seconds 3
+            $rows += , @("Settings window open ($round)", (Measure-Memory $p $Seconds))
+            [AioPerf.Native]::PostMessageW((Find 'AIOScreenLite settings'), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            Start-Sleep -Seconds 3
+            $rows += , @("After it is closed ($round)", (Measure-Memory $p $Seconds))
+        }
     } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-    $t = @('| Tray app | Working set, mean | Working set, max | CPU |', '| --- | --- | --- | --- |')
-    $t += '| Before the settings window opens | {0:N1} MB | {1:N1} MB | {2:N2} % |' -f $before.Mean, $before.Max, $before.Cpu
-    $t += '| Settings window open | {0:N1} MB | {1:N1} MB | {2:N2} % |' -f $open.Mean, $open.Max, $open.Cpu
-    $t += '| After it is closed | {0:N1} MB | {1:N1} MB | {2:N2} % |' -f $after.Mean, $after.Max, $after.Cpu
+    $t = @('| Tray app | Private memory | Working set |', '| --- | --- | --- |')
+    foreach ($r in $rows) { $t += '| {0} | {1:N1} MB | {2:N1} MB |' -f $r[0], $r[1].Private, $r[1].Ws }
+    $base, $open, $closed = $rows[0][1], $rows[1][1], $rows[2][1]
     $t += ''
-    $t += 'The window adds {0:N1} MB while open; {1:N1} MB of it is returned when it closes.' -f ($open.Mean - $before.Mean), ($open.Mean - $after.Mean)
+    $t += 'Open, the window adds {0:N1} MB of private memory ({1:N1} MB of working set); closing it returns {2:N1} MB of private memory ({3:N1} MB of working set).' -f ($open.Private - $base.Private), ($open.Ws - $base.Ws), ($open.Private - $closed.Private), ($open.Ws - $closed.Ws)
     $table = ($t -join "`n") + "`n`n$Seconds s per row, commit $((& git -C $RepoRoot rev-parse --short HEAD).Trim()), release build, fake LCD."
     $dir = Join-Path $RepoRoot "artifacts\verification\$(Get-Date -Format yyyy-MM-dd)"
     New-Item -ItemType Directory -Force $dir | Out-Null
