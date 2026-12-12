@@ -58,12 +58,19 @@ impl VideoBackdrop {
 }
 
 fn decode_frame(jpeg: &[u8]) -> Result<RgbImage, PlayerError> {
+    use image::{ColorType, ImageDecoder};
     let bad = |why: String| PlayerError::Media(format!("a cached frame does not decode: {why}"));
-    let mut decoder = jpeg_decoder::Decoder::new(jpeg);
-    let pixels = decoder.decode().map_err(|e| bad(e.to_string()))?;
-    let info = decoder.info().ok_or_else(|| bad("no header".to_owned()))?;
-    RgbImage::from_raw(u32::from(info.width), u32::from(info.height), pixels)
-        .ok_or_else(|| bad("not RGB".to_owned()))
+    let decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg))
+        .map_err(|e| bad(e.to_string()))?;
+    let (width, height) = decoder.dimensions();
+    if decoder.color_type() != ColorType::Rgb8 {
+        return Err(bad("not RGB".to_owned()));
+    }
+    let mut pixels = vec![0; decoder.total_bytes() as usize];
+    decoder
+        .read_image(&mut pixels)
+        .map_err(|e| bad(e.to_string()))?;
+    RgbImage::from_raw(width, height, pixels).ok_or_else(|| bad("short".to_owned()))
 }
 
 impl Backdrop for VideoBackdrop {

@@ -4,7 +4,7 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, Transport};
 
 use crate::{
-    encode_jpeg, Backdrop, Clock, DiagHub, FrameTap, PlaybackState, PlayerError, Renderer,
+    encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, PlaybackState, PlayerError, Renderer,
     SensorSource,
 };
 
@@ -35,6 +35,7 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     /// Widget texts and when they were read; sensors are sampled about once
     /// a second however fast the Background changes.
     texts: Option<(Duration, Vec<String>)>,
+    quality: u8,
     tap: Option<FrameTap>,
     diag: Option<Arc<DiagHub>>,
 }
@@ -57,6 +58,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             start,
             shown: None,
             texts: None,
+            quality: 95,
             tap: None,
             diag: None,
         }
@@ -103,7 +105,12 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             }
         } else {
             let image = self.renderer.draw(picture, &wanted.1);
-            let jpeg = encode_jpeg(&image, self.lcd.info().max_frame_bytes())?;
+            let (jpeg, quality) = encode_jpeg_from(
+                &image,
+                self.lcd.info().max_frame_bytes(),
+                self.quality.saturating_add(5),
+            )?;
+            self.quality = quality;
             self.lcd.send_frame(&jpeg)?;
             if let Some(tap) = &mut self.tap {
                 // A full disk must not stop the LCD; the tap is an observer.
