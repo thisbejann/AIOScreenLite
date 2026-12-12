@@ -8,4 +8,6 @@ description = "Command line for the AIO cooler LCD"
 
 [dependencies]
 aioscreen-lcd = { path = "../lcd" }
+aioscreen-player = { path = "../player" }
+aioscreen-theme = { path = "../theme" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

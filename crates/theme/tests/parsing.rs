@@ -70,7 +70,14 @@ fn only_themes_matching_the_lcd_resolution_are_listed() {
     let labels: Vec<_> = themes.iter().map(|t| t.label.as_str()).collect();
     assert_eq!(
         labels,
-        ["Ichigo", "Yamamoto", "太空", "Sukuna", "Space", "WatchingUniverse"]
+        [
+            "Ichigo",
+            "Yamamoto",
+            "太空",
+            "Sukuna",
+            "Space",
+            "WatchingUniverse"
+        ]
     );
     assert!(themes.iter().all(|t| (t.width, t.height) == (2400, 1080)));
 }
@@ -81,7 +88,10 @@ fn a_static_image_theme_and_a_video_theme_are_told_apart() {
     let space = find(&themes, "space").unwrap();
     let media = space.background.media.as_ref().unwrap();
     assert_eq!(media.kind, MediaKind::Image);
-    assert_eq!(media.path, "media/image/ht_853f8598cc171e48a3b658696a67815d.jpg");
+    assert_eq!(
+        media.path,
+        "media/image/ht_853f8598cc171e48a3b658696a67815d.jpg"
+    );
     assert!(space.widgets.is_empty());
 
     let yamamoto = find(&themes, "Yamamoto").unwrap();

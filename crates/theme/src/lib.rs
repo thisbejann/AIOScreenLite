@@ -175,7 +175,8 @@ impl Library {
 
     /// Absolute path of a media file a Theme refers to.
     pub fn media_path(&self, relative: &str) -> PathBuf {
-        self.root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
+        self.root
+            .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
     }
 
     /// Every Theme that parses, ordered by the number in its file name.

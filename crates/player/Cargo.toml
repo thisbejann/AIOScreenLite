@@ -11,6 +11,5 @@ aioscreen-lcd = { path = "../lcd" }
 aioscreen-theme = { path = "../theme" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 ab_glyph = "0.2"
+jpeg-decoder = { version = "0.3", default-features = false }
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }

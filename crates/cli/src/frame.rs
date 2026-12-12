@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use image::codecs::jpeg::JpegEncoder;
+use aioscreen_player::encode_jpeg;
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbImage};
 
@@ -41,7 +41,7 @@ pub fn jpeg_frame(
         Rotation::Cw180 => image.rotate180(),
         Rotation::Cw270 => image.rotate270(),
     };
-    encode_under(&cover(image, size), max_bytes)
+    encode_jpeg(&cover(image, size), max_bytes).map_err(|err| err.to_string())
 }
 
 fn cover(image: DynamicImage, (width, height): (u32, u32)) -> RgbImage {
@@ -55,26 +55,4 @@ fn cover(image: DynamicImage, (width, height): (u32, u32)) -> RgbImage {
     let x = (scaled_w - width) / 2;
     let y = (scaled_h - height) / 2;
     imageops::crop_imm(&scaled, x, y, width, height).to_image()
-}
-
-/// Steps JPEG quality down from 95 until the frame fits, like the Vendor App's
-/// `getSizeBt` (which starts at 100 and steps by 2).
-fn encode_under(image: &RgbImage, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut quality = 95u8;
-    loop {
-        let mut jpeg = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg, quality)
-            .encode_image(image)
-            .map_err(|err| format!("JPEG encoding failed: {err}"))?;
-        if jpeg.len() <= max_bytes {
-            return Ok(jpeg);
-        }
-        if quality <= 10 {
-            return Err(format!(
-                "cannot fit the frame in {} KB even at quality {quality}",
-                max_bytes / 1024
-            ));
-        }
-        quality -= 5;
-    }
 }
