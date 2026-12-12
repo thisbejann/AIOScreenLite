@@ -41,6 +41,8 @@ if (-not ('AioUi.Native' -as [type])) {
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out RECT rect);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 '@
@@ -205,8 +207,12 @@ switch ($Command) {
         $hmenu = [AioUi.Native]::SendMessageW([IntPtr]$m.Current.NativeWindowHandle, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)
         $r = New-Object AioUi.Native+RECT
         if (-not [AioUi.Native]::GetMenuItemRect([IntPtr]::Zero, $hmenu, $item.Index, [ref]$r)) { throw "no rectangle for '$Arg1'" }
-        [AioUi.Native]::SetCursorPos([int](($r.Left + $r.Right) / 2), [int](($r.Top + $r.Bottom) / 2)) | Out-Null
+        $pt = New-Object AioUi.Native+POINT
+        $pt.X = [int](($r.Left + $r.Right) / 2); $pt.Y = [int](($r.Top + $r.Bottom) / 2)
+        [AioUi.Native]::SetCursorPos($pt.X, $pt.Y) | Out-Null
         Start-Sleep -Milliseconds 150
+        # Click only if the point is still on that menu: a closed menu must not pass the click to another app.
+        if ([AioUi.Native]::WindowFromPoint($pt) -ne [IntPtr]$m.Current.NativeWindowHandle) { throw "the menu with '$Arg1' is no longer under the cursor" }
         [AioUi.Native]::mouse_event(0x2, 0, 0, 0, [IntPtr]::Zero); [AioUi.Native]::mouse_event(0x4, 0, 0, 0, [IntPtr]::Zero)
         if ($item.Submenu) {
             for ($i = 0; $i -lt 20 -and @(Get-Menus).Count -lt 2; $i++) { Start-Sleep -Milliseconds 100 }

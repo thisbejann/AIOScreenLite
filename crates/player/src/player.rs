@@ -323,14 +323,17 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 if self.mode == PlaybackState::LcdOff {
                     self.with_lcd(Lcd::lcd_off)?;
                 } else {
-                    {
-                        let level = self.settings.brightness;
-                        self.with_lcd(|lcd| lcd.set_backlight(level))?;
-                    }
+                    self.restore_backlight()?;
                 }
             }
             Err(_) => self.retry_at = now + RECONNECT_EVERY,
         }
+        Ok(())
+    }
+
+    fn restore_backlight(&mut self) -> Result<(), PlayerError> {
+        let level = self.settings.brightness;
+        self.with_lcd(|lcd| lcd.set_backlight(level))?;
         Ok(())
     }
 
@@ -344,10 +347,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     fn enter(&mut self, target: PlaybackState, now: Duration) -> Result<(), PlayerError> {
         let from = self.mode;
         if from == PlaybackState::LcdOff && target != PlaybackState::LcdOff {
-            {
-                let level = self.settings.brightness;
-                self.with_lcd(|lcd| lcd.set_backlight(level))?;
-            }
+            self.restore_backlight()?;
             self.shown = None;
         }
         if target == PlaybackState::Playing {

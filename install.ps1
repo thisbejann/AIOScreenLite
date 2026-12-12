@@ -103,8 +103,9 @@ if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $Exe)
 } else {
     if ($PSCmdlet.ShouldProcess($target, "Copy $Exe")) {
         New-Item -ItemType Directory -Force $InstallDir | Out-Null
-        # A running copy holds the file: stop it (the task starts it again below).
-        Get-Process aioscreenlite -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target } | Stop-Process -Force
+        # A running copy holds the file: stop it, and start the new one at the end.
+        $stopped = @(Get-Process aioscreenlite -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target })
+        $stopped | Stop-Process -Force
         Copy-Item $Exe $target -Force
         Step "copied the player to $target"
     }
@@ -145,7 +146,10 @@ if ($SkipPawnIO) {
 # 3. The logon task: starts the player elevated (sensors need it) with no UAC prompt.
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $existing = Get-Task $TaskName
-$current = $existing -and $existing.Actions[0].Execute -eq $target -and $existing.Principal.RunLevel -eq 'Highest'
+# Current means: runs this exe, elevated, at this user's sign-in; anything else is re-registered.
+$current = $existing -and $existing.Actions[0].Execute -eq $target -and $existing.Principal.RunLevel -eq 'Highest' -and
+    ($existing.Principal.UserId -replace '^.*\\', '') -eq $env:USERNAME -and
+    @($existing.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }).Count -gt 0
 if ($current) {
     Step "logon task $TaskName is registered"
 } elseif ($PSCmdlet.ShouldProcess("scheduled task $TaskName", "Register: run $target at sign-in of $user, elevated")) {
@@ -161,4 +165,7 @@ if ($current) {
 if ($DisableVendorAutostart) { Set-VendorAutostart $false }
 if ($RestoreVendorAutostart) { Set-VendorAutostart $true }
 
-Step "done. Start it now with: Start-ScheduledTask -TaskName $TaskName"
+if ($stopped -and $PSCmdlet.ShouldProcess("scheduled task $TaskName", 'Start the updated player')) {
+    Start-ScheduledTask -TaskName $TaskName
+    Step 'started the updated player'
+} else { Step "done. Start it now with: Start-ScheduledTask -TaskName $TaskName" }

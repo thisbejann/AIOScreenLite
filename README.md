@@ -44,12 +44,12 @@ You need Windows 10 1903 or later, the Vendor App installed with at least one Th
 ### Uninstall
 
 ```powershell
-.\install.ps1 -Uninstall                         # remove the logon task and the installed files
+.\install.ps1 -Uninstall                         # remove the logon task, the installed player and its Frame Caches
 .\install.ps1 -Uninstall -RestoreVendorAutostart # and let the Vendor App start at sign-in again
 winget uninstall namazso.PawnIO                  # only if nothing else uses PawnIO
 ```
 
-Your settings stay in `%APPDATA%\AIOScreenLite`; delete that folder to forget them. Frame Caches are in `%LOCALAPPDATA%\AIOScreenLite\cache`.
+Uninstall removes `%LOCALAPPDATA%\AIOScreenLite`, the Frame Caches in its `cache` folder included. Your settings stay in `%APPDATA%\AIOScreenLite`; delete that folder to forget them.
 
 ## Using it
 
