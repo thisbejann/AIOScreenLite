@@ -32,7 +32,7 @@ pub fn renderer(theme: &Theme) -> Renderer {
 
 /// The device-info reply of the user's 6.67" LCD (firmware 4.0).
 pub fn connected_lcd() -> Lcd<FakeTransport> {
-    let json = r#"{"data":{"uid":"876E00780422C204000B33020000B004","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0"}}"#;
+    let json = r#"{"data":{"uid":"876E00780422C204000B33020000B004","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0","region":"lm_v1"}}"#;
     let reply = encode_command(Command::GetDeviceInfo, json.as_bytes());
     Lcd::connect(FakeTransport::replying([reply])).expect("handshake")
 }

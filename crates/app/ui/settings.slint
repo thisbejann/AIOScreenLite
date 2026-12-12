@@ -2,7 +2,7 @@
 // headers, 12 captions), spacing on a 4 px grid, and the Fluent palette, so
 // it follows the system's light or dark mode.
 
-import { Button, ComboBox, Slider, SpinBox, ScrollView, Palette } from "std-widgets.slint";
+import { Button, ComboBox, Slider, SpinBox, ScrollView, Switch, Palette } from "std-widgets.slint";
 
 export struct ThemeCard {
     id: string,
@@ -64,7 +64,8 @@ component SettingRow inherits Rectangle {
     border-color: Look.card-border;
     border-width: 1px;
     border-radius: 4px;
-    min-height: 64px;
+    // No min-height here: one set on the card replaces the height its layout
+    // needs, and a caption that wraps to two lines spills out of the card.
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -72,6 +73,7 @@ component SettingRow inherits Rectangle {
         padding-bottom: 12px;
         spacing: 16px;
         VerticalLayout {
+            min-height: 40px;
             alignment: center;
             spacing: 4px;
             horizontal-stretch: 1;
@@ -208,6 +210,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> new-when;
     in-out property <int> new-action: 1;
     in-out property <int> brightness: 100;
+    in-out property <bool> hide-camera-hole: true;
     in-out property <int> fps: 30;
     in-out property <int> debounce-ms: 500;
     in-out property <int> cache-mb: 2048;
@@ -222,6 +225,7 @@ export component SettingsWindow inherits Window {
     callback add-rule();
     callback refresh-programs();
     callback set-brightness(int);
+    callback set-hide-camera-hole(bool);
     callback set-fps(int);
     callback set-debounce(int);
     callback set-cache(int);
@@ -471,6 +475,15 @@ export component SettingsWindow inherits Window {
                             text: root.brightness + " %";
                             horizontal-alignment: right;
                             vertical-alignment: center;
+                        }
+                    }
+                    SettingRow {
+                        label: "Hide the camera hole";
+                        detail: "Draw Themes inside a black margin on the left edge, as the Vendor App does, so the LCD's camera hole falls on black. Off uses the whole screen.";
+                        Switch {
+                            checked: root.hide-camera-hole;
+                            accessible-label: "Hide the camera hole";
+                            toggled => { root.set-hide-camera-hole(self.checked); }
                         }
                     }
                     Rectangle { height: 24px; }

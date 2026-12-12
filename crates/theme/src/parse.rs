@@ -82,6 +82,8 @@ fn media_kind(path: &str) -> MediaKind {
         .any(|ext| lower.ends_with(ext))
     {
         MediaKind::Video
+    } else if lower.ends_with(".gif") {
+        MediaKind::Animation
     } else {
         MediaKind::Image
     }

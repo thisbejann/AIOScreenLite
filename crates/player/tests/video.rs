@@ -14,8 +14,9 @@ use std::time::{Duration, SystemTime};
 use aioscreen_player::fake::{FakeClock, FakeSensors};
 use aioscreen_player::frame_cache::find_ffmpeg_in;
 use aioscreen_player::{
-    encode_jpeg, load_backdrop, Backdrop, CacheRequest, Clock, FrameCache, FrameCacheStore,
-    FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop, VideoOptions,
+    encode_jpeg, load_backdrop, load_scene, Backdrop, CacheRequest, Clock, FrameCache,
+    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop,
+    VideoOptions,
 };
 use aioscreen_theme::{find, Library};
 use common::*;
@@ -109,9 +110,12 @@ fn options(scratch: &Scratch, fps: u32) -> VideoOptions {
     }
 }
 
-fn corner(jpeg: &[u8]) -> [u8; 3] {
-    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).unwrap();
-    image.to_rgb8().get_pixel(3, 3).0
+/// The colour at the frame's centre, clear of the camera-hole margin.
+fn centre(jpeg: &[u8]) -> [u8; 3] {
+    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .unwrap()
+        .to_rgb8();
+    image.get_pixel(image.width() / 2, image.height() / 2).0
 }
 
 fn near(actual: [u8; 3], expected: [u8; 3]) -> bool {
@@ -153,9 +157,9 @@ fn frames_arrive_in_order_at_the_configured_rate_and_loop_seamlessly() {
     let colors = [[204, 0, 0], [0, 204, 0], [0, 0, 204]];
     for (n, jpeg) in frames.iter().enumerate() {
         assert!(
-            near(corner(jpeg), colors[n % 3]),
+            near(centre(jpeg), colors[n % 3]),
             "frame {n} is out of order: {:?}",
-            corner(jpeg)
+            centre(jpeg)
         );
     }
 }
@@ -503,4 +507,82 @@ fn a_long_build_still_writing_is_not_evicted_as_stale() {
     );
     FrameCacheStore::new(&root, 1).evict(None);
     assert!(!building.exists(), "a dead build is cleaned up");
+}
+
+/// A library whose only Theme has a GIF Background, as the Vendor App saves
+/// one ("Ichigo"): 1 s of ffmpeg's test pattern at 10 frames a second.
+fn gif_library(scratch: &Scratch) -> Library {
+    let root = scratch.path("library");
+    let themes = root.join("themes");
+    let image = root.join("media").join("image");
+    fs::create_dir_all(&themes).unwrap();
+    fs::create_dir_all(&image).unwrap();
+    fs::write(
+        themes.join("17_2400_1080_Ichigo_1794659020000_NZUZ.json"),
+        r#"{
+          "deviceWidth": 2400, "deviceHeight": 1080, "title": "1794659020000",
+          "bgConfig": { "unit": "%", "x": 0, "y": 0,
+            "src": "media/image/ht_moving.gif", "width": 100, "height": 100 },
+          "bgMedia": ["media/image/ht_moving.gif"],
+          "id": "1794659020000_NZUZ", "label": "Ichigo"
+        }"#,
+    )
+    .unwrap();
+    let status = Command::new(ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=1:size=320x144:rate=10")
+        .arg(image.join("ht_moving.gif"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg could not make the fixture GIF");
+    Library::new(root)
+}
+
+#[test]
+fn a_gif_background_animates_like_a_video() {
+    let scratch = Scratch::new();
+    let library = gif_library(&scratch);
+    let themes = library.themes().unwrap();
+    let theme = find(&themes, "1794659020000_NZUZ").unwrap();
+    let lcd = connected_lcd();
+    let max = lcd.info().max_frame_bytes();
+    let backdrop = load_backdrop(
+        theme,
+        &library,
+        lcd.info().canvas_size(),
+        max,
+        &options(&scratch, 10),
+    )
+    .unwrap();
+    let mut player = Player::new(lcd, renderer(theme), backdrop, NoSensors, clock());
+    player
+        .run(|clock| clock.monotonic() < Duration::from_secs(1))
+        .unwrap();
+    let (lcd, _) = player.into_parts();
+    let frames = sent_frames(&lcd.into_transport());
+    assert_eq!(frames.len(), 10, "one frame per 100 ms");
+    let distinct: std::collections::HashSet<_> = frames.iter().collect();
+    assert_eq!(distinct.len(), 10, "every GIF frame is a new picture");
+}
+
+#[test]
+fn a_one_frame_gif_stays_still_and_never_wakes_the_player() {
+    let scratch = Scratch::new();
+    let themes = library().themes().unwrap();
+    let theme = find(&themes, "WatchingUniverse").unwrap();
+    let backdrop = load_backdrop(theme, &library(), SIZE, LIMIT, &options(&scratch, 30)).unwrap();
+    assert_eq!(backdrop.next_change(Duration::ZERO), None);
+}
+
+#[test]
+fn a_gif_without_ffmpeg_shows_its_first_frame_instead_of_failing() {
+    let scratch = Scratch::new();
+    let themes = library().themes().unwrap();
+    let theme = find(&themes, "WatchingUniverse").unwrap();
+    let mut video = options(&scratch, 30);
+    video.ffmpeg = Some(scratch.path("no-such-ffmpeg.exe"));
+    let mut backdrop = load_backdrop(theme, &library(), SIZE, LIMIT, &video).unwrap();
+    let still = load_scene(theme, &library(), SIZE).unwrap().0;
+    assert_eq!(backdrop.frame(Duration::ZERO).0, &still);
+    assert_eq!(backdrop.next_change(Duration::ZERO), None);
 }

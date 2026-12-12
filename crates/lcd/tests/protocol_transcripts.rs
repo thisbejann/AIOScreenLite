@@ -6,14 +6,14 @@ use std::path::PathBuf;
 
 use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_lcd::protocol::{encode_command, Command};
-use aioscreen_lcd::{DeviceInfo, Lcd, LcdError};
+use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Screen};
 
 /// The device-info reply of the user's 6.67" LCD. The field values come from
 /// what the Vendor App stored for it in `config.json`; the framing is the
 /// Vendor App's reply parser (`device.js` `listen`).
 fn device_info_reply(version: &str) -> Vec<u8> {
     let json = format!(
-        r#"{{"data":{{"uid":"876E00780422C204000B33020000B004","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"{version}","diplay_on":true}}}}"#
+        r#"{{"data":{{"uid":"876E00780422C204000B33020000B004","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"{version}","diplay_on":true,"region":"lm_v1"}}}}"#
     );
     encode_command(Command::GetDeviceInfo, json.as_bytes())
 }
@@ -61,7 +61,16 @@ fn handshake() {
             width: 1080,
             height: 2400,
             angle: 90,
+            region: "lm_v1".into(),
         }
+    );
+    // The Vendor App's margin over the camera hole (issue #18).
+    assert_eq!(
+        lcd.info().screen(),
+        Some(Screen {
+            margin_top: 59,
+            corner_radius: 55
+        })
     );
     assert_eq!(lcd.info().canvas_size(), (1200, 540));
     assert_eq!(lcd.info().frame_size(), (540, 1200));

@@ -9,7 +9,7 @@ What the player reads from `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL\` and how it d
 
 ## Background
 
-`bgConfig` has `src`, and `x`, `y`, `width`, `height` in percent of the canvas. They are clamped to 400% (and offsets to -400%), so a Theme cannot ask for a picture larger than memory. Video Themes leave `bgConfig` empty and list the file in `bgMedia`. The player scales the picture to cover that box, crops the overflow around the centre, and leaves the rest black. GIFs show their first frame. Video Backgrounds play through a Frame Cache (below). JPEGs are decoded at a reduced size straight from the file: one real Background is 15000×6428, which would take 290 MB decoded in full.
+`bgConfig` has `src`, and `x`, `y`, `width`, `height` in percent of the canvas. They are clamped to 400% (and offsets to -400%), so a Theme cannot ask for a picture larger than memory. Video Themes leave `bgConfig` empty and list the file in `bgMedia`. The player scales the picture to cover that box, crops the overflow around the centre, and leaves the rest black. Video and GIF Backgrounds play through a Frame Cache (below); a GIF with one frame stays still. JPEGs are decoded at a reduced size straight from the file: one real Background is 15000×6428, which would take 290 MB decoded in full.
 
 ## Widgets
 
@@ -31,5 +31,6 @@ Selecting a video Theme runs ffmpeg once over its video: the picture is scaled t
 
 - Cache folder: `%LOCALAPPDATA%\AIOScreenLite\cache\<theme>-<media hash>-<frame size>-<box>-<fps>-<budget>-v<format>\` holding `frames.bin` and `index.bin`. It is built in a `.tmp` folder and renamed whole.
 - The least recently used caches are deleted past 2 GB (`--cache-limit-mb`); the one in use is kept. Use time is the modified time of `index.bin`.
-- ffmpeg is looked for at `--ffmpeg`, then on `PATH`, then in the Vendor App (`...\LOVINGCOOL MONITOResourcespp.asar.unpacked
+- ffmpeg is looked for at `--ffmpeg`, then on `PATH`, then in the Vendor App (`...\LOVINGCOOL MONITOR
+esourcespp.asar.unpacked
 ode_modules\@ffmpeg-installer\win32-x64fmpeg.exe`). With none, `play` stops with a message saying so. Only a first-time build needs ffmpeg.

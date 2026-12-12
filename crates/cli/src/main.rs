@@ -180,7 +180,8 @@ fn act<T: Transport + 'static>(
             for theme in themes {
                 let kind = match theme.background.media.as_ref().map(|m| m.kind) {
                     Some(aioscreen_theme::MediaKind::Video) => "video",
-                    Some(_) => "image",
+                    Some(aioscreen_theme::MediaKind::Animation) => "gif",
+                    Some(aioscreen_theme::MediaKind::Image) => "image",
                     None => "none",
                 };
                 println!(
@@ -199,13 +200,14 @@ fn act<T: Transport + 'static>(
             once,
         } => {
             let info = lcd.info();
-            // The saved settings' brightness, as the player would show it.
-            let brightness = Settings::default_path()
+            // The saved settings' brightness and layout, as the player
+            // would show them.
+            let saved = Settings::default_path()
                 .and_then(|path| std::fs::read_to_string(path).ok())
                 .and_then(|text| Settings::parse(&text).ok())
-                .unwrap_or_default()
-                .brightness;
-            let jpeg = frame::jpeg_frame(&image, info, rotation, brightness)?;
+                .unwrap_or_default();
+            let jpeg =
+                frame::jpeg_frame(&image, info, saved.screen(info), rotation, saved.brightness)?;
             let (w, h) = info.frame_size();
             println!("sending {w}x{h} JPEG, {} KB", jpeg.len().div_ceil(1024));
             lcd.send_frame(&jpeg).map_err(lcd_err)?;
@@ -267,9 +269,14 @@ fn play<T: Transport + 'static>(
             .map_or(saved.cache_limit_bytes(), |mb| mb * 1024 * 1024),
         fps: options.fps.unwrap_or(saved.fps),
     };
-    if theme.background.media.as_ref().map(|m| m.kind) == Some(aioscreen_theme::MediaKind::Video) {
+    if theme
+        .background
+        .media
+        .as_ref()
+        .is_some_and(|m| m.kind.moves())
+    {
         println!(
-            "preparing the Frame Cache for \"{}\" (built once per video)",
+            "preparing the Frame Cache for \"{}\" (built once per Background)",
             theme.label
         );
     }
