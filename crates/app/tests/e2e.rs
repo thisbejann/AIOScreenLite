@@ -180,8 +180,17 @@ fn the_tray_menus_pause_holds_the_player_and_resume_releases_it() {
     let r = app.wait_for("Paused from the tray", |r| state(r) == "paused");
     assert_eq!(r["reason"], "tray -> pause");
 
-    ui(&["tray-menu"]).unwrap();
-    let menu = ui(&["menu"]).unwrap();
+    // The tray learns of the change a moment after Diag does.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let menu = loop {
+        ui(&["tray-menu"]).unwrap();
+        let menu = ui(&["menu"]).unwrap();
+        if menu.contains("\"Resume\"") || Instant::now() > deadline {
+            break menu;
+        }
+        ui(&["menu-close"]).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    };
     assert!(
         menu.contains("\"Resume\""),
         "the item now says Resume: {menu}"

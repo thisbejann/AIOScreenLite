@@ -61,6 +61,17 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|app| app.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
+/// Shows the player's latest Status in the tray. The player reports only
+/// changes, so a refresh that finds the app busy (a callback further up the
+/// stack holds it) tries again shortly instead of being lost.
+fn refresh_tray() {
+    let busy = APP.with(|app| app.try_borrow().map_or(true, |app| app.is_some()))
+        && with_app(App::refresh).is_none();
+    if busy {
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), refresh_tray);
+    }
+}
+
 pub fn message(text: &str, yes_no: bool) -> bool {
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (text, caption) = (wide(text), wide("AIOScreenLite"));
@@ -119,9 +130,7 @@ pub fn run(args: Args) -> Result<(), String> {
         test_signals: args.test_signals,
     };
     let changed = || {
-        let _ = slint::invoke_from_event_loop(|| {
-            with_app(App::refresh);
-        });
+        let _ = slint::invoke_from_event_loop(refresh_tray);
     };
     let engine = if args.dry_run {
         Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, changed)
@@ -746,6 +755,7 @@ fn test_hook() -> Result<(), String> {
             let _ = slint::invoke_from_event_loop(|| {
                 // Take a handle out of the app first: the menu runs a modal
                 // loop that dispatches other callbacks.
+                refresh_tray();
                 let tray = with_app(|app| app.tray.clone());
                 if let Some(tray) = tray {
                     tray.show_menu();
