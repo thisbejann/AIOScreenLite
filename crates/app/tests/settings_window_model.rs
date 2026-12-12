@@ -17,18 +17,21 @@ use aioscreen_player::{
 use aioscreen_theme::{find, Library};
 use aioscreenlite::model::{SettingsModel, Trigger};
 
+mod common;
+use common::Scratch;
+
 type TestPlayer = Player<FakeTransport, NoSensors, FakeClock>;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures")
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("aioscreenlite-model-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("settings.toml")
+/// A fresh folder and the settings file path inside it; keep the folder
+/// alive for the whole test, it is deleted when dropped.
+fn scratch(name: &str) -> (Scratch, PathBuf) {
+    let dir = Scratch::new(&format!("aioscreenlite-model-{name}"));
+    let path = dir.join("settings.toml");
+    (dir, path)
 }
 
 /// A player of the fixture Theme "Space" on a fake 6.67" LCD, following the
@@ -71,7 +74,7 @@ fn run_for(player: &mut TestPlayer, seconds: u64) -> PlaybackState {
 
 #[test]
 fn a_trigger_action_picked_in_the_window_moves_the_running_player() {
-    let path = scratch("trigger");
+    let (_dir, path) = scratch("trigger");
     let signals = FakeSignals::default();
     signals.set(|pc| pc.maximized = true);
     let mut model = SettingsModel::load(&path);
@@ -103,7 +106,7 @@ fn a_trigger_action_picked_in_the_window_moves_the_running_player() {
 
 #[test]
 fn an_app_rule_added_in_the_window_beats_the_triggers() {
-    let path = scratch("rule");
+    let (_dir, path) = scratch("rule");
     let signals = FakeSignals::default();
     signals.set(|pc| {
         pc.fullscreen = true;
@@ -154,7 +157,7 @@ fn an_app_rule_added_in_the_window_beats_the_triggers() {
 
 #[test]
 fn brightness_from_the_window_reaches_the_lcd_live() {
-    let path = scratch("brightness");
+    let (_dir, path) = scratch("brightness");
     let signals = FakeSignals::default();
     let mut model = SettingsModel::load(&path);
     let mut player = player(&path, &signals);
@@ -173,7 +176,7 @@ fn brightness_from_the_window_reaches_the_lcd_live() {
 
 #[test]
 fn the_window_saves_a_file_that_reads_back_as_the_same_settings() {
-    let path = scratch("roundtrip");
+    let (_dir, path) = scratch("roundtrip");
     let mut model = SettingsModel::load(&path);
     model.set_theme("1796304118000_77aM").unwrap();
     model.set_fps(45).unwrap();
@@ -203,7 +206,7 @@ fn the_window_saves_a_file_that_reads_back_as_the_same_settings() {
 
 #[test]
 fn a_hand_edit_with_a_mistake_is_reported_and_never_overwritten() {
-    let path = scratch("broken");
+    let (_dir, path) = scratch("broken");
     let typo = "[triggers]\nmaximized = \"explode\"\n\n[[app_rule]]\nprogram = \"game.exe\"\nwhen = \"focused\"\naction = \"lcd-off\"\n";
     std::fs::write(&path, typo).unwrap();
     let mut model = SettingsModel::load(&path);
@@ -231,7 +234,7 @@ fn a_hand_edit_with_a_mistake_is_reported_and_never_overwritten() {
 
 #[test]
 fn the_trays_pause_holds_the_player_at_once_and_resume_lets_the_triggers_decide() {
-    let path = scratch("hold");
+    let (_dir, path) = scratch("hold");
     std::fs::write(
         &path,
         "debounce_ms = 5000
@@ -272,7 +275,7 @@ fn the_trays_pause_holds_the_player_at_once_and_resume_lets_the_triggers_decide(
 #[test]
 fn the_default_brightness_is_sent_when_the_player_starts() {
     // The LCD keeps the last level it was given, maybe the Vendor App's.
-    let path = scratch("first-brightness");
+    let (_dir, path) = scratch("first-brightness");
     let signals = FakeSignals::default();
     SettingsModel::load(&path);
     let mut player = player(&path, &signals);

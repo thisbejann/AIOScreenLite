@@ -9,29 +9,23 @@ use aioscreen_player::PlaybackState;
 use aioscreen_theme::Library;
 use aioscreenlite::engine::{Engine, Options, Status};
 
+mod common;
+use common::Scratch;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures")
 }
 
-fn scratch_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "aioscreenlite-engine-{name}-{}",
-        std::process::id()
-    ))
+fn scratch(name: &str) -> Scratch {
+    Scratch::new(&format!("aioscreenlite-engine-{name}"))
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = scratch_path(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn start(name: &str, settings: &str) -> Engine {
+/// The engine and its folder; the engine drops first, then the folder goes.
+fn start(name: &str, settings: &str) -> (Scratch, Engine) {
     start_tapped(name, settings, None)
 }
 
-fn start_tapped(name: &str, settings: &str, tap: Option<PathBuf>) -> Engine {
+fn start_tapped(name: &str, settings: &str, tap: Option<PathBuf>) -> (Scratch, Engine) {
     let dir = scratch(name);
     std::fs::write(dir.join("settings.toml"), settings).unwrap();
     let options = Options {
@@ -43,7 +37,8 @@ fn start_tapped(name: &str, settings: &str, tap: Option<PathBuf>) -> Engine {
         diag_pipe: None,
         test_signals: false,
     };
-    Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {})
+    let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
+    (dir, engine)
 }
 
 fn wait_for(engine: &Engine, within: Duration, done: impl Fn(&Status) -> bool) -> Status {
@@ -70,7 +65,7 @@ display_asleep = "keep"
 
 #[test]
 fn the_trays_pause_shows_as_soon_as_the_player_pauses() {
-    let engine = start("pause-now", KEEP_ALL);
+    let (_dir, engine) = start("pause-now", KEEP_ALL);
     let playing = wait_for(&engine, Duration::from_secs(10), |s| {
         s.state == Some(PlaybackState::Playing)
     });
@@ -90,7 +85,7 @@ fn the_trays_pause_shows_as_soon_as_the_player_pauses() {
 
 #[test]
 fn a_quick_second_click_resumes_instead_of_pausing_twice() {
-    let engine = start("double-click", KEEP_ALL);
+    let (_dir, engine) = start("double-click", KEEP_ALL);
     wait_for(&engine, Duration::from_secs(10), |s| {
         s.state == Some(PlaybackState::Playing)
     });
@@ -201,7 +196,7 @@ fn brightest_at_the_top(frame: &image::RgbImage) -> u8 {
 #[test]
 fn turning_off_hide_camera_hole_redraws_the_theme_over_the_whole_panel() {
     let tap = scratch("camera-hole-tap");
-    let engine = start_tapped("camera-hole", KEEP_ALL, Some(tap.clone()));
+    let (dir, engine) = start_tapped("camera-hole", KEEP_ALL, Some(tap.to_path_buf()));
     wait_for(&engine, Duration::from_secs(10), |s| {
         s.state == Some(PlaybackState::Playing)
     });
@@ -213,7 +208,7 @@ fn turning_off_hide_camera_hole_redraws_the_theme_over_the_whole_panel() {
         "the Vendor App's black margin is drawn by default"
     );
 
-    let settings = scratch_path("camera-hole").join("settings.toml");
+    let settings = dir.join("settings.toml");
     // Top-level keys go before KEEP_ALL's [triggers] table.
     std::fs::write(
         &settings,

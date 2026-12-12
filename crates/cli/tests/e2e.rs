@@ -201,6 +201,22 @@ impl Drop for Window {
     }
 }
 
+/// A file in the temp folder, deleted when dropped, even when the test fails
+/// or skips. Windows keeps an exe locked a moment after its process exits,
+/// so the delete is retried briefly.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        for _ in 0..40 {
+            if std::fs::remove_file(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 /// Reports a scenario the machine cannot run. The test still passes, so the
 /// skip goes to the output and, on CI, to the job summary.
 fn skip(why: &str) {
@@ -414,8 +430,10 @@ fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
     // A copy of testwin under a name of its own, so windows of the tests
     // running alongside cannot match the rule. While it runs, stop.
     let name = format!("{}.exe", unique("rulewin"));
-    let exe = std::env::temp_dir().join(&name);
-    std::fs::copy(TESTWIN, &exe).unwrap();
+    // Declared before any window, so every window has exited when it goes.
+    let copy = TempFile(std::env::temp_dir().join(&name));
+    std::fs::copy(TESTWIN, &copy.0).unwrap();
+    let exe = copy.0.as_path();
     let program = name.clone();
     let rule = |when: &str| {
         format!(
@@ -425,7 +443,7 @@ fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
     let player = Player::with_settings(true, &rule("running"));
     assert_eq!(player.state(), "playing");
     {
-        let _window = Window::open_exe(&exe, &["--mode", "normal"]);
+        let _window = Window::open_exe(exe, &["--mode", "normal"]);
         let report = player.wait_state("stopped");
         assert!(
             report["reason"].starts_with(&format!("App Rule: {name} running")),
@@ -436,14 +454,13 @@ fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
 
     // Focused: only while its window has the foreground.
     player.save_settings(&rule("focused"));
-    let window = Window::open_exe(&exe, &["--mode", "normal"]);
+    let window = Window::open_exe(exe, &["--mode", "normal"]);
     if !window.is("foreground") {
         return skip("Windows refused foreground to a background process on this machine");
     }
     // The saved file applies within a second; until then the old rule holds.
     let report = player.wait_for(|r| r["reason"].starts_with(&format!("App Rule: {name} focused")));
     assert_eq!(report["state"], "stopped", "{report:?}");
-    let _ = std::fs::remove_file(&exe);
 }
 
 #[test]
