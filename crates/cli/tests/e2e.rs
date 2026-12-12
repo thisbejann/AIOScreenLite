@@ -169,7 +169,11 @@ struct Window {
 
 impl Window {
     fn open(args: &[&str]) -> Self {
-        let mut child = Command::new(TESTWIN)
+        Self::open_exe(TESTWIN.as_ref(), args)
+    }
+
+    fn open_exe(exe: &Path, args: &[&str]) -> Self {
+        let mut child = Command::new(exe)
             .args(args)
             .stdout(Stdio::piped())
             .spawn()
@@ -405,19 +409,24 @@ fn a_display_going_to_sleep_turns_the_lcd_off_and_waking_it_resumes() {
 
 #[test]
 fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
-    // The rule says: while testwin.exe is running, stop.
+    // A copy of testwin under a name of its own, so windows of the tests
+    // running alongside cannot match the rule. While it runs, stop.
+    let name = format!("{}.exe", unique("rulewin"));
+    let exe = std::env::temp_dir().join(&name);
+    std::fs::copy(TESTWIN, &exe).unwrap();
+    let program = name.clone();
     let rule = |when: &str| {
         format!(
-            "{QUIET}\n[[app_rule]]\nprogram = \"TestWin.exe\"\nwhen = \"{when}\"\naction = \"stop\"\n"
+            "{QUIET}\n[[app_rule]]\nprogram = \"{program}\"\nwhen = \"{when}\"\naction = \"stop\"\n"
         )
     };
     let player = Player::with_settings(true, &rule("running"));
     assert_eq!(player.state(), "playing");
     {
-        let _window = Window::open(&["--mode", "normal"]);
+        let _window = Window::open_exe(&exe, &["--mode", "normal"]);
         let report = player.wait_state("stopped");
         assert!(
-            report["reason"].starts_with("App Rule: testwin.exe running"),
+            report["reason"].starts_with(&format!("App Rule: {name} running")),
             "{report:?}"
         );
     }
@@ -425,13 +434,14 @@ fn an_app_rule_binds_an_action_to_a_program_while_it_runs_or_has_focus() {
 
     // Focused: only while its window has the foreground.
     player.save_settings(&rule("focused"));
-    let window = Window::open(&["--mode", "normal"]);
+    let window = Window::open_exe(&exe, &["--mode", "normal"]);
     if !window.is("foreground") {
         return skip("Windows refused foreground to a background process on this machine");
     }
     // The saved file applies within a second; until then the old rule holds.
-    let report = player.wait_for(|r| r["reason"].starts_with("App Rule: testwin.exe focused"));
+    let report = player.wait_for(|r| r["reason"].starts_with(&format!("App Rule: {name} focused")));
     assert_eq!(report["state"], "stopped", "{report:?}");
+    let _ = std::fs::remove_file(&exe);
 }
 
 #[test]
