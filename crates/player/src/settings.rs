@@ -99,6 +99,10 @@ pub struct Settings {
     pub fps: u32,
     /// LCD backlight level, 0 to 100. Applies live.
     pub brightness: u8,
+    /// Draw Themes inside the Vendor App's black margin, which hides the
+    /// 6.67" LCD's camera hole; off uses the whole panel. Applies when the
+    /// Theme next loads (the tray app reloads it at once).
+    pub hide_camera_hole: bool,
     /// Frame Caches together stay under this, oldest-used evicted first.
     pub cache_limit_mb: u64,
     pub triggers: Triggers,
@@ -113,6 +117,7 @@ impl Default for Settings {
             debounce_ms: DEFAULT_DEBOUNCE_MS,
             fps: crate::DEFAULT_FPS,
             brightness: DEFAULT_BRIGHTNESS,
+            hide_camera_hole: true,
             cache_limit_mb: DEFAULT_CACHE_LIMIT_MB,
             triggers: Triggers::default(),
             app_rules: Vec::new(),
@@ -121,6 +126,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Where Themes go on the LCD `info` describes: inside its
+    /// [`Screen`](aioscreen_lcd::Screen) margin, or the whole panel.
+    pub fn screen(&self, info: &aioscreen_lcd::DeviceInfo) -> Option<aioscreen_lcd::Screen> {
+        self.hide_camera_hole.then(|| info.screen()).flatten()
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         if !(1..=crate::MAX_FPS).contains(&settings.fps) {

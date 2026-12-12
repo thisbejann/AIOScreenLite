@@ -68,6 +68,34 @@ pub struct DeviceInfo {
     /// How the panel is mounted, in degrees. At 90 or 270 the content is
     /// drawn with width and height swapped.
     pub angle: u32,
+    /// The panel's region profile, such as `lm_v1`; empty when not reported.
+    pub region: String,
+}
+
+/// Where a panel's picture sits inside its frame, in frame pixels: a black
+/// margin along the panel's own top edge and rounded corners on the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Screen {
+    pub margin_top: u32,
+    pub corner_radius: u32,
+}
+
+impl Screen {
+    /// The Vendor App's region profiles, by the region the LCD reports. The
+    /// 6.67" LCD (`lm_v1`, "SC70") is a phone panel whose camera hole sits
+    /// at the middle of its top edge; the Vendor App draws every Theme below
+    /// a 59 px margin there, with 55 px corners (its `region.style`,
+    /// `marginTop: 59, borderRadius: 55`), so the hole falls on black
+    /// (issue #18).
+    fn for_region(region: &str) -> Option<Self> {
+        match region {
+            "lm_v1" => Some(Self {
+                margin_top: 59,
+                corner_radius: 55,
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl DeviceInfo {
@@ -99,6 +127,14 @@ impl DeviceInfo {
             width: dimension("width")?,
             height: dimension("height")?,
             angle: number("angle").unwrap_or(0.0) as u32 % 360,
+            region: match data.get("region") {
+                Some(serde_json::Value::Object(o)) => o
+                    .get("value")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => text("region"),
+            },
         })
     }
 
@@ -114,28 +150,42 @@ impl DeviceInfo {
         }
     }
 
-    /// Size the content is drawn at for Live Mode, as the user sees it. The
-    /// Vendor App streams 6.67" panels at half scale
-    /// (`DEVICE_CONFIG.SIZE_667.rate`), so 2400×1080 is drawn at 1200×540.
-    pub fn canvas_size(&self) -> (u32, u32) {
-        let (w, h) = self.content_size();
-        if self.is_667() {
-            (w / 2, h / 2)
-        } else {
-            (w, h)
-        }
-    }
-
-    /// Size of a Live Mode frame on the wire: the canvas turned by the
-    /// panel's mounting `angle`. The 6.67" panel is a portrait panel mounted
-    /// at 90 degrees, so it takes 540×1200 frames of 1200×540 content
-    /// turned a quarter clockwise (checked on the real LCD, issue #16).
-    pub fn frame_size(&self) -> (u32, u32) {
-        let (w, h) = self.canvas_size();
+    /// Size Themes are drawn at for Live Mode, as the user sees it: the
+    /// frame turned upright, less `screen`'s margin. The Vendor App streams
+    /// 6.67" panels at half scale (`DEVICE_CONFIG.SIZE_667.rate`), so its
+    /// 2400×1080 is 1200×540, and 1141×540 inside `lm_v1`'s margin. Pass
+    /// [`DeviceInfo::screen`] to draw as the Vendor App does, `None` to use
+    /// the whole panel.
+    pub fn canvas_size(&self, screen: Option<Screen>) -> (u32, u32) {
+        let (w, h) = self.frame_size();
+        let h = h - screen.map_or(0, |s| s.margin_top.min(h - 1));
         match self.angle {
             90 | 270 => (h, w),
             _ => (w, h),
         }
+    }
+
+    /// Size of a Live Mode frame on the wire, in the panel's own
+    /// orientation. The 6.67" panel is a portrait panel mounted at 90
+    /// degrees, so it takes 540×1200 frames of landscape content turned a
+    /// quarter clockwise (checked on the real LCD, issue #16).
+    pub fn frame_size(&self) -> (u32, u32) {
+        let (w, h) = self.content_size();
+        let (w, h) = if self.is_667() {
+            (w / 2, h / 2)
+        } else {
+            (w, h)
+        };
+        match self.angle {
+            90 | 270 => (h, w),
+            _ => (w, h),
+        }
+    }
+
+    /// Where the Vendor App puts the picture in the frame, if the panel's
+    /// region has a profile.
+    pub fn screen(&self) -> Option<Screen> {
+        Screen::for_region(&self.region)
     }
 
     /// Largest JPEG the LCD accepts in Live Mode, in bytes

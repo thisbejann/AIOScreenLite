@@ -92,6 +92,8 @@ The device-info JSON carries its fields under `data` (the Vendor App reads `{ st
 
 The reply also carries storage counters (`i_blocks`, `e_blocks`, …), `diplay_on`, and `region`.
 
+`region` names the panel's region profile: `"lm_v1"` on this LCD. The LCD sends only the name. The Vendor App keeps the profile itself (label `SC70`, `style: {marginTop: 59, borderRadius: 55, overflow: hidden}`) and draws every Theme inside it. The panel is a phone screen with a camera hole at the middle of its top edge, which is the left edge as mounted, so the 59 px margin on that edge (at Live Mode's half scale) keeps the hole on black. AIOScreenLite does the same by default (`DeviceInfo::screen`, issue #18). The `hide_camera_hole = false` setting draws over the whole panel instead.
+
 ## Live Mode
 
 `device.js` `sendPic`:

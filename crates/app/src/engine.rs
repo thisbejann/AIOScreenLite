@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
+use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Screen, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings, SettingsFile,
@@ -207,6 +207,7 @@ fn start_build(
     theme: &Theme,
     library: &Library,
     info: &DeviceInfo,
+    screen: Option<Screen>,
     video: VideoOptions,
     waker: Option<aioscreen_player::Waker>,
 ) -> JoinHandle<Result<(), String>> {
@@ -214,7 +215,8 @@ fn start_build(
     std::thread::Builder::new()
         .name("frame-cache".into())
         .spawn(move || {
-            let built = Scene::prepare(&theme, &library, &info, &video).map_err(|e| e.to_string());
+            let built =
+                Scene::prepare(&theme, &library, &info, screen, &video).map_err(|e| e.to_string());
             if let Some(waker) = waker {
                 waker.wake();
             }
@@ -235,6 +237,7 @@ struct Loaded {
     theme: String,
     fps: u32,
     cache_limit_mb: u64,
+    hide_camera_hole: bool,
 }
 
 fn run<T, F>(connect: F, options: Options, rx: Receiver<Command>, shared: Shared)
@@ -301,11 +304,19 @@ where
     // After a build, so the Frame Cache is there and this is quick.
     let open = |theme: &Theme, settings: &Settings, fonts: &mut FontBook| {
         let video = video_options(&options, settings);
-        let scene = Scene::open(theme, &options.library, &info, &video, fonts);
+        let scene = Scene::open(
+            theme,
+            &options.library,
+            &info,
+            settings.screen(&info),
+            &video,
+            fonts,
+        );
         let loaded = Loaded {
             theme: theme.id.clone(),
             fps: settings.fps,
             cache_limit_mb: settings.cache_limit_mb,
+            hide_camera_hole: settings.hide_camera_hole,
         };
         match &scene {
             Ok(_) => {
@@ -330,6 +341,7 @@ where
             theme,
             &options.library,
             &info,
+            settings.screen(&info),
             video_options(&options, &settings),
             None,
         );
@@ -437,6 +449,7 @@ where
                 theme: theme.id.clone(),
                 fps: settings.fps,
                 cache_limit_mb: settings.cache_limit_mb,
+                hide_camera_hole: settings.hide_camera_hole,
             };
             // The old Scene plays on while the new one's Frame Cache builds.
             // A failed load keeps it and is not retried until the settings
@@ -480,6 +493,7 @@ where
                         theme,
                         &options.library,
                         &info,
+                        settings.screen(&info),
                         video_options(&options, &settings),
                         waker,
                     ),

@@ -40,7 +40,8 @@ fn player(path: &Path, signals: &FakeSignals) -> TestPlayer {
     let library = Library::new(fixtures().join("library"));
     let themes = library.themes().unwrap();
     let theme = find(&themes, "Space").unwrap();
-    let backdrop = load_scene(theme, &library, lcd.info().canvas_size()).unwrap();
+    let backdrop =
+        load_scene(theme, &library, lcd.info().canvas_size(lcd.info().screen())).unwrap();
     let renderer = Renderer::new(
         theme,
         1200,
@@ -179,6 +180,7 @@ fn the_window_saves_a_file_that_reads_back_as_the_same_settings() {
     model.set_fps(45).unwrap();
     model.set_cache_limit_mb(4096).unwrap();
     model.set_debounce_ms(750).unwrap();
+    model.set_hide_camera_hole(false).unwrap();
     model
         .add_rule("game.exe", RuleWhen::Focused, TriggerAction::LcdOff)
         .unwrap();
@@ -189,6 +191,7 @@ fn the_window_saves_a_file_that_reads_back_as_the_same_settings() {
     let read = Settings::parse(&text).unwrap();
     assert_eq!(&read, model.settings());
     assert_eq!(read.theme.as_deref(), Some("1796304118000_77aM"));
+    assert!(!read.hide_camera_hole);
     assert_eq!(
         (read.fps, read.cache_limit_mb, read.debounce_ms),
         (45, 4096, 750)

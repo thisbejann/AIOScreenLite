@@ -199,13 +199,14 @@ fn act<T: Transport + 'static>(
             once,
         } => {
             let info = lcd.info();
-            // The saved settings' brightness, as the player would show it.
-            let brightness = Settings::default_path()
+            // The saved settings' brightness and layout, as the player
+            // would show them.
+            let saved = Settings::default_path()
                 .and_then(|path| std::fs::read_to_string(path).ok())
                 .and_then(|text| Settings::parse(&text).ok())
-                .unwrap_or_default()
-                .brightness;
-            let jpeg = frame::jpeg_frame(&image, info, rotation, brightness)?;
+                .unwrap_or_default();
+            let jpeg =
+                frame::jpeg_frame(&image, info, saved.screen(info), rotation, saved.brightness)?;
             let (w, h) = info.frame_size();
             println!("sending {w}x{h} JPEG, {} KB", jpeg.len().div_ceil(1024));
             lcd.send_frame(&jpeg).map_err(lcd_err)?;
@@ -273,8 +274,15 @@ fn play<T: Transport + 'static>(
             theme.label
         );
     }
-    let scene =
-        Scene::open(theme, &library, lcd.info(), &video, &mut FontBook::system()).map_err(err)?;
+    let scene = Scene::open(
+        theme,
+        &library,
+        lcd.info(),
+        saved.screen(lcd.info()),
+        &video,
+        &mut FontBook::system(),
+    )
+    .map_err(err)?;
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
     let hub = options
         .diag_pipe

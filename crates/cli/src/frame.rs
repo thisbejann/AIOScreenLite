@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use aioscreen_lcd::DeviceInfo;
+use aioscreen_lcd::{DeviceInfo, Screen};
 use aioscreen_player::{encode_jpeg, to_panel};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbImage};
@@ -32,6 +32,7 @@ impl Rotation {
 pub fn jpeg_frame(
     path: &Path,
     info: &DeviceInfo,
+    screen: Option<Screen>,
     rotation: Rotation,
     brightness: u8,
 ) -> Result<Vec<u8>, String> {
@@ -43,7 +44,7 @@ pub fn jpeg_frame(
         Rotation::Cw180 => image.rotate180(),
         Rotation::Cw270 => image.rotate270(),
     };
-    let frame = to_panel(cover(image, info.canvas_size()), info, brightness);
+    let frame = to_panel(cover(image, info.canvas_size(screen)), info, brightness);
     encode_jpeg(&frame, info.max_frame_bytes()).map_err(|err| err.to_string())
 }
 

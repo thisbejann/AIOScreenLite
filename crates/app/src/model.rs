@@ -238,6 +238,10 @@ impl SettingsModel {
         self.edit(|s| s.brightness = level.min(100))
     }
 
+    pub fn set_hide_camera_hole(&mut self, hide: bool) -> Result<(), String> {
+        self.edit(|s| s.hide_camera_hole = hide)
+    }
+
     pub fn set_fps(&mut self, fps: u32) -> Result<(), String> {
         self.edit(|s| s.fps = fps.clamp(1, MAX_FPS))
     }

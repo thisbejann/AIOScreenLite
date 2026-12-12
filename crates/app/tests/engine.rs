@@ -13,17 +13,25 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures")
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+fn scratch_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
         "aioscreenlite-engine-{name}-{}",
         std::process::id()
-    ));
+    ))
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = scratch_path(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
 fn start(name: &str, settings: &str) -> Engine {
+    start_tapped(name, settings, None)
+}
+
+fn start_tapped(name: &str, settings: &str, tap: Option<PathBuf>) -> Engine {
     let dir = scratch(name);
     std::fs::write(dir.join("settings.toml"), settings).unwrap();
     let options = Options {
@@ -31,7 +39,7 @@ fn start(name: &str, settings: &str) -> Engine {
         settings_path: dir.join("settings.toml"),
         cache_root: dir.join("cache"),
         ffmpeg: None,
-        tap: None,
+        tap,
         diag_pipe: None,
         test_signals: false,
     };
@@ -166,4 +174,66 @@ fn the_player_answers_while_a_frame_cache_builds() {
         "quit took {:?}",
         began.elapsed()
     );
+}
+
+/// The newest frame Frame Tap wrote to `dir`, once there is one.
+fn newest_frame(dir: &Path) -> Option<image::RgbImage> {
+    let mut names: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "jpg"))
+        .collect();
+    names.sort();
+    let bytes = std::fs::read(names.last()?).ok()?;
+    Some(image::load_from_memory(&bytes).ok()?.to_rgb8())
+}
+
+/// The brightest value in the frame's first 59 rows: the panel's top edge,
+/// where the 6.67" LCD's camera hole is.
+fn brightest_at_the_top(frame: &image::RgbImage) -> u8 {
+    (0..59)
+        .flat_map(|y| (0..frame.width()).map(move |x| (x, y)))
+        .flat_map(|(x, y)| frame.get_pixel(x, y).0)
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn turning_off_hide_camera_hole_redraws_the_theme_over_the_whole_panel() {
+    let tap = scratch("camera-hole-tap");
+    let engine = start_tapped("camera-hole", KEEP_ALL, Some(tap.clone()));
+    wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let hidden = newest_frame(&tap).expect("a frame was tapped");
+    assert_eq!(hidden.dimensions(), (540, 1200));
+    assert!(
+        brightest_at_the_top(&hidden) < 12,
+        "the Vendor App's black margin is drawn by default"
+    );
+
+    let settings = scratch_path("camera-hole").join("settings.toml");
+    // Top-level keys go before KEEP_ALL's [triggers] table.
+    std::fs::write(
+        &settings,
+        format!(
+            "hide_camera_hole = false
+{KEEP_ALL}"
+        ),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let shown = loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let frame = newest_frame(&tap).expect("frames go on");
+        if brightest_at_the_top(&frame) >= 12 || Instant::now() > deadline {
+            break frame;
+        }
+    };
+    assert!(
+        brightest_at_the_top(&shown) >= 12,
+        "the picture reaches the panel's edge once the setting is off"
+    );
+    engine.quit();
 }

@@ -190,7 +190,7 @@ fn a_cached_video_theme_plays_from_a_cache_built_once() {
     let backdrop = load_backdrop(
         theme,
         &library,
-        lcd.info().canvas_size(),
+        lcd.info().canvas_size(lcd.info().screen()),
         max,
         &options(&scratch, 10),
     )

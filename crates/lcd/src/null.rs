@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::protocol::{encode_command, Command};
 use crate::{Lcd, LcdError, Transport};
 
-const DEVICE_INFO: &str = r#"{"data":{"uid":"DRYRUN","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0"}}"#;
+const DEVICE_INFO: &str = r#"{"data":{"uid":"DRYRUN","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0","region":"lm_v1"}}"#;
 
 pub struct NullTransport {
     reply: Option<Vec<u8>>,
