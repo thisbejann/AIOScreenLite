@@ -407,6 +407,34 @@ fn a_background_hanging_off_the_frame_keeps_only_its_visible_part() {
     assert_eq!((image.width(), image.height()), SIZE);
 }
 
+#[test]
+fn a_video_themes_crop_window_fills_the_frame_like_a_pictures() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let themes = library.themes().unwrap();
+    let mut theme = find(&themes, "1780640224000_ONCE").unwrap().clone();
+    // The middle half of the video's width, all of its height: scaled so
+    // that half fills the frame, the video is twice the frame's width and
+    // starts a quarter of it to the left (issue #16, PR #17 review).
+    theme.background.placement = aioscreen_theme::Placement {
+        x: 25.0,
+        y: 0.0,
+        width: 50.0,
+        height: 100.0,
+    };
+    load_backdrop(&theme, &library, SIZE, LIMIT, &options(&scratch, 10)).unwrap();
+    let built: Vec<String> = fs::read_dir(scratch.path("cache"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        built
+            .iter()
+            .any(|name| name.contains("-at-600.0.2400.540-")),
+        "{built:?}"
+    );
+}
+
 /// Sets a file's or a folder's modified time.
 fn set_modified(path: &Path, when: SystemTime) {
     use std::os::windows::fs::OpenOptionsExt;

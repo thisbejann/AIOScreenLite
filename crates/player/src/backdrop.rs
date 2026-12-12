@@ -122,44 +122,39 @@ pub fn load_scene(
             )));
         }
         let path = library.media_path(&media.path);
-        // The Vendor App's x, y, width and height are a crop window on the
-        // picture, in percent of the picture, scaled to fill the LCD: the
-        // "Space" Theme's 2.75 / 0 / 95.23 / 100 on a 15000×6428 picture is
-        // exactly the LCD's 2.22:1 (issue #16, compared with the Vendor
-        // App's own preview).
-        let p = &theme.background.placement;
-        // A window under a quarter of the picture would mean scaling it up
-        // past 400%; hold it there, as the placement cap did.
-        let (cw, ch) = (p.width.clamp(25.0, 100.0), p.height.clamp(25.0, 100.0));
-        let full = (
-            (f64::from(fw) * 100.0 / cw).round().max(1.0) as u32,
-            (f64::from(fh) * 100.0 / ch).round().max(1.0) as u32,
-        );
-        let picture = load_cover(&path, full)?;
-        let left = ((p.x.max(0.0) / 100.0 * f64::from(full.0)).round() as u32)
-            .min(full.0.saturating_sub(fw));
-        let top = ((p.y.max(0.0) / 100.0 * f64::from(full.1)).round() as u32)
-            .min(full.1.saturating_sub(fh));
-        let window = imageops::crop_imm(&picture, left, top, fw, fh).to_image();
+        let (left, top, w, h) = crop_window(&theme.background.placement, frame_size);
+        let picture = load_cover(&path, (w, h))?;
+        let window = imageops::crop_imm(&picture, (-left) as u32, (-top) as u32, fw, fh).to_image();
         imageops::replace(&mut canvas, &window, 0, 0);
     }
     Ok(StaticBackdrop(canvas))
 }
 
-/// The Background's box on the frame in pixels: x, y, width, height.
-fn background_box(placement: &Placement, (fw, fh): (u32, u32)) -> (i64, i64, u32, u32) {
-    let Placement {
-        x,
-        y,
-        width,
-        height,
-    } = *placement;
-    let px = |percent: f64, of: u32| (percent / 100.0 * f64::from(of)).round() as i64;
+/// The Background's crop window as a box on the frame: the picture scaled
+/// so the window fills the frame, placed so the window lands on it. x and y
+/// are zero or less; the box always covers the frame.
+///
+/// The Vendor App's x, y, width and height are a crop window on the picture,
+/// in percent of the picture, scaled to fill the LCD: the "Space" Theme's
+/// 2.75 / 0 / 95.23 / 100 on a 15000×6428 picture is exactly the LCD's
+/// 2.22:1 (issue #16, compared with the Vendor App's own preview).
+fn crop_window(placement: &Placement, (fw, fh): (u32, u32)) -> (i64, i64, u32, u32) {
+    // A window under a quarter of the picture would mean scaling it up past
+    // 400%; hold it there.
+    let (cw, ch) = (
+        placement.width.clamp(25.0, 100.0),
+        placement.height.clamp(25.0, 100.0),
+    );
+    let w = (f64::from(fw) * 100.0 / cw).round().max(1.0) as u32;
+    let h = (f64::from(fh) * 100.0 / ch).round().max(1.0) as u32;
+    let at = |percent: f64, of: u32, room: u32| {
+        -i64::from(((percent.max(0.0) / 100.0 * f64::from(of)).round() as u32).min(room))
+    };
     (
-        px(x, fw),
-        px(y, fh),
-        px(width, fw).max(1) as u32,
-        px(height, fh).max(1) as u32,
+        at(placement.x, w, w.saturating_sub(fw)),
+        at(placement.y, h, h.saturating_sub(fh)),
+        w.max(fw),
+        h.max(fh),
     )
 }
 
@@ -198,7 +193,7 @@ pub fn load_backdrop(
             path.display()
         )));
     }
-    let (x, y, w, h) = background_box(&theme.background.placement, frame_size);
+    let (x, y, w, h) = crop_window(&theme.background.placement, frame_size);
     let store = FrameCacheStore::new(&video.cache_root, video.cache_limit_bytes);
     let cache = store.ensure(
         || find_ffmpeg(video.ffmpeg.as_deref()),
