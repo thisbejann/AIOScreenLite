@@ -1,0 +1,227 @@
+//! The Vendor App's Theme library: `themes\*.json` plus the `media\` folder
+//! beside it, parsed into a [`Theme`] model.
+//!
+//! Parsing is tolerant. The Vendor App's editor writes many widget kinds and
+//! options; anything this player does not draw still parses, as
+//! [`WidgetKind::Other`], so one odd Theme never hides the rest of the library.
+
+mod parse;
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub use parse::parse_theme;
+
+#[derive(Debug)]
+pub enum ThemeError {
+    /// The library folder or a Theme file cannot be read.
+    Io(PathBuf, io::Error),
+    /// The file is not a Theme.
+    Invalid(String),
+    /// No Theme in the library has that id, label or file number.
+    NotFound(String),
+}
+
+impl fmt::Display for ThemeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(path, err) => write!(f, "cannot read {}: {err}", path.display()),
+            Self::Invalid(why) => write!(f, "not a Theme: {why}"),
+            Self::NotFound(name) => write!(f, "no Theme matches \"{name}\""),
+        }
+    }
+}
+
+impl std::error::Error for ThemeError {}
+
+/// What fills a Theme's background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKind {
+    /// A still picture. GIFs count as images; only their first frame is used.
+    Image,
+    Video,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    /// Path as the Theme stores it, relative to the library root.
+    pub path: String,
+    pub kind: MediaKind,
+}
+
+/// Where the Background sits on the Theme's canvas, in percent of the canvas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Placement {
+    pub const FILL: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 100.0,
+    };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Background {
+    pub media: Option<Media>,
+    pub placement: Placement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetKind {
+    /// Live value text (a `data` widget).
+    Data,
+    /// Fixed text.
+    Text,
+    /// Bars, arcs, pictures, groups, line charts: parsed, not drawn yet.
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    /// 0 to 255.
+    pub a: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextShadow {
+    pub offset_x: f64,
+    pub offset_y: f64,
+    pub color: Rgba,
+}
+
+/// A Sensor Widget (or fixed label) with the styling the Theme gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    pub kind: WidgetKind,
+    /// The Vendor App's name for the reading, such as `time_current` or
+    /// `cpuLayout_temperature`.
+    pub source: Option<String>,
+    /// Fixed text of a [`WidgetKind::Text`] widget.
+    pub text: String,
+    /// Position on the Theme's canvas, editor offset already added.
+    pub x: f64,
+    pub y: f64,
+    /// Editor scale. The Vendor App applies it to the whole element, so it
+    /// scales the font.
+    pub scale: f64,
+    pub align: Align,
+    /// CSS font-family list, quotes removed.
+    pub font_families: Vec<String>,
+    pub font_size: f64,
+    pub bold: bool,
+    pub color: Rgba,
+    pub shadow: Option<TextShadow>,
+    /// Time format in the Vendor App's day.js syntax.
+    pub format: Option<String>,
+    /// Decimals shown for a reading.
+    pub decimals: usize,
+    pub hide_unit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    /// The id the Vendor App stores, such as `1796304118000_77aM`.
+    pub id: String,
+    pub label: String,
+    /// Canvas size the Theme was designed for, as `deviceWidth × deviceHeight`.
+    pub width: u32,
+    pub height: u32,
+    pub background: Background,
+    pub widgets: Vec<Widget>,
+}
+
+/// The Vendor App's data folder, `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL`.
+#[derive(Clone, Debug)]
+pub struct Library {
+    root: PathBuf,
+}
+
+impl Library {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The Vendor App's folder under `%APPDATA%`.
+    pub fn default_location() -> Option<Self> {
+        let appdata = std::env::var_os("APPDATA")?;
+        Some(Self::new(
+            Path::new(&appdata).join("LOVINGCOOL_MONITOR_INTERNAL"),
+        ))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Absolute path of a media file a Theme refers to.
+    pub fn media_path(&self, relative: &str) -> PathBuf {
+        self.root
+            .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
+    }
+
+    /// Every Theme that parses, ordered by the number in its file name.
+    /// Files that do not parse are skipped.
+    pub fn themes(&self) -> Result<Vec<Theme>, ThemeError> {
+        let dir = self.root.join("themes");
+        let entries = fs::read_dir(&dir).map_err(|err| ThemeError::Io(dir.clone(), err))?;
+        let mut files: Vec<(u32, PathBuf)> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .map(|path| (file_number(&path), path))
+            .collect();
+        files.sort();
+        Ok(files
+            .into_iter()
+            .filter_map(|(_, path)| {
+                let text = fs::read_to_string(path).ok()?;
+                parse_theme(&text).ok()
+            })
+            .collect())
+    }
+
+    /// The Themes drawn for a canvas of `width × height`, the LCD's content size.
+    pub fn themes_for(&self, width: u32, height: u32) -> Result<Vec<Theme>, ThemeError> {
+        Ok(self
+            .themes()?
+            .into_iter()
+            .filter(|theme| (theme.width, theme.height) == (width, height))
+            .collect())
+    }
+}
+
+/// Finds a Theme by id or by label, ignoring case.
+pub fn find<'a>(themes: &'a [Theme], name: &str) -> Result<&'a Theme, ThemeError> {
+    themes
+        .iter()
+        .find(|t| t.id == name || t.label.eq_ignore_ascii_case(name))
+        .ok_or_else(|| ThemeError::NotFound(name.to_owned()))
+}
+
+fn file_number(path: &Path) -> u32 {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.split('_').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(u32::MAX)
+}

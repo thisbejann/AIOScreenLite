@@ -1,0 +1,86 @@
+//! Render regression tests: golden-image snapshots compared with a small
+//! tolerance. Run with `UPDATE_GOLDEN=1` to rewrite them after an intended
+//! change, then look at the images before committing.
+
+mod common;
+
+use aioscreen_player::fake::FakeSensors;
+use aioscreen_player::{load_scene, LocalTime, NoSensors, SensorSource, StaticBackdrop};
+use common::*;
+use image::RgbImage;
+
+const SIZE: (u32, u32) = (1200, 540);
+
+fn assert_golden(name: &str, actual: &RgbImage) {
+    let path = manifest(&format!("tests/golden/{name}.png"));
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        actual.save(&path).unwrap();
+    }
+    let expected = image::open(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; run with UPDATE_GOLDEN=1", path.display()))
+        .to_rgb8();
+    assert_eq!(expected.dimensions(), actual.dimensions(), "{name}: size");
+    // Tolerate anti-aliasing noise: a pixel counts as different when a channel
+    // is off by more than 12, and at most 0.1% of pixels may differ.
+    let differing = expected
+        .pixels()
+        .zip(actual.pixels())
+        .filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 12))
+        .count();
+    let allowed = expected.pixels().len() / 1000;
+    assert!(
+        differing <= allowed,
+        "{name}: {differing} pixels differ (allowed {allowed}); see tests/golden"
+    );
+}
+
+fn render(label: &str, sensors: &mut dyn SensorSource, time: LocalTime) -> RgbImage {
+    let theme = theme(label);
+    let renderer = renderer(&theme);
+    let backdrop = load_scene(&theme, &library(), SIZE).unwrap();
+    renderer.draw(&backdrop.0, &renderer.texts(&time, sensors))
+}
+
+fn afternoon() -> LocalTime {
+    LocalTime::new(2026, 12, 11, 15, 7, 9)
+}
+
+#[test]
+fn a_static_image_theme_is_the_picture_placed_on_a_black_canvas() {
+    // Space has no widgets: the frame is the Background alone.
+    assert_golden("space", &render("Space", &mut NoSensors, afternoon()));
+}
+
+#[test]
+fn the_clock_widget_styles_of_a_real_theme() {
+    // WatchingUniverse: a large right-aligned "h:mm" and a small "A", both
+    // with a text shadow, among labels and readings that show "--".
+    assert_golden(
+        "watching_universe_clock",
+        &render("WatchingUniverse", &mut NoSensors, afternoon()),
+    );
+}
+
+#[test]
+fn readings_are_drawn_in_the_themes_own_styling() {
+    let mut sensors = FakeSensors::with("cpuLayout_temperature", 61.4);
+    sensors.0.insert("cpuLayout_utilization".into(), 7.0);
+    sensors.0.insert("memLayout_used".into(), 13.46);
+    assert_golden(
+        "watching_universe_readings",
+        &render("WatchingUniverse", &mut sensors, afternoon()),
+    );
+}
+
+#[test]
+fn scaled_widgets_keep_their_editor_scale() {
+    // Yamamoto's two temperatures are 24 px text scaled up about 9.5 times.
+    // Its video Background is not drawn here, only its widgets over black.
+    let theme = theme("Yamamoto");
+    let renderer = renderer(&theme);
+    let black = StaticBackdrop(RgbImage::new(SIZE.0, SIZE.1));
+    let mut sensors = FakeSensors::with("cpuLayout_temperature", 48.0);
+    sensors.0.insert("graphics_temperature".into(), 55.0);
+    let texts = renderer.texts(&afternoon(), &mut sensors);
+    assert_golden("yamamoto_widgets", &renderer.draw(&black.0, &texts));
+}

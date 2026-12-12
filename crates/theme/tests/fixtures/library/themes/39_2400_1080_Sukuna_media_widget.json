@@ -1,0 +1,37 @@
+{
+  "deviceWidth": 2400,
+  "deviceHeight": 1080,
+  "title": "1795946422000",
+  "bgConfig": {},
+  "children": [
+    {
+      "id": "1795946375000_U09z",
+      "_chosed": true,
+      "_checked": true,
+      "icon": "media",
+      "label": "Media",
+      "type": "media",
+      "children": {
+        "keepRatio": true,
+        "x": 930.000012689153,
+        "y": 270.000012689153,
+        "rotate": 0,
+        "width": 540,
+        "mediaLoadType": "local",
+        "height": 540,
+        "media": [
+          "media/image/ht_fec005aee78bc5df2c664736f1dc630c.gif"
+        ]
+      },
+      "tx": -2,
+      "ty": 156,
+      "scale": [
+        4.442737379164384,
+        4.442737379164382
+      ]
+    }
+  ],
+  "id": "1795946422000_sI31",
+  "label": "Sukuna",
+  "preView": "media/image/1795946422000_sI31.jpg"
+}

@@ -1,0 +1,113 @@
+{
+  "deviceWidth": 2400,
+  "deviceHeight": 1080,
+  "themeType": "@lcd",
+  "title": "1794659909000",
+  "bgConfig": {
+    "unit": "%",
+    "x": 0,
+    "y": 0,
+    "src": "media/video/ht_937d769f7b95bf9e9ff65e18e4f30b60.mp4",
+    "aspect": 2.2222222222222223,
+    "width": 100,
+    "height": 100
+  },
+  "bgMedia": [
+    "media/video/ht_937d769f7b95bf9e9ff65e18e4f30b60.mp4"
+  ],
+  "children": [
+    {
+      "id": "1794666331000_MX7y",
+      "_chosed": true,
+      "_checked": true,
+      "icon": "loading",
+      "label": "Progress Bar",
+      "type": "progress",
+      "children": {
+        "dataSource": "memLayout_utilization",
+        "keepRatio": false,
+        "x": 600,
+        "y": 480.0000063445765,
+        "rotate": 0,
+        "width": 1200,
+        "height": 120,
+        "borderRadius": 55,
+        "dataRange": [
+          0,
+          100
+        ],
+        "borderWidth": 0,
+        "borderColor": "255,255,255,1",
+        "borderStyle": "solid",
+        "trailColor": "255,255,255,0.2",
+        "borderBgColor": [
+          "105,99,99,1",
+          "0,0,0,1"
+        ],
+        "borderBgType": "normal"
+      },
+      "tx": 780,
+      "ty": 405,
+      "scale": [
+        0.6422824309933568,
+        0.9264120000000001
+      ]
+    },
+    {
+      "id": "1794666143000_Tngr",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "data",
+      "label": "Data",
+      "type": "data",
+      "children": {
+        "dataSource": "graphics_temperature",
+        "keepRatio": true,
+        "x": 1173.1796828473107,
+        "y": 526.0000099398364,
+        "rotate": 0,
+        "align": "left",
+        "fontFamily": "\"0Arame Mono\"",
+        "fontSize": 24,
+        "color": "255,255,255,1",
+        "tofixCount": 0
+      },
+      "tx": 885,
+      "ty": -143,
+      "scale": [
+        9.444324956973194,
+        9.444324956973189
+      ]
+    },
+    {
+      "id": "1794665951000_Pxeb",
+      "_chosed": false,
+      "_checked": false,
+      "icon": "data",
+      "label": "Data",
+      "type": "data",
+      "children": {
+        "dataSource": "cpuLayout_temperature",
+        "keepRatio": true,
+        "x": 1173.1796828473107,
+        "y": 526.0000099398364,
+        "rotate": 0,
+        "align": "left",
+        "fontFamily": "\"0Arame Mono\"",
+        "fontSize": 24,
+        "color": "255,255,255,1",
+        "tofixCount": 0,
+        "fontStyle": []
+      },
+      "tx": 885,
+      "ty": -388,
+      "scale": [
+        9.553230386167584,
+        9.553230386167593
+      ]
+    }
+  ],
+  "id": "1794659909000_H2eY",
+  "label": "Yamamoto",
+  "preView": "media/image/1794659909000_H2eY.jpg"
+}

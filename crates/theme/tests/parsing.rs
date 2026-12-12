@@ -1,0 +1,125 @@
+//! Theme parsing regression tests over Themes copied from the Vendor App's
+//! library (`tests/fixtures/library/themes`). A summary of every fixture is
+//! compared with `tests/golden/library.txt`; run with `UPDATE_GOLDEN=1` to
+//! rewrite it after an intended change, then review the diff.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use aioscreen_theme::{find, Library, MediaKind, Theme, WidgetKind};
+
+fn library() -> Library {
+    Library::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library"))
+}
+
+fn summary(themes: &[Theme]) -> String {
+    let mut out = String::new();
+    for t in themes {
+        let bg = match &t.background.media {
+            Some(m) => format!("{:?} {}", m.kind, m.path),
+            None => "none".to_owned(),
+        };
+        let p = t.background.placement;
+        writeln!(
+            out,
+            "{} \"{}\" {}x{} bg={bg} at {:.2},{:.2} size {:.2}x{:.2}%",
+            t.id, t.label, t.width, t.height, p.x, p.y, p.width, p.height
+        )
+        .unwrap();
+        for w in &t.widgets {
+            if w.kind == WidgetKind::Other {
+                continue;
+            }
+            writeln!(
+                out,
+                "  {:?} src={:?} text={:?} at {:.1},{:.1} x{:.3} {:?} {:?} {}px bold={} color={},{},{},{} shadow={} fmt={:?} dec={} hide_unit={}",
+                w.kind, w.source, w.text, w.x, w.y, w.scale, w.align, w.font_families, w.font_size,
+                w.bold, w.color.r, w.color.g, w.color.b, w.color.a,
+                w.shadow.map_or("none".to_owned(), |s| format!("{},{}/{},{},{},{}", s.offset_x, s.offset_y, s.color.r, s.color.g, s.color.b, s.color.a)),
+                w.format, w.decimals, w.hide_unit
+            )
+            .unwrap();
+        }
+    }
+    out
+}
+
+#[test]
+fn library_fixtures_match_golden_summary() {
+    let themes = library().themes().expect("library");
+    let actual = summary(&themes);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/library.txt");
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &actual).unwrap();
+    }
+    let expected = std::fs::read_to_string(&path).expect("golden file; run with UPDATE_GOLDEN=1");
+    assert_eq!(actual.replace("\r\n", "\n"), expected.replace("\r\n", "\n"));
+}
+
+#[test]
+fn broken_files_are_skipped_not_fatal() {
+    let themes = library().themes().unwrap();
+    assert_eq!(themes.len(), 7, "the 7 valid fixtures, not 99_broken.json");
+}
+
+#[test]
+fn only_themes_matching_the_lcd_resolution_are_listed() {
+    let themes = library().themes_for(2400, 1080).unwrap();
+    // In file-number order: 17, 22, 30, 39, 41, 46.
+    let labels: Vec<_> = themes.iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Ichigo",
+            "Yamamoto",
+            "太空",
+            "Sukuna",
+            "Space",
+            "WatchingUniverse"
+        ]
+    );
+    assert!(themes.iter().all(|t| (t.width, t.height) == (2400, 1080)));
+}
+
+#[test]
+fn a_static_image_theme_and_a_video_theme_are_told_apart() {
+    let themes = library().themes().unwrap();
+    let space = find(&themes, "space").unwrap();
+    let media = space.background.media.as_ref().unwrap();
+    assert_eq!(media.kind, MediaKind::Image);
+    assert_eq!(
+        media.path,
+        "media/image/ht_853f8598cc171e48a3b658696a67815d.jpg"
+    );
+    assert!(space.widgets.is_empty());
+
+    let yamamoto = find(&themes, "Yamamoto").unwrap();
+    assert_eq!(
+        yamamoto.background.media.as_ref().unwrap().kind,
+        MediaKind::Video
+    );
+    assert_eq!(yamamoto.widgets.len(), 3);
+}
+
+#[test]
+fn clock_widgets_keep_their_styling() {
+    let themes = library().themes().unwrap();
+    let theme = find(&themes, "WatchingUniverse").unwrap();
+    let clocks: Vec<_> = theme
+        .widgets
+        .iter()
+        .filter(|w| w.source.as_deref() == Some("time_current"))
+        .collect();
+    assert_eq!(clocks.len(), 2);
+    assert_eq!(clocks[0].format.as_deref(), Some("h:mm"));
+    assert_eq!(clocks[0].font_size, 104.0);
+    assert_eq!(clocks[0].font_families, ["Cascadia Mono"]);
+    assert!(clocks[0].shadow.is_some());
+}
+
+#[test]
+fn unknown_theme_names_are_reported() {
+    let themes = library().themes().unwrap();
+    assert!(find(&themes, "nope").is_err());
+}
