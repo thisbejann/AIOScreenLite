@@ -185,7 +185,7 @@ mod real {
     }
 
     pub fn autostart() -> Autostart {
-        let out = Command::new("schtasks")
+        let out = Command::new(aioscreen_player::sysdirs::system32().join("schtasks.exe"))
             .args(["/Query", "/TN", VENDOR_TASK, "/FO", "CSV", "/NH"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -198,7 +198,7 @@ mod real {
     }
 
     pub fn disable_autostart() -> Result<(), String> {
-        let out = Command::new("schtasks")
+        let out = Command::new(aioscreen_player::sysdirs::system32().join("schtasks.exe"))
             .args(["/Change", "/TN", VENDOR_TASK, "/DISABLE"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()

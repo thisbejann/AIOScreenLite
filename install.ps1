@@ -20,7 +20,10 @@ installed by -Uninstall; remove it with `winget uninstall namazso.PawnIO` if not
 The aioscreenlite.exe to install. Default: the one beside this script, else target\release.
 
 .PARAMETER InstallDir
-Where the player is copied. Default: %LOCALAPPDATA%\AIOScreenLite.
+Where the player is copied. Default: %ProgramFiles%\AIOScreenLite. The logon task runs the player
+elevated, so the folder must be one only administrators can write: the script refuses a folder
+that anyone else can write to (a user-writable copy would let any program become administrator at
+the next sign-in by replacing the exe or planting a DLL beside it).
 
 .PARAMETER TaskName
 The logon task's name. Default: AIOScreenLite.
@@ -31,7 +34,7 @@ Do not install PawnIO or its module (CPU temperature then shows "--").
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$Exe,
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'AIOScreenLite'),
+    [string]$InstallDir = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AIOScreenLite'),
     [string]$TaskName = 'AIOScreenLite',
     [switch]$SkipPawnIO,
     [switch]$DisableVendorAutostart,
@@ -41,7 +44,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $VendorTask = 'LOVINGCOOL_MONITOR_INTERNAL'
-$PawnIODir = Join-Path $env:ProgramFiles 'PawnIO'
+$PawnIODir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PawnIO'
 $ModuleName = 'AMDFamily17.bin'
 
 function Step([string]$text) { Write-Host "- $text" }
@@ -49,6 +52,38 @@ function Step([string]$text) { Write-Host "- $text" }
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Who may write a folder an elevated task runs from: SYSTEM, Administrators, TrustedInstaller,
+# and CREATOR OWNER (whose rights go to whoever creates a file there, which only they can).
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-0',
+    'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+# WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes,
+# Delete, ChangePermissions, TakeOwnership, GENERIC_ALL, GENERIC_WRITE.
+$WriteRights = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+
+function Get-Sid($identity) {
+    try { $identity.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$identity" }
+}
+
+# The principals other than the trusted ones that can write $path or own it; empty when it is safe.
+function Get-UntrustedWriters([string]$path) {
+    $acl = Get-Acl -LiteralPath $path
+    $writers = @($acl.Access | Where-Object {
+            $_.AccessControlType -eq 'Allow' -and ([int64]$_.FileSystemRights -band $WriteRights) -and
+            $TrustedSids -notcontains (Get-Sid $_.IdentityReference)
+        } | ForEach-Object { "$($_.IdentityReference)" })
+    $owner = New-Object Security.Principal.NTAccount $acl.Owner
+    if ($TrustedSids -notcontains (Get-Sid $owner)) { $writers += "$($acl.Owner) (owner)" }
+    $writers | Select-Object -Unique
+}
+
+function Assert-AdminOnly([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $writers = @(Get-UntrustedWriters $path)
+    if (-not $writers) { Step "$path is writable only by administrators"; return }
+    $why = "$path can be written by $($writers -join ', '): an elevated logon task must not run from it. Use the default folder under Program Files, or pass an -InstallDir only administrators can write."
+    if ($WhatIfPreference) { Write-Warning "the install would stop here: $why" } else { throw $why }
 }
 
 function Get-Task([string]$name) {
@@ -98,11 +133,15 @@ if (-not $Exe) {
     if (-not $Exe) { throw 'aioscreenlite.exe not found beside this script or in target\release: build it with `cargo build --release -p aioscreenlite`, or pass -Exe.' }
 }
 $Exe = (Resolve-Path $Exe).Path
+if (-not (Test-Path -LiteralPath $InstallDir) -and $PSCmdlet.ShouldProcess($InstallDir, 'Create folder')) {
+    New-Item -ItemType Directory -Force $InstallDir | Out-Null
+}
+Assert-AdminOnly $InstallDir
+Assert-AdminOnly $target
 if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $Exe).Hash) {
     Step "player at $target is up to date"
 } else {
     if ($PSCmdlet.ShouldProcess($target, "Copy $Exe")) {
-        New-Item -ItemType Directory -Force $InstallDir | Out-Null
         # A running copy holds the file: stop it, and start the new one at the end.
         $stopped = @(Get-Process aioscreenlite -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target })
         $stopped | Stop-Process -Force

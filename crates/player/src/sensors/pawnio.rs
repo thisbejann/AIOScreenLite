@@ -36,11 +36,8 @@ pub struct PawnIo {
 }
 
 pub fn open_amd17() -> Result<PawnIo, String> {
-    let program_files =
-        std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
-    let lib = PathBuf::from(&program_files)
-        .join("PawnIO")
-        .join("PawnIOLib.dll");
+    let program_files = crate::sysdirs::program_files();
+    let lib = program_files.join("PawnIO").join("PawnIOLib.dll");
     let dll = Dll::load(&lib.to_string_lossy())
         .ok_or("PawnIO is not installed (see docs/sensors.md for the install steps)")?;
     let blob = find_module(&program_files).ok_or_else(|| {
@@ -78,7 +75,7 @@ pub fn open_amd17() -> Result<PawnIo, String> {
     }
 }
 
-fn find_module(program_files: &str) -> Option<PathBuf> {
+fn find_module(program_files: &std::path::Path) -> Option<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(dir) = std::env::var_os("AIOSCREEN_PAWNIO_MODULES") {
         dirs.push(PathBuf::from(dir));
@@ -89,7 +86,7 @@ fn find_module(program_files: &str) -> Option<PathBuf> {
     {
         dirs.push(exe);
     }
-    dirs.push(PathBuf::from(program_files).join("PawnIO").join("modules"));
+    dirs.push(program_files.join("PawnIO").join("modules"));
     dirs.into_iter()
         .map(|d| d.join(MODULE))
         .find(|p| p.is_file())

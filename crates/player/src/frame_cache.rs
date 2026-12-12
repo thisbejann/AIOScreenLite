@@ -33,8 +33,24 @@ pub fn default_cache_root() -> Option<PathBuf> {
 /// Finds ffmpeg: the configured path, then `PATH`, then the Vendor App's own
 /// copy. A configured path that does not exist is an error, not a fallback.
 pub fn find_ffmpeg(configured: Option<&Path>) -> Result<PathBuf, PlayerError> {
-    let vendor = std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join(VENDOR_FFMPEG));
-    find_ffmpeg_in(configured, std::env::var_os("PATH"), vendor)
+    let (path_var, vendor) = ffmpeg_places(crate::sysdirs::is_elevated());
+    find_ffmpeg_in(configured, path_var, Some(vendor))
+}
+
+/// The `PATH` to search for ffmpeg, and the Vendor App's copy. An elevated
+/// player never searches `PATH`: it holds folders the user can write, so a
+/// planted `ffmpeg.exe` would run as administrator. The Vendor App's copy is
+/// under Program Files, found from Windows rather than `%ProgramFiles%`.
+pub fn ffmpeg_places(elevated: bool) -> (Option<OsString>, PathBuf) {
+    let path_var = if elevated {
+        None
+    } else {
+        std::env::var_os("PATH")
+    };
+    (
+        path_var,
+        crate::sysdirs::program_files().join(VENDOR_FFMPEG),
+    )
 }
 
 /// [`find_ffmpeg`] with the search places given.
@@ -67,7 +83,7 @@ pub fn find_ffmpeg_in(
         .ok_or_else(|| {
             PlayerError::Media(
                 "ffmpeg not found: video Backgrounds need it once, to build the Frame Cache. \
-                 Put ffmpeg on PATH or pass --ffmpeg <path> (the Vendor App's copy is also tried)"
+                 Put ffmpeg on PATH (not searched when elevated) or pass --ffmpeg <path> (the Vendor App's copy is also tried)"
                     .to_owned(),
             )
         })

@@ -3,7 +3,7 @@ use std::os::windows::ffi::OsStrExt;
 
 #[link(name = "kernel32")]
 extern "system" {
-    fn LoadLibraryW(name: *const u16) -> *mut c_void;
+    fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const i8) -> *const c_void;
     fn FreeLibrary(module: *mut c_void) -> i32;
 }
@@ -18,8 +18,17 @@ impl Dll {
             .encode_wide()
             .chain(Some(0))
             .collect();
+        // System32 only, or the DLL's own folder plus System32 for a full
+        // path: never the current directory, the exe's folder or PATH.
+        const SEARCH_DLL_LOAD_DIR: u32 = 0x100;
+        const SEARCH_SYSTEM32: u32 = 0x800;
+        let flags = if std::path::Path::new(path).is_absolute() {
+            SEARCH_DLL_LOAD_DIR | SEARCH_SYSTEM32
+        } else {
+            SEARCH_SYSTEM32
+        };
         // SAFETY: `wide` is NUL-terminated.
-        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), flags) };
         (!module.is_null()).then_some(Self(module))
     }
 

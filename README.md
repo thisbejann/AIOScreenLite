@@ -39,17 +39,17 @@ You need Windows 10 1903 or later, the Vendor App installed with at least one Th
    Start-ScheduledTask -TaskName AIOScreenLite
    ```
 
-   The script copies `aioscreenlite.exe` to `%LOCALAPPDATA%\AIOScreenLite`, installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature is read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the Vendor App's autostart; the player then offers once, at its first start, to turn it off.
+   The script copies `aioscreenlite.exe` to `%ProgramFiles%\AIOScreenLite` (a folder only administrators can write: the script checks, because the logon task runs whatever is there with full rights), installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature is read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the Vendor App's autostart; the player then offers once, at its first start, to turn it off.
 
 ### Uninstall
 
 ```powershell
-.\install.ps1 -Uninstall                         # remove the logon task, the installed player and its Frame Caches
+.\install.ps1 -Uninstall                         # remove the logon task and the installed player
 .\install.ps1 -Uninstall -RestoreVendorAutostart # and let the Vendor App start at sign-in again
 winget uninstall namazso.PawnIO                  # only if nothing else uses PawnIO
 ```
 
-Uninstall removes `%LOCALAPPDATA%\AIOScreenLite`, the Frame Caches in its `cache` folder included. Your settings stay in `%APPDATA%\AIOScreenLite`; delete that folder to forget them.
+Uninstall removes `%ProgramFiles%\AIOScreenLite`. The Frame Caches stay in `%LOCALAPPDATA%\AIOScreenLite\cache`, and your settings in `%APPDATA%\AIOScreenLite`; delete those folders to forget them.
 
 ## Using it
 

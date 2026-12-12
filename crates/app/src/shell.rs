@@ -240,13 +240,19 @@ fn check_vendor(settings_path: &Path) -> Result<(), String> {
 /// `--color-scheme`) is dark. `SetPreferredAppMode` is uxtheme's ordinal 135;
 /// Windows' own apps use it, and there is no documented equivalent.
 fn set_menu_scheme(scheme: i32) {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
     let name: Vec<u16> = "uxtheme.dll".encode_utf16().chain(Some(0)).collect();
     // SAFETY: ordinals 135 and 136 are SetPreferredAppMode(int) -> int and
     // FlushMenuThemes() on every Windows 10 1903+ build; both are checked
     // for presence before the call.
     unsafe {
-        let lib = LoadLibraryW(name.as_ptr());
+        let lib = LoadLibraryExW(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
         if lib.is_null() {
             return;
         }
@@ -734,7 +740,10 @@ fn wire(ui: &SettingsWindow) {
         with_app(|app| {
             if let Some(dir) = app.settings_path.parent() {
                 let _ = std::fs::create_dir_all(dir);
-                let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                let windows = aioscreen_player::sysdirs::system32().join("..");
+                let _ = std::process::Command::new(windows.join("explorer.exe"))
+                    .arg(dir)
+                    .spawn();
             }
         });
     });

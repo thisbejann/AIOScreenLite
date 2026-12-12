@@ -96,6 +96,9 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    // Elevated from a logon task: load DLLs only from System32 and our own
+    // (admin-only) folder.
+    aioscreen_player::sysdirs::restrict_dll_search();
     let args = match parse(std::env::args().skip(1).collect()) {
         Ok(args) => args,
         Err(message) => {

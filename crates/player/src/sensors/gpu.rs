@@ -102,8 +102,8 @@ mod adlx {
     }
 
     pub fn open() -> Result<Adlx, String> {
-        let system_dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let dll = Dll::load(&format!(r"{system_dir}\System32\amdadlx64.dll"))
+        let path = crate::sysdirs::system32().join("amdadlx64.dll");
+        let dll = Dll::load(&path.to_string_lossy())
             .ok_or("no AMD Radeon driver (amdadlx64.dll) on this PC")?;
         let query = dll
             .symbol("ADLXQueryFullVersion")

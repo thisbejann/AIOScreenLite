@@ -113,3 +113,47 @@ fn uninstall_what_if_keeps_everything() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_default_install_folder_is_under_program_files() {
+    let out = run(&[
+        "-WhatIf",
+        "-Exe",
+        APP,
+        "-TaskName",
+        "AIOScreenLite-test-default",
+        "-SkipPawnIO",
+    ]);
+    let program_files = std::env::var("ProgramFiles").unwrap();
+    assert!(
+        out.contains(&format!(r"{program_files}\AIOScreenLite\aioscreenlite.exe")),
+        "{out}"
+    );
+    assert!(!out.contains("AppData"), "nothing user-writable: {out}");
+}
+
+#[test]
+fn a_folder_the_user_can_write_is_refused_for_the_elevated_task() {
+    // The elevated task must not run an exe any unelevated program could
+    // replace: a temp folder is the user's own.
+    let dir = scratch("writable");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir_arg = dir.to_string_lossy().into_owned();
+    let out = run(&[
+        "-WhatIf",
+        "-Exe",
+        APP,
+        "-InstallDir",
+        &dir_arg,
+        "-TaskName",
+        "AIOScreenLite-test-writable",
+        "-SkipPawnIO",
+    ]);
+    // The console wraps long warnings; compare with the line breaks gone.
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("the install would stop here") && flat.contains("can be written by"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

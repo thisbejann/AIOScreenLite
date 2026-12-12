@@ -24,6 +24,7 @@ mod sensors;
 mod settings;
 mod signals;
 mod state;
+pub mod sysdirs;
 mod tap;
 mod timefmt;
 #[cfg(windows)]
