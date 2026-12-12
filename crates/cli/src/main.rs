@@ -9,7 +9,8 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
-    load_scene, Clock, DiagHub, FontBook, FrameTap, LiveSensors, Player, Renderer, SystemClock,
+    default_cache_root, load_backdrop, Clock, DiagHub, FontBook, FrameTap, LiveSensors, Player,
+    Renderer, SystemClock, VideoOptions, DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -28,11 +29,17 @@ Commands:
   info                  Print what the LCD reports about itself.
   themes                List the Vendor App's Themes that fit the LCD.
   play <theme> [--seconds N] [--tap DIR] [--tap-keep N] [--diag] [--library DIR]
+               [--fps N] [--ffmpeg PATH] [--cache DIR] [--cache-limit-mb N]
                         Play a Theme (name or id), with its clock widgets,
                         until Ctrl+C, or for N seconds and then LCD Off.
                         --tap writes every frame sent to DIR (Frame Tap),
                         --diag serves the player's state to `aioscreen diag`,
                         --library reads Themes from DIR, not the Vendor App's.
+                        A video Theme plays from a Frame Cache built once with
+                        ffmpeg (--ffmpeg, else PATH, else the Vendor App's copy)
+                        at --fps (default 30, up to 60), kept in --cache
+                        (default %LOCALAPPDATA%\\AIOScreenLite\\cache) up to
+                        --cache-limit-mb (default 2048), oldest-used evicted.
   diag                  Print the running player's state: Playback State,
                         frames, fps, widget texts, CPU and memory.
 
@@ -69,6 +76,10 @@ struct PlayOptions {
     tap_keep: Option<usize>,
     diag_pipe: Option<String>,
     library: Option<PathBuf>,
+    fps: Option<u32>,
+    ffmpeg: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    cache_limit_mb: Option<u64>,
 }
 
 struct Args {
@@ -205,7 +216,33 @@ fn play<T: Transport>(
     let themes = library.themes_for(w, h).map_err(|e| e.to_string())?;
     let theme = aioscreen_theme::find(&themes, name).map_err(|e| e.to_string())?;
     let frame_size = lcd.info().frame_size();
-    let backdrop = load_scene(theme, &library, frame_size).map_err(err)?;
+    let cache_root = options
+        .cache
+        .clone()
+        .or_else(default_cache_root)
+        .ok_or("no cache folder: %LOCALAPPDATA% is not set; pass --cache DIR")?;
+    let video = VideoOptions {
+        ffmpeg: options.ffmpeg.clone(),
+        cache_root,
+        cache_limit_bytes: options
+            .cache_limit_mb
+            .map_or(DEFAULT_LIMIT_BYTES, |mb| mb * 1024 * 1024),
+        fps: options.fps.unwrap_or(DEFAULT_FPS),
+    };
+    if theme.background.media.as_ref().map(|m| m.kind) == Some(aioscreen_theme::MediaKind::Video) {
+        println!(
+            "preparing the Frame Cache for \"{}\" (built once per video)",
+            theme.label
+        );
+    }
+    let backdrop = load_backdrop(
+        theme,
+        &library,
+        frame_size,
+        lcd.info().max_frame_bytes(),
+        &video,
+    )
+    .map_err(err)?;
     let renderer = Renderer::new(theme, frame_size.0, &mut FontBook::system());
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
     let hub = options
@@ -221,7 +258,7 @@ fn play<T: Transport>(
     let mut player = Player::new(
         lcd,
         renderer,
-        Box::new(backdrop),
+        backdrop,
         LiveSensors::start(),
         SystemClock::new(),
     );
@@ -267,6 +304,21 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             "--tap-keep" => {
                 options.tap_keep = Some(number(&value("--tap-keep")?, "--tap-keep")? as usize)
             }
+            "--fps" => {
+                let fps = number(&value("--fps")?, "--fps")?;
+                if !(1..=MAX_FPS).contains(&fps) {
+                    return Err(format!("--fps is 1 to {MAX_FPS}, not {fps}"));
+                }
+                options.fps = Some(fps);
+            }
+            "--ffmpeg" => options.ffmpeg = Some(value("--ffmpeg")?.into()),
+            "--cache" => options.cache = Some(value("--cache")?.into()),
+            "--cache-limit-mb" => {
+                options.cache_limit_mb = Some(u64::from(number(
+                    &value("--cache-limit-mb")?,
+                    "--cache-limit-mb",
+                )?))
+            }
             "--library" => options.library = Some(value("--library")?.into()),
             "--diag" => pipe_flag = pipe_flag.or(Some(DEFAULT_PIPE.to_owned())),
             "--diag-pipe" => pipe_flag = Some(value("--diag-pipe")?),
@@ -293,6 +345,10 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--seconds", seconds.is_some(), "play")?;
     only_for("--tap", options.tap.is_some(), "play")?;
     only_for("--tap-keep", options.tap_keep.is_some(), "play")?;
+    only_for("--fps", options.fps.is_some(), "play")?;
+    only_for("--ffmpeg", options.ffmpeg.is_some(), "play")?;
+    only_for("--cache", options.cache.is_some(), "play")?;
+    only_for("--cache-limit-mb", options.cache_limit_mb.is_some(), "play")?;
     if options.library.is_some() && command != "play" && command != "themes" {
         return Err("--library only applies to play and themes".into());
     }

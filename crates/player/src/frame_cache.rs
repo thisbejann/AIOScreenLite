@@ -1,0 +1,427 @@
+//! The Frame Cache: a Background video turned, once, into ready-to-send JPEG
+//! frames at the LCD's frame size, so playback never decodes the video again.
+//!
+//! A cache is one folder under the cache root, named by Theme, media hash,
+//! geometry and rate, holding `frames.bin` (the JPEGs back to back) and
+//! `index.bin` (rate, count, offsets). It is built in a `.tmp` folder and
+//! renamed when whole, so a crash never leaves a half cache that looks done.
+//! Its use time, for LRU eviction, is the modified time of `index.bin`.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
+
+use crate::{encode_jpeg, PlayerError};
+
+const MAGIC: &[u8; 6] = b"AIOFC1";
+/// Bumped when frames would come out different for the same inputs.
+const FORMAT: u32 = 1;
+pub const DEFAULT_FPS: u32 = 30;
+pub const MAX_FPS: u32 = 60;
+pub const DEFAULT_LIMIT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const VENDOR_FFMPEG: &str = r"LOVINGCOOL MONITOR\resources\app.asar.unpacked\node_modules\@ffmpeg-installer\win32-x64\ffmpeg.exe";
+
+/// `%LOCALAPPDATA%\AIOScreenLite\cache`.
+pub fn default_cache_root() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(Path::new(&base).join("AIOScreenLite").join("cache"))
+}
+
+/// Finds ffmpeg: the configured path, then `PATH`, then the Vendor App's own
+/// copy. A configured path that does not exist is an error, not a fallback.
+pub fn find_ffmpeg(configured: Option<&Path>) -> Result<PathBuf, PlayerError> {
+    let vendor = std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join(VENDOR_FFMPEG));
+    find_ffmpeg_in(configured, std::env::var_os("PATH"), vendor)
+}
+
+/// [`find_ffmpeg`] with the search places given.
+pub fn find_ffmpeg_in(
+    configured: Option<&Path>,
+    path_var: Option<OsString>,
+    vendor: Option<PathBuf>,
+) -> Result<PathBuf, PlayerError> {
+    if let Some(path) = configured {
+        return if path.is_file() {
+            Ok(path.to_owned())
+        } else {
+            Err(PlayerError::Media(format!(
+                "ffmpeg not found at the configured path {}",
+                path.display()
+            )))
+        };
+    }
+    let on_path = path_var
+        .iter()
+        .flat_map(std::env::split_paths)
+        .find_map(|dir| {
+            ["ffmpeg.exe", "ffmpeg"]
+                .iter()
+                .map(|name| dir.join(name))
+                .find(|candidate| candidate.is_file())
+        });
+    on_path
+        .or_else(|| vendor.clone().filter(|p| p.is_file()))
+        .ok_or_else(|| {
+            PlayerError::Media(
+                "ffmpeg not found: video Backgrounds need it once, to build the Frame Cache. \
+                 Put ffmpeg on PATH or pass --ffmpeg <path> (the Vendor App's copy is also tried)"
+                    .to_owned(),
+            )
+        })
+}
+
+/// Everything that decides what a Frame Cache holds.
+pub struct CacheRequest<'a> {
+    pub theme_id: &'a str,
+    pub video: &'a Path,
+    /// The LCD's frame size.
+    pub frame_size: (u32, u32),
+    /// Where the video goes on the frame: x, y, width, height in pixels.
+    pub area: (u32, u32, u32, u32),
+    pub fps: u32,
+    pub max_frame_bytes: usize,
+}
+
+/// The cache root with its size cap.
+pub struct FrameCacheStore {
+    root: PathBuf,
+    limit_bytes: u64,
+}
+
+impl FrameCacheStore {
+    pub fn new(root: impl Into<PathBuf>, limit_bytes: u64) -> Self {
+        Self {
+            root: root.into(),
+            limit_bytes,
+        }
+    }
+
+    /// The cache for `request`: reused when built, else built with `ffmpeg`.
+    /// Afterwards the oldest-used other caches go until the cap holds.
+    pub fn ensure(&self, ffmpeg: &Path, request: &CacheRequest) -> Result<FrameCache, PlayerError> {
+        let key = cache_key(request)?;
+        let dir = self.root.join(&key);
+        if !dir.join("index.bin").is_file() {
+            self.build(ffmpeg, request, &dir)?;
+        }
+        let cache = FrameCache::open(&dir)?;
+        touch(&dir.join("index.bin"));
+        self.evict(Some(&dir));
+        Ok(cache)
+    }
+
+    fn build(&self, ffmpeg: &Path, request: &CacheRequest, dir: &Path) -> Result<(), PlayerError> {
+        let tmp = dir.with_extension("tmp");
+        let _ = fs::remove_dir_all(&tmp);
+        let mut writer = FrameCacheWriter::create(&tmp, request.fps)?;
+        let decoded = run_ffmpeg(ffmpeg, request, |jpeg| {
+            if jpeg.len() <= request.max_frame_bytes {
+                writer.push(jpeg)
+            } else {
+                let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+                    .map_err(|e| {
+                        media(format!("ffmpeg wrote a frame that does not decode: {e}"))
+                    })?;
+                writer.push(&encode_jpeg(&image.to_rgb8(), request.max_frame_bytes)?)
+            }
+        });
+        if let Err(err) = decoded.and_then(|()| writer.finish()) {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(err);
+        }
+        fs::rename(&tmp, dir).map_err(|e| media(format!("cannot finish the Frame Cache: {e}")))
+    }
+
+    /// Deletes least recently used caches until the rest fit the cap.
+    /// `protect` is never deleted, even alone over the cap.
+    pub fn evict(&self, protect: Option<&Path>) {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return;
+        };
+        let mut caches = Vec::new();
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let index = path.join("index.bin");
+            match fs::metadata(&index).and_then(|m| m.modified()) {
+                Ok(used) => caches.push((used, dir_size(&path), path)),
+                // A build that died: nobody is writing it an hour on.
+                Err(_) if is_stale(&path) => {
+                    let _ = fs::remove_dir_all(&path);
+                }
+                Err(_) => {}
+            }
+        }
+        let mut total: u64 = caches.iter().map(|c| c.1).sum();
+        caches.sort();
+        for (_, size, path) in caches {
+            if total <= self.limit_bytes {
+                break;
+            }
+            if Some(path.as_path()) == protect {
+                continue;
+            }
+            if fs::remove_dir_all(&path).is_ok() {
+                total -= size;
+            }
+        }
+    }
+}
+
+fn is_stale(path: &Path) -> bool {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > Duration::from_secs(3600))
+}
+
+fn dir_size(path: &Path) -> u64 {
+    fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|e| e.metadata().ok())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Marks `path` as used now.
+fn touch(path: &Path) {
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+fn media(why: String) -> PlayerError {
+    PlayerError::Media(why)
+}
+
+fn cache_key(request: &CacheRequest) -> Result<String, PlayerError> {
+    let hash = hash_file(request.video)?;
+    let theme: String = request
+        .theme_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let (fw, fh) = request.frame_size;
+    let (x, y, w, h) = request.area;
+    Ok(format!(
+        "{theme}-{hash:016x}-{fw}x{fh}-at{x}.{y}.{w}.{h}-{}fps-{}k-v{FORMAT}",
+        request.fps,
+        request.max_frame_bytes / 1024
+    ))
+}
+
+/// FNV-1a over the file: a stable name for the media, not a security hash.
+fn hash_file(path: &Path) -> Result<u64, PlayerError> {
+    let fail = |e: std::io::Error| media(format!("cannot read {}: {e}", path.display()));
+    let mut file = File::open(path).map_err(fail)?;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf).map_err(fail)?;
+        if n == 0 {
+            return Ok(hash);
+        }
+        for &byte in &buf[..n] {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+/// Runs ffmpeg and hands each JPEG it writes to `sink`.
+fn run_ffmpeg(
+    ffmpeg: &Path,
+    request: &CacheRequest,
+    mut sink: impl FnMut(&[u8]) -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
+    let (fw, fh) = request.frame_size;
+    let (x, y, w, h) = request.area;
+    let mut filter = format!(
+        "fps={},scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h}",
+        request.fps
+    );
+    if (x, y, w, h) != (0, 0, fw, fh) {
+        filter.push_str(&format!(",pad={fw}:{fh}:{x}:{y}:black"));
+    }
+    let mut child = Command::new(ffmpeg)
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(request.video)
+        .args(["-an", "-sn", "-vf", &filter])
+        .args(["-fflags", "+bitexact", "-flags:v", "+bitexact"])
+        .args(["-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "3"])
+        .args(["-f", "image2pipe", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| media(format!("cannot run ffmpeg at {}: {e}", ffmpeg.display())))?;
+    let mut stderr = child.stderr.take().expect("piped");
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let mut stdout = child.stdout.take().expect("piped");
+    let streamed = split_jpegs(&mut stdout, &mut sink);
+    if streamed.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait();
+    let errors = errors.join().unwrap_or_default();
+    streamed?;
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        _ => Err(media(format!(
+            "ffmpeg could not convert {}: {}",
+            request.video.display(),
+            errors.trim()
+        ))),
+    }
+}
+
+/// Cuts a concatenated JPEG stream at each end-of-image marker. Inside the
+/// image data every 0xFF is followed by 0x00, so `FF D9` only ends an image.
+fn split_jpegs(
+    reader: &mut impl Read,
+    sink: &mut impl FnMut(&[u8]) -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
+    let mut pending: Vec<u8> = Vec::new();
+    let mut scanned = 0;
+    let mut chunk = vec![0u8; 256 * 1024];
+    loop {
+        let n = reader
+            .read(&mut chunk)
+            .map_err(|e| media(format!("cannot read ffmpeg's output: {e}")))?;
+        if n == 0 {
+            return Ok(());
+        }
+        pending.extend_from_slice(&chunk[..n]);
+        let (mut start, mut from) = (0, scanned);
+        while let Some(at) = pending[from..]
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xD9])
+        {
+            let end = from + at + 2;
+            sink(&pending[start..end])?;
+            start = end;
+            from = end;
+        }
+        pending.drain(..start);
+        scanned = pending.len().saturating_sub(1);
+    }
+}
+
+/// Writes a Frame Cache folder. ffmpeg's output goes through it, and tests
+/// use it to make small caches by hand.
+pub struct FrameCacheWriter {
+    dir: PathBuf,
+    fps: u32,
+    frames: BufWriter<File>,
+    offsets: Vec<u64>,
+}
+
+impl FrameCacheWriter {
+    pub fn create(dir: &Path, fps: u32) -> Result<Self, PlayerError> {
+        let io = |e: std::io::Error| media(format!("cannot write the Frame Cache: {e}"));
+        fs::create_dir_all(dir).map_err(io)?;
+        let frames = File::create(dir.join("frames.bin")).map_err(io)?;
+        Ok(Self {
+            dir: dir.to_owned(),
+            fps,
+            frames: BufWriter::new(frames),
+            offsets: vec![0],
+        })
+    }
+
+    pub fn push(&mut self, jpeg: &[u8]) -> Result<(), PlayerError> {
+        self.frames
+            .write_all(jpeg)
+            .map_err(|e| media(format!("cannot write the Frame Cache: {e}")))?;
+        let end = self.offsets.last().copied().unwrap_or(0) + jpeg.len() as u64;
+        self.offsets.push(end);
+        Ok(())
+    }
+
+    /// Writes the index last, which is what makes the cache count as built.
+    pub fn finish(mut self) -> Result<(), PlayerError> {
+        let io = |e: std::io::Error| media(format!("cannot write the Frame Cache: {e}"));
+        self.frames.flush().map_err(io)?;
+        let count = self.offsets.len() - 1;
+        if count == 0 {
+            return Err(media("the video produced no frames".to_owned()));
+        }
+        let mut index = Vec::new();
+        index.extend_from_slice(MAGIC);
+        index.extend_from_slice(&self.fps.to_le_bytes());
+        index.extend_from_slice(&(count as u32).to_le_bytes());
+        for offset in &self.offsets {
+            index.extend_from_slice(&offset.to_le_bytes());
+        }
+        fs::write(self.dir.join("index.bin"), index).map_err(io)
+    }
+}
+
+/// A built Frame Cache, open for reading.
+pub struct FrameCache {
+    file: File,
+    fps: u32,
+    offsets: Vec<u64>,
+}
+
+impl FrameCache {
+    pub fn open(dir: &Path) -> Result<Self, PlayerError> {
+        let bad = |why: &str| media(format!("Frame Cache {} is damaged: {why}", dir.display()));
+        let index = fs::read(dir.join("index.bin")).map_err(|e| bad(&e.to_string()))?;
+        let word = |at: usize| {
+            index
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+        };
+        if index.get(..6) != Some(MAGIC) {
+            return Err(bad("unknown format"));
+        }
+        let (fps, count) = (
+            word(6).ok_or_else(|| bad("short"))?,
+            word(10).ok_or_else(|| bad("short"))? as usize,
+        );
+        let offsets: Vec<u64> = index
+            .get(14..)
+            .unwrap_or_default()
+            .chunks_exact(8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        if fps == 0 || count == 0 || offsets.len() != count + 1 {
+            return Err(bad("index does not match"));
+        }
+        let file = File::open(dir.join("frames.bin")).map_err(|e| bad(&e.to_string()))?;
+        Ok(Self { file, fps, offsets })
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.fps
+    }
+
+    pub fn len(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Reads frame `index` into `out`.
+    pub fn read(&mut self, index: usize, out: &mut Vec<u8>) -> Result<(), PlayerError> {
+        let (start, end) = (self.offsets[index], self.offsets[index + 1]);
+        out.resize((end - start) as usize, 0);
+        self.file
+            .seek(SeekFrom::Start(start))
+            .and_then(|_| self.file.read_exact(out))
+            .map_err(|e| media(format!("cannot read the Frame Cache: {e}")))
+    }
+}

@@ -1,14 +1,16 @@
 use std::io::BufReader;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use aioscreen_theme::{Library, MediaKind, Placement, Theme};
 use image::imageops::{self, FilterType};
 use image::RgbImage;
 
+use crate::frame_cache::{find_ffmpeg, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS};
 use crate::PlayerError;
 
 /// What the player draws widgets over. A static picture is one frame; the
-/// video Frame Cache (#5) will hand out a new frame at its own rate.
+/// video Frame Cache hands out a new frame at its own rate.
 pub trait Backdrop {
     /// The frame to show `elapsed` after the player started, with a number
     /// that changes whenever the picture does. The player re-sends a frame
@@ -20,6 +22,70 @@ pub trait Backdrop {
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
         let _ = elapsed;
         None
+    }
+}
+
+/// The Background's video as cached frames, looped. Frame `n` shows from
+/// `n / fps` and the loop wraps from the last frame to the first on that same
+/// beat, so the seam is as long as any other frame.
+pub struct VideoBackdrop {
+    cache: FrameCache,
+    fps: u64,
+    picture: RgbImage,
+    shown: usize,
+    jpeg: Vec<u8>,
+}
+
+impl VideoBackdrop {
+    /// Opens on the first frame; a cache whose frames do not decode is an
+    /// error here, not mid-playback.
+    pub fn new(mut cache: FrameCache) -> Result<Self, PlayerError> {
+        let mut jpeg = Vec::new();
+        cache.read(0, &mut jpeg)?;
+        let picture = decode_frame(&jpeg)?;
+        Ok(Self {
+            fps: u64::from(cache.fps()),
+            cache,
+            picture,
+            shown: 0,
+            jpeg,
+        })
+    }
+
+    fn index_at(&self, elapsed: Duration) -> usize {
+        (elapsed.as_nanos() as u64 * self.fps / 1_000_000_000) as usize % self.cache.len()
+    }
+}
+
+fn decode_frame(jpeg: &[u8]) -> Result<RgbImage, PlayerError> {
+    let bad = |why: String| PlayerError::Media(format!("a cached frame does not decode: {why}"));
+    let mut decoder = jpeg_decoder::Decoder::new(jpeg);
+    let pixels = decoder.decode().map_err(|e| bad(e.to_string()))?;
+    let info = decoder.info().ok_or_else(|| bad("no header".to_owned()))?;
+    RgbImage::from_raw(u32::from(info.width), u32::from(info.height), pixels)
+        .ok_or_else(|| bad("not RGB".to_owned()))
+}
+
+impl Backdrop for VideoBackdrop {
+    fn frame(&mut self, elapsed: Duration) -> (&RgbImage, u64) {
+        let index = self.index_at(elapsed);
+        if self.shown != index {
+            // A frame that fails to read or decode leaves the previous one up.
+            if self.cache.read(index, &mut self.jpeg).is_ok() {
+                if let Ok(picture) = decode_frame(&self.jpeg) {
+                    self.picture = picture;
+                }
+            }
+            self.shown = index;
+        }
+        (&self.picture, index as u64)
+    }
+
+    fn next_change(&self, elapsed: Duration) -> Option<Duration> {
+        let now = elapsed.as_nanos() as u64;
+        let beat = now * self.fps / 1_000_000_000 + 1;
+        let at = (beat * 1_000_000_000).div_ceil(self.fps);
+        Some(Duration::from_nanos(at - now))
     }
 }
 
@@ -44,23 +110,93 @@ pub fn load_scene(
     if let Some(media) = &theme.background.media {
         if media.kind == MediaKind::Video {
             return Err(PlayerError::Unsupported(format!(
-                "Theme \"{}\" has a video Background ({}); video playback is not built yet",
+                "Theme \"{}\" has a video Background ({}); load it with load_backdrop",
                 theme.label, media.path
             )));
         }
         let path = library.media_path(&media.path);
-        let Placement {
-            x,
-            y,
-            width,
-            height,
-        } = theme.background.placement;
-        let px = |percent: f64, of: u32| (percent / 100.0 * f64::from(of)).round() as i64;
-        let (bw, bh) = (px(width, fw).max(1) as u32, px(height, fh).max(1) as u32);
+        let (x, y, bw, bh) = background_box(&theme.background.placement, frame_size);
         let picture = load_cover(&path, (bw, bh))?;
-        imageops::replace(&mut canvas, &picture, px(x, fw), px(y, fh));
+        imageops::replace(&mut canvas, &picture, x, y);
     }
     Ok(StaticBackdrop(canvas))
+}
+
+/// The Background's box on the frame in pixels: x, y, width, height.
+fn background_box(placement: &Placement, (fw, fh): (u32, u32)) -> (i64, i64, u32, u32) {
+    let Placement {
+        x,
+        y,
+        width,
+        height,
+    } = *placement;
+    let px = |percent: f64, of: u32| (percent / 100.0 * f64::from(of)).round() as i64;
+    (
+        px(x, fw),
+        px(y, fh),
+        px(width, fw).max(1) as u32,
+        px(height, fh).max(1) as u32,
+    )
+}
+
+/// Where video frames are cached and how they are made.
+pub struct VideoOptions {
+    /// A configured ffmpeg; `None` searches PATH, then the Vendor App's copy.
+    pub ffmpeg: Option<PathBuf>,
+    pub cache_root: PathBuf,
+    pub cache_limit_bytes: u64,
+    /// Frames per second, 1 to [`MAX_FPS`].
+    pub fps: u32,
+}
+
+/// The Theme's Background as something to play: a still picture, or its
+/// video through the Frame Cache (built on first use).
+pub fn load_backdrop(
+    theme: &Theme,
+    library: &Library,
+    frame_size: (u32, u32),
+    max_frame_bytes: usize,
+    video: &VideoOptions,
+) -> Result<Box<dyn Backdrop>, PlayerError> {
+    let Some(media) = theme
+        .background
+        .media
+        .as_ref()
+        .filter(|m| m.kind == MediaKind::Video)
+    else {
+        return Ok(Box::new(load_scene(theme, library, frame_size)?));
+    };
+    let path = library.media_path(&media.path);
+    if !path.is_file() {
+        return Err(PlayerError::Media(format!(
+            "the video {} is missing",
+            path.display()
+        )));
+    }
+    let ffmpeg = find_ffmpeg(video.ffmpeg.as_deref())?;
+    let (x, y, w, h) = background_box(&theme.background.placement, frame_size);
+    let inside = x >= 0
+        && y >= 0
+        && x + i64::from(w) <= i64::from(frame_size.0)
+        && y + i64::from(h) <= i64::from(frame_size.1);
+    let area = if inside {
+        (x as u32, y as u32, w, h)
+    } else {
+        (0, 0, frame_size.0, frame_size.1)
+    };
+    let store = FrameCacheStore::new(&video.cache_root, video.cache_limit_bytes);
+    let cache = store.ensure(
+        &ffmpeg,
+        &CacheRequest {
+            theme_id: &theme.id,
+            video: &path,
+            frame_size,
+            area,
+            fps: video.fps.clamp(1, MAX_FPS),
+            max_frame_bytes,
+        },
+    )?;
+    Ok(Box::new(VideoBackdrop::new(cache)?))
 }
 
 /// Loads a picture scaled to cover `size`, cropping the overflow around the

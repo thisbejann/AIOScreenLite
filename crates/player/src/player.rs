@@ -12,6 +12,9 @@ use crate::{
 /// (it must hear something at least every 1.5 s).
 pub const REFRESH: Duration = Duration::from_secs(1);
 
+/// A little under [`REFRESH`], so a tick that lands early still samples.
+const SAMPLE_EVERY: Duration = Duration::from_millis(900);
+
 /// Until Triggers exist (#6) the player is always Playing.
 const STATE: PlaybackState = PlaybackState::Playing;
 const REASON: &str = "no Triggers yet";
@@ -29,6 +32,9 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     clock: C,
     start: Duration,
     shown: Option<(u64, Vec<String>)>,
+    /// Widget texts and when they were read; sensors are sampled about once
+    /// a second however fast the Background changes.
+    texts: Option<(Duration, Vec<String>)>,
     tap: Option<FrameTap>,
     diag: Option<Arc<DiagHub>>,
 }
@@ -50,6 +56,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             clock,
             start,
             shown: None,
+            texts: None,
             tap: None,
             diag: None,
         }
@@ -71,10 +78,22 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// Returns how long to wait before the next pass.
     pub fn tick(&mut self) -> Result<Duration, PlayerError> {
         let elapsed = self.clock.monotonic().saturating_sub(self.start);
-        self.sensors.refresh();
+        let due = self
+            .texts
+            .as_ref()
+            .is_none_or(|(at, _)| elapsed.saturating_sub(*at) >= SAMPLE_EVERY);
+        if due {
+            self.sensors.refresh();
+            let texts = self
+                .renderer
+                .texts(&self.clock.local_time(), &mut self.sensors);
+            self.texts = Some((elapsed, texts));
+        }
         let texts = self
-            .renderer
-            .texts(&self.clock.local_time(), &mut self.sensors);
+            .texts
+            .as_ref()
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
         let (picture, id) = self.backdrop.frame(elapsed);
         let wanted = (id, texts);
         if self.shown.as_ref() == Some(&wanted) {
