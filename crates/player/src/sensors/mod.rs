@@ -1,0 +1,104 @@
+//! Where Sensor Widgets get their readings.
+//!
+//! [`SensorSource`] is the seam the player reads through. [`LiveSensors`] is
+//! the real one: it samples a list of [`Reader`]s once per refresh (about once
+//! a second) and answers every widget from that one sample, so a Theme with
+//! six widgets costs the same as one with a single widget.
+//!
+//! The readers are built from small ports so tests can swap the hardware out:
+//! CPU temperature through PawnIO ([`SmnPort`]), GPU through AMD ADLX,
+//! CPU load and memory through Windows (see ADR 0002).
+
+mod cpu_temp;
+#[cfg(windows)]
+mod dll;
+mod gpu;
+#[cfg(windows)]
+mod pawnio;
+mod system;
+
+use std::collections::HashMap;
+
+pub use cpu_temp::{tctl_celsius, CpuTemperature, SmnPort, THM_TCON_CUR_TMP};
+pub use gpu::{GpuMetrics, GpuSample, GpuSensors};
+pub use system::{CpuLoad, CpuTimes, Memory, MemoryStatus, SystemPort};
+
+/// Where Sensor Widgets get their readings.
+pub trait SensorSource {
+    /// Takes a fresh sample. The player calls it once per tick, before it
+    /// reads any widget.
+    fn refresh(&mut self) {}
+
+    /// The current reading for a Vendor App data source such as
+    /// `cpuLayout_temperature`, or `None` when it is not available.
+    fn read(&mut self, source: &str) -> Option<f64>;
+}
+
+/// No sensors at all: every widget shows "--".
+pub struct NoSensors;
+
+impl SensorSource for NoSensors {
+    fn read(&mut self, _source: &str) -> Option<f64> {
+        None
+    }
+}
+
+/// One sample: Vendor App data source name to value.
+pub type Readings = HashMap<&'static str, f64>;
+
+/// Fills in the readings it can give. A reading it cannot give is left out,
+/// which the widget shows as "--".
+pub trait Reader {
+    fn sample(&mut self, out: &mut Readings);
+}
+
+/// Real sensor readings, sampled once per [`refresh`](SensorSource::refresh).
+pub struct LiveSensors {
+    readers: Vec<Box<dyn Reader>>,
+    values: Readings,
+}
+
+impl LiveSensors {
+    pub fn from_readers(readers: Vec<Box<dyn Reader>>) -> Self {
+        Self {
+            readers,
+            values: Readings::new(),
+        }
+    }
+
+    /// The readers this PC supports. A sensor that cannot start (no PawnIO,
+    /// not elevated, no AMD GPU) logs one line saying why and shows "--".
+    pub fn start() -> Self {
+        let mut readers: Vec<Box<dyn Reader>> = Vec::new();
+        #[cfg(windows)]
+        {
+            readers.push(Box::new(CpuLoad::new(system::WindowsSystem)));
+            readers.push(Box::new(Memory::new(system::WindowsSystem)));
+            match gpu::open_adlx() {
+                Ok(adlx) => readers.push(Box::new(GpuSensors::new(adlx))),
+                Err(why) => eprintln!("aioscreen: GPU sensors show \"--\": {why}"),
+            }
+            match pawnio::open_amd17() {
+                Ok(port) => readers.push(Box::new(CpuTemperature::new(port))),
+                Err(why) => eprintln!("aioscreen: CPU temperature shows \"--\": {why}"),
+            }
+        }
+        // CPU load is a difference between two samples; let the first one
+        // cover a real interval so the first frame already shows it.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        Self::from_readers(readers)
+    }
+}
+
+impl SensorSource for LiveSensors {
+    fn refresh(&mut self) {
+        self.values.clear();
+        for reader in &mut self.readers {
+            reader.sample(&mut self.values);
+        }
+    }
+
+    fn read(&mut self, source: &str) -> Option<f64> {
+        self.values.get(source).copied()
+    }
+}

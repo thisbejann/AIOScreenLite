@@ -71,6 +71,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// Returns how long to wait before the next pass.
     pub fn tick(&mut self) -> Result<Duration, PlayerError> {
         let elapsed = self.clock.monotonic().saturating_sub(self.start);
+        self.sensors.refresh();
         let texts = self
             .renderer
             .texts(&self.clock.local_time(), &mut self.sensors);

@@ -4,7 +4,7 @@
 //! The core seam is [`Player`]. It takes the LCD transport, the
 //! [`SensorSource`], the [`Clock`] and a [`Backdrop`] as injected pieces, so
 //! tests drive it with fakes ([`fake`]) and later tickets plug in real
-//! sensors (#4), a video Frame Cache as a Backdrop (#5) and Playback States
+//! sensors (#4, [`LiveSensors`]), a video Frame Cache as a Backdrop (#5) and Playback States
 //! (#6) without reshaping it.
 
 mod backdrop;
@@ -29,6 +29,10 @@ pub use error::PlayerError;
 pub use fonts::FontBook;
 pub use player::{Player, REFRESH};
 pub use render::{widget_text, Renderer};
-pub use sensors::{NoSensors, SensorSource};
+pub use sensors::{
+    tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
+    LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SmnPort,
+    SystemPort, THM_TCON_CUR_TMP,
+};
 pub use state::PlaybackState;
 pub use tap::FrameTap;

@@ -9,7 +9,7 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
-    load_scene, Clock, DiagHub, FontBook, FrameTap, NoSensors, Player, Renderer, SystemClock,
+    load_scene, Clock, DiagHub, FontBook, FrameTap, LiveSensors, Player, Renderer, SystemClock,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -222,7 +222,7 @@ fn play<T: Transport>(
         lcd,
         renderer,
         Box::new(backdrop),
-        NoSensors,
+        LiveSensors::start(),
         SystemClock::new(),
     );
     if let Some(dir) = &options.tap {
