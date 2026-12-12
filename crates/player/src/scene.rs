@@ -25,7 +25,7 @@ impl Scene {
         load_backdrop(
             theme,
             library,
-            info.frame_size(),
+            info.canvas_size(),
             info.max_frame_bytes(),
             video,
         )
@@ -41,7 +41,7 @@ impl Scene {
         video: &VideoOptions,
         fonts: &mut FontBook,
     ) -> Result<Self, PlayerError> {
-        let frame_size = info.frame_size();
+        let frame_size = info.canvas_size();
         let max_bytes = info.max_frame_bytes();
         let backdrop = load_backdrop(theme, library, frame_size, max_bytes, video)?;
         let loader: Loader = {

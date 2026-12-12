@@ -40,7 +40,7 @@ fn player(path: &Path, signals: &FakeSignals) -> TestPlayer {
     let library = Library::new(fixtures().join("library"));
     let themes = library.themes().unwrap();
     let theme = find(&themes, "Space").unwrap();
-    let backdrop = load_scene(theme, &library, lcd.info().frame_size()).unwrap();
+    let backdrop = load_scene(theme, &library, lcd.info().canvas_size()).unwrap();
     let renderer = Renderer::new(
         theme,
         1200,

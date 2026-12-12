@@ -68,6 +68,8 @@ enum Action {
     },
     /// `brightness <level>` and `on`, which both set the backlight level.
     Backlight(u8),
+    /// `region <name>`: the display region (mask), such as `lm_v1`.
+    Region(String),
     Off,
     Info,
     Themes,
@@ -167,6 +169,7 @@ fn act<T: Transport + 'static>(
             );
         }
         Action::Backlight(level) => lcd.set_backlight(level).map_err(lcd_err)?,
+        Action::Region(region) => lcd.set_region(&region).map_err(lcd_err)?,
         Action::Off => lcd.lcd_off().map_err(lcd_err)?,
         Action::Themes => {
             let (w, h) = lcd.info().content_size();
@@ -196,8 +199,14 @@ fn act<T: Transport + 'static>(
             once,
         } => {
             let info = lcd.info();
+            // The saved settings' brightness, as the player would show it.
+            let brightness = Settings::default_path()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|text| Settings::parse(&text).ok())
+                .unwrap_or_default()
+                .brightness;
+            let jpeg = frame::jpeg_frame(&image, info, rotation, brightness)?;
             let (w, h) = info.frame_size();
-            let jpeg = frame::jpeg_frame(&image, (w, h), rotation, info.max_frame_bytes())?;
             println!("sending {w}x{h} JPEG, {} KB", jpeg.len().div_ceil(1024));
             lcd.send_frame(&jpeg).map_err(lcd_err)?;
             if !once {
@@ -422,6 +431,11 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
                 .ok_or("--rotate takes 0, 90, 180 or 270")?,
             once,
         },
+        "region" => Action::Region(
+            operand()
+                .ok_or("region needs a name, such as lm_v1")?
+                .to_string(),
+        ),
         "brightness" => Action::Backlight(percent(&operand().ok_or("brightness needs a level")?)?),
         "off" => Action::Off,
         "on" => Action::Backlight(level.unwrap_or(100)),

@@ -148,7 +148,9 @@ fn frames_arrive_in_order_at_the_configured_rate_and_loop_seamlessly() {
     assert_eq!(clock.monotonic(), Duration::from_secs(3), "no drift");
     let frames = sent_frames(&lcd.into_transport());
     assert_eq!(frames.len(), 30, "one frame per 100 ms");
-    let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+    // At the default brightness the panel gets 80% of each colour, the
+    // Vendor App's brightness ratio (issue #16).
+    let colors = [[204, 0, 0], [0, 204, 0], [0, 0, 204]];
     for (n, jpeg) in frames.iter().enumerate() {
         assert!(
             near(corner(jpeg), colors[n % 3]),
@@ -188,7 +190,7 @@ fn a_cached_video_theme_plays_from_a_cache_built_once() {
     let backdrop = load_backdrop(
         theme,
         &library,
-        lcd.info().frame_size(),
+        lcd.info().canvas_size(),
         max,
         &options(&scratch, 10),
     )
@@ -403,6 +405,34 @@ fn a_background_hanging_off_the_frame_keeps_only_its_visible_part() {
     cache.read(0, &mut jpeg).unwrap();
     let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
     assert_eq!((image.width(), image.height()), SIZE);
+}
+
+#[test]
+fn a_video_themes_crop_window_fills_the_frame_like_a_pictures() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let themes = library.themes().unwrap();
+    let mut theme = find(&themes, "1780640224000_ONCE").unwrap().clone();
+    // The middle half of the video's width, all of its height: scaled so
+    // that half fills the frame, the video is twice the frame's width and
+    // starts a quarter of it to the left (issue #16, PR #17 review).
+    theme.background.placement = aioscreen_theme::Placement {
+        x: 25.0,
+        y: 0.0,
+        width: 50.0,
+        height: 100.0,
+    };
+    load_backdrop(&theme, &library, SIZE, LIMIT, &options(&scratch, 10)).unwrap();
+    let built: Vec<String> = fs::read_dir(scratch.path("cache"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        built
+            .iter()
+            .any(|name| name.contains("-at-600.0.2400.540-")),
+        "{built:?}"
+    );
 }
 
 /// Sets a file's or a folder's modified time.

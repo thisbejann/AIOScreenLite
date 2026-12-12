@@ -20,7 +20,7 @@ fn player<S: SensorSource>(
 ) -> Player<aioscreen_lcd::fake::FakeTransport, S, FakeClock> {
     let theme = theme(label);
     let lcd = connected_lcd();
-    let backdrop = load_scene(&theme, &library(), lcd.info().frame_size()).unwrap();
+    let backdrop = load_scene(&theme, &library(), lcd.info().canvas_size()).unwrap();
     Player::new(lcd, renderer(&theme), Box::new(backdrop), sensors, clock())
 }
 
@@ -33,20 +33,31 @@ fn run_for(
         .unwrap();
 }
 
+/// Issue #16: the real LCD goes dark on keep-alives alone, so an unchanged
+/// picture is sent again, after Live Mode, every tick. It is encoded once.
 #[test]
-fn a_static_theme_sends_one_frame_then_only_keep_alives() {
+fn a_static_theme_encodes_one_frame_and_resends_it_each_second() {
     let mut player = player("Space", NoSensors);
     run_for(&mut player, 600);
     let (lcd, _) = player.into_parts();
     let sent = sent(&lcd.into_transport());
-    assert_eq!(frames(&sent), 1, "ten idle minutes cost one frame");
-    // The backlight level once, entering Live Mode, then a keep-alive for each
-    // of the remaining 599 seconds.
+    assert_eq!(
+        distinct_frames(&sent),
+        1,
+        "ten idle minutes cost one encode"
+    );
+    // The backlight level once, entering Live Mode and the frame, then Live
+    // Mode and the same frame again for each of the remaining 599 seconds.
     assert!(matches!(sent[0], Sent::Command(_)), "{:?}", sent[0]);
     assert_eq!(sent[1], Sent::Live);
-    assert!(matches!(sent[2], Sent::Frame(_)));
-    assert!(sent[3..].iter().all(|s| *s == Sent::Live));
-    assert_eq!(sent.len(), 3 + 599);
+    let Sent::Frame(first) = &sent[2] else {
+        panic!("{:?}", sent[2]);
+    };
+    for pair in sent[3..].chunks(2) {
+        assert_eq!(pair[0], Sent::Live);
+        assert_eq!(pair[1], Sent::Frame(first.clone()));
+    }
+    assert_eq!(sent.len(), 3 + 599 * 2);
 }
 
 #[test]
@@ -57,7 +68,7 @@ fn a_clock_widget_sends_a_new_frame_only_when_its_text_changes() {
     run_for(&mut player, 120);
     let (lcd, _) = player.into_parts();
     let sent = sent(&lcd.into_transport());
-    assert_eq!(frames(&sent), 3);
+    assert_eq!(distinct_frames(&sent), 3);
 }
 
 #[test]
@@ -76,7 +87,11 @@ fn the_first_frame_is_sent_at_once_and_it_is_a_valid_lcd_frame() {
         jpeg.len()
     );
     let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).unwrap();
-    assert_eq!((image.width(), image.height()), (1200, 540));
+    assert_eq!(
+        (image.width(), image.height()),
+        (540, 1200),
+        "portrait on the wire (issue #16)"
+    );
 }
 
 /// Reads 40 degrees, then 41 from the third read on.
@@ -102,7 +117,11 @@ fn a_changed_sensor_reading_sends_a_new_frame() {
     run_for(&mut player, 5);
     let (lcd, _) = player.into_parts();
     let sent = sent(&lcd.into_transport());
-    assert_eq!(frames(&sent), 2, "40 on start, 41 once it warmed up");
+    assert_eq!(
+        distinct_frames(&sent),
+        2,
+        "40 on start, 41 once it warmed up"
+    );
 }
 
 #[test]

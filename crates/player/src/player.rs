@@ -63,6 +63,9 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     clock: C,
     start: Duration,
     shown: Option<(u64, Vec<String>)>,
+    /// The JPEG last sent. The 6.67" LCD goes dark on keep-alives alone, so
+    /// an unchanged frame is sent again each tick (issue #16).
+    last_jpeg: Option<Vec<u8>>,
     /// Widget texts and when they were read; sensors are sampled about once
     /// a second however fast the Background changes.
     texts: Option<(Duration, Vec<String>)>,
@@ -111,6 +114,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             clock,
             start,
             shown: None,
+            last_jpeg: None,
             texts: None,
             quality: 95,
             tap: None,
@@ -261,6 +265,8 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 if changed && self.mode != PlaybackState::LcdOff {
                     // A failure here is a lost LCD; reacquiring sets the level.
                     let _ = self.with_lcd(|lcd| lcd.set_backlight(brightness));
+                    // Brightness is also in the pixels: redraw the frame.
+                    self.shown = None;
                 }
                 self.configure_signals();
                 if let Some(diag) = &self.diag {
@@ -481,13 +487,28 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 diag.idle(self.mode, &self.reason);
             }
         } else if self.shown.as_ref() == Some(&wanted) {
-            if self.with_lcd(Lcd::keep_alive)?.is_some() {
+            let resent = match self.last_jpeg.as_deref() {
+                Some(jpeg) => {
+                    // Live Mode, then the frame, as `aioscreen show` does.
+                    let jpeg = jpeg.to_vec();
+                    self.with_lcd(|lcd| {
+                        lcd.keep_alive()?;
+                        lcd.send_frame(&jpeg)
+                    })?
+                }
+                None => self.with_lcd(Lcd::keep_alive)?,
+            };
+            if resent.is_some() {
                 if let Some(diag) = &self.diag {
                     diag.kept_alive(self.mode, &self.reason);
                 }
             }
         } else {
             let image = self.renderer.draw(picture, &wanted.1);
+            let image = match self.lcd.as_ref() {
+                Some(lcd) => crate::to_panel(image, lcd.info(), self.settings.brightness),
+                None => image,
+            };
             let max = self.lcd.as_ref().map_or(0, |l| l.info().max_frame_bytes());
             let (jpeg, quality) = encode_jpeg_from(&image, max, self.quality.saturating_add(5))?;
             self.quality = quality;
@@ -500,6 +521,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                     diag.frame_sent(self.mode, &self.reason, &wanted.1);
                 }
                 self.shown = Some(wanted);
+                self.last_jpeg = Some(jpeg);
             }
         }
         // Only a Playing Background moves; otherwise just the widgets tick.

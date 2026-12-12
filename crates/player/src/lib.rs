@@ -16,6 +16,7 @@ mod error;
 pub mod fake;
 mod fonts;
 pub mod frame_cache;
+mod panel;
 mod player;
 mod policy;
 mod render;
@@ -42,6 +43,7 @@ pub use frame_cache::{
     default_cache_root, find_ffmpeg, CacheRequest, FrameCache, FrameCacheStore, FrameCacheWriter,
     DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
+pub use panel::to_panel;
 pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, program_key, Debounce, Decision, PcState};
 pub use render::{widget_text, Renderer};

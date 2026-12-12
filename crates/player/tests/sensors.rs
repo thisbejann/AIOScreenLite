@@ -129,7 +129,7 @@ fn clock() -> FakeClock {
 fn player(sensors: impl SensorSource) -> Player<FakeTransport, impl SensorSource, FakeClock> {
     let theme = theme("WatchingUniverse");
     let lcd = connected_lcd();
-    let backdrop = load_scene(&theme, &library(), lcd.info().frame_size()).unwrap();
+    let backdrop = load_scene(&theme, &library(), lcd.info().canvas_size()).unwrap();
     Player::new(lcd, renderer(&theme), Box::new(backdrop), sensors, clock())
 }
 
@@ -154,7 +154,7 @@ fn sensor_values_reach_frames_about_once_a_second() {
     run_for(&mut player, 5);
     let (lcd, _) = player.into_parts();
     let sent = sent(&lcd.into_transport());
-    assert_eq!(frames(&sent), 3, "{sent:?}");
+    assert_eq!(distinct_frames(&sent), 3, "{sent:?}");
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn missing_sensors_render_dashes_and_nothing_crashes() {
     let mut player = player(sensors);
     run_for(&mut player, 3);
     let (lcd, _) = player.into_parts();
-    assert_eq!(frames(&sent(&lcd.into_transport())), 1);
+    assert_eq!(distinct_frames(&sent(&lcd.into_transport())), 1);
 }
 
 #[test]

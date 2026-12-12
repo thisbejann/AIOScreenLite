@@ -247,7 +247,9 @@ fn diag_and_frame_tap_describe_a_static_theme() {
     assert_eq!(tapped.len(), 1, "{tapped:?}");
     assert!(tapped[0].ends_with("_playing.jpg"), "{}", tapped[0]);
     let frame = image::open(player.tap.join(&tapped[0])).expect("the tapped frame is a JPEG");
-    assert_eq!((frame.width(), frame.height()), (1200, 540));
+    // The panel is portrait, mounted at 90 degrees: 1200×540 content goes
+    // out turned into 540×1200 frames (issue #16).
+    assert_eq!((frame.width(), frame.height()), (540, 1200));
 }
 
 #[test]

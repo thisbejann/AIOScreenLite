@@ -103,21 +103,38 @@ impl DeviceInfo {
     }
 
     /// Size of the content as the user sees it, before any Live Mode scaling.
+    /// A panel mounted at 90 or 270 degrees shows landscape content (the
+    /// Vendor App's 2400×1080 Themes), whichever way round the LCD reports
+    /// its own width and height.
     pub fn content_size(&self) -> (u32, u32) {
+        let (long, short) = (self.width.max(self.height), self.width.min(self.height));
         match self.angle {
-            90 | 270 => (self.height, self.width),
+            90 | 270 => (long, short),
             _ => (self.width, self.height),
         }
     }
 
-    /// Size of a Live Mode frame. The Vendor App streams 6.67" panels at half
-    /// scale (`DEVICE_CONFIG.SIZE_667.rate`), so 2400×1080 becomes 1200×540.
-    pub fn frame_size(&self) -> (u32, u32) {
+    /// Size the content is drawn at for Live Mode, as the user sees it. The
+    /// Vendor App streams 6.67" panels at half scale
+    /// (`DEVICE_CONFIG.SIZE_667.rate`), so 2400×1080 is drawn at 1200×540.
+    pub fn canvas_size(&self) -> (u32, u32) {
         let (w, h) = self.content_size();
         if self.is_667() {
             (w / 2, h / 2)
         } else {
             (w, h)
+        }
+    }
+
+    /// Size of a Live Mode frame on the wire: the canvas turned by the
+    /// panel's mounting `angle`. The 6.67" panel is a portrait panel mounted
+    /// at 90 degrees, so it takes 540×1200 frames of 1200×540 content
+    /// turned a quarter clockwise (checked on the real LCD, issue #16).
+    pub fn frame_size(&self) -> (u32, u32) {
+        let (w, h) = self.canvas_size();
+        match self.angle {
+            90 | 270 => (h, w),
+            _ => (w, h),
         }
     }
 
@@ -171,8 +188,7 @@ impl<T: Transport> Lcd<T> {
         transport.write_all(&protocol::CLEAR)?;
         transport.pause(SETTLE_AFTER_CLEAR);
         transport.write_all(&protocol::encode_command(Command::GetDeviceInfo, &[]))?;
-        let reply = read_reply(&mut transport)?;
-        let info = DeviceInfo::parse(&reply.payload)?;
+        let info = read_reply(&mut transport, |reply| DeviceInfo::parse(&reply.payload))?;
         Ok(Self {
             transport,
             info,
@@ -189,6 +205,12 @@ impl<T: Transport> Lcd<T> {
     pub fn set_backlight(&mut self, level: u8) -> Result<(), LcdError> {
         let level = level.min(100);
         self.send(Command::SetBacklight, &[level])
+    }
+
+    /// Sets the display region (mask) the content is drawn for, such as the
+    /// Vendor App's `lm_v1` for the 6.67" LCD.
+    pub fn set_region(&mut self, region: &str) -> Result<(), LcdError> {
+        self.send(Command::SetRegion, region.as_bytes())
     }
 
     /// Sends one JPEG in Live Mode, entering Live Mode first if needed.
@@ -245,7 +267,14 @@ impl<T: Transport> Lcd<T> {
     }
 }
 
-fn read_reply<T: Transport>(transport: &mut T) -> Result<protocol::Reply, LcdError> {
+/// Reads replies until `accept` takes one. Replies it rejects, such as
+/// answers an earlier session left in the LCD's output, are skipped; if none
+/// is accepted before the LCD goes quiet, the last rejection is returned.
+fn read_reply<T: Transport, R>(
+    transport: &mut T,
+    accept: impl Fn(&protocol::Reply) -> Result<R, LcdError>,
+) -> Result<R, LcdError> {
+    let mut rejected = None;
     let mut received = Vec::new();
     let mut chunk = [0u8; 1024];
     let mut idle = 0;
@@ -254,15 +283,19 @@ fn read_reply<T: Transport>(transport: &mut T) -> Result<protocol::Reply, LcdErr
             Ok(0) => idle += 1,
             Ok(n) => {
                 received.extend_from_slice(&chunk[..n]);
-                if let Some(reply) = protocol::scan_reply(&received) {
-                    return Ok(reply);
+                while let Some((reply, end)) = protocol::scan_reply_at(&received) {
+                    match accept(&reply) {
+                        Ok(value) => return Ok(value),
+                        Err(err) => rejected = Some(err),
+                    }
+                    received.drain(..end);
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::TimedOut => idle += 1,
             Err(err) => return Err(err.into()),
         }
         if idle >= REPLY_IDLE_READS {
-            return Err(LcdError::NoReply);
+            return Err(rejected.unwrap_or(LcdError::NoReply));
         }
     }
 }

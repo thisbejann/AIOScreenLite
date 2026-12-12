@@ -23,6 +23,9 @@ pub enum Command {
     Live = 0x11,
     /// LCD Off, payload `[0, 0]`. Vendor App name: `setMotionBeforeOffScreen`.
     LcdOff = 0x14,
+    /// Tells the LCD which display region (mask) the content is drawn for,
+    /// as UTF-8, such as `lm_v1` (`getActions().setRegion`).
+    SetRegion = 0x20,
 }
 
 /// 16-bit sum of all bytes, as the LCD checks it.
@@ -68,6 +71,11 @@ pub struct Reply {
 /// Finds the first complete reply in `buf`, skipping noise and any `55 AA`
 /// whose length field is impossible. `None` means more bytes are needed.
 pub fn scan_reply(buf: &[u8]) -> Option<Reply> {
+    scan_reply_at(buf).map(|(reply, _)| reply)
+}
+
+/// Like [`scan_reply`], also giving the index just past the reply.
+pub fn scan_reply_at(buf: &[u8]) -> Option<(Reply, usize)> {
     let mut from = 0;
     while let Some(offset) = buf[from..].windows(2).position(|w| w == MAGIC) {
         let packet = &buf[from + offset..];
@@ -76,9 +84,12 @@ pub fn scan_reply(buf: &[u8]) -> Option<Reply> {
         }
         let len = usize::from(u16::from_le_bytes([packet[2], packet[3]]));
         if len >= 7 {
-            return (packet.len() >= len).then(|| Reply {
-                command: packet[4],
-                payload: packet[5..len - 2].to_vec(),
+            return (packet.len() >= len).then(|| {
+                let reply = Reply {
+                    command: packet[4],
+                    payload: packet[5..len - 2].to_vec(),
+                };
+                (reply, from + offset + len)
             });
         }
         from += offset + 2;
