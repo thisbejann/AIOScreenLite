@@ -96,3 +96,74 @@ fn a_quick_second_click_resumes_instead_of_pausing_twice() {
     assert!(!status.reason.starts_with("tray"), "{status:?}");
     engine.quit();
 }
+
+/// A stand-in ffmpeg that takes seconds and makes nothing, as a long video's
+/// first Frame Cache build does (then fails, which leaves the old Scene).
+fn slow_ffmpeg(dir: &Path) -> PathBuf {
+    let bat = dir.join("slow-ffmpeg.bat");
+    std::fs::write(&bat, "@ping -n 5 127.0.0.1 >nul\r\n@exit /b 1\r\n").unwrap();
+    bat
+}
+
+/// The fixture Themes, plus a made-up file for the video Theme's Background
+/// (only hashed: the stand-in ffmpeg never reads it).
+fn video_library(dir: &Path) -> Library {
+    let root = dir.join("library");
+    for sub in ["themes", "media/image"] {
+        let from = fixtures().join("library").join(sub);
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), root.join(sub).join(entry.file_name())).unwrap();
+        }
+    }
+    let video = root.join("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+    std::fs::write(video, b"not really a video").unwrap();
+    Library::new(root)
+}
+
+#[test]
+fn the_player_answers_while_a_frame_cache_builds() {
+    let dir = scratch("building");
+    let settings = dir.join("settings.toml");
+    std::fs::write(&settings, KEEP_ALL).unwrap();
+    let options = Options {
+        library: video_library(&dir),
+        settings_path: settings.clone(),
+        cache_root: dir.join("cache"),
+        ffmpeg: Some(slow_ffmpeg(&dir)),
+        tap: None,
+        diag_pipe: None,
+        test_signals: false,
+    };
+    let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
+    wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    // Pick the video Theme: its Frame Cache takes the stand-in seconds.
+    let video = KEEP_ALL.replace("1796304118000_77aM", "1780640224000_ONCE");
+    std::fs::write(&settings, video).unwrap();
+    engine.send(aioscreenlite::engine::Command::SettingsSaved);
+    let building = wait_for(&engine, Duration::from_secs(3), |s| {
+        s.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Preparing"))
+    });
+    assert!(building.note.is_some(), "{building:?}");
+    // Mid-build, the tray's Pause still reaches the LCD at once.
+    std::thread::sleep(Duration::from_millis(300));
+    engine.toggle_hold();
+    let paused = wait_for(&engine, Duration::from_millis(800), |s| {
+        s.state == Some(PlaybackState::Paused)
+    });
+    assert_eq!(paused.state, Some(PlaybackState::Paused), "{paused:?}");
+    // And Quit turns the LCD off without waiting for the build.
+    let began = Instant::now();
+    engine.quit();
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "quit took {:?}",
+        began.elapsed()
+    );
+}

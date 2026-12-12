@@ -13,6 +13,25 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// The slow part of [`Scene::open`]: building the Frame Cache a video
+    /// Background needs. It runs on any thread, so the player keeps playing
+    /// (and following Triggers) meanwhile; `open` then finds the cache built.
+    pub fn prepare(
+        theme: &Theme,
+        library: &Library,
+        info: &DeviceInfo,
+        video: &VideoOptions,
+    ) -> Result<(), PlayerError> {
+        load_backdrop(
+            theme,
+            library,
+            info.frame_size(),
+            info.max_frame_bytes(),
+            video,
+        )
+        .map(drop)
+    }
+
     /// Loads `theme` for the LCD that `info` describes. A video Background
     /// builds its Frame Cache first if it has none.
     pub fn open(

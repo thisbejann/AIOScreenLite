@@ -139,3 +139,22 @@ fn status_code_reply_is_reported() {
         "unreadable reply from the LCD: LCD reported: out of memory"
     );
 }
+
+#[test]
+fn a_frame_after_a_long_silence_enters_live_mode_again() {
+    use aioscreen_lcd::fake::Event;
+    let mut lcd = connected("4.0");
+    lcd.send_frame(&JPEG).unwrap();
+    lcd.send_frame(&JPEG).unwrap();
+    // Nothing written for longer than Live Mode lasts (a stalled player).
+    std::thread::sleep(aioscreen_lcd::LIVE_LAPSES_AFTER + std::time::Duration::from_millis(200));
+    lcd.send_frame(&JPEG).unwrap();
+    let live = encode_command(Command::Live, &[]);
+    let lives = lcd
+        .into_transport()
+        .events
+        .iter()
+        .filter(|e| matches!(e, Event::Write(bytes) if *bytes == live))
+        .count();
+    assert_eq!(lives, 2, "entered once, and again after the silence");
+}

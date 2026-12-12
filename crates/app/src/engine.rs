@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aioscreen_lcd::{Lcd, LcdError, Transport};
+use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings, SettingsFile,
@@ -19,7 +19,8 @@ use aioscreen_theme::{Library, MediaKind, Theme};
 /// What the tray asks of the player.
 #[derive(Debug)]
 pub enum Command {
-    /// The tray's Pause (true) and Resume (false).
+    /// The tray's Pause (true) and Resume (false). The wanted state lives in
+    /// [`Status::held`], which the player follows each turn; this wakes it.
     Hold(bool),
     /// The settings file was just saved: read it now.
     SettingsSaved,
@@ -185,6 +186,49 @@ fn chosen<'a>(themes: &'a [Theme], settings: &Settings) -> Option<&'a Theme> {
         .or_else(|| themes.first())
 }
 
+fn video_options(options: &Options, settings: &Settings) -> VideoOptions {
+    VideoOptions {
+        ffmpeg: options.ffmpeg.clone(),
+        cache_root: options.cache_root.clone(),
+        cache_limit_bytes: settings.cache_limit_bytes(),
+        fps: settings.fps,
+    }
+}
+
+fn is_video(theme: &Theme) -> bool {
+    theme.background.media.as_ref().map(|m| m.kind) == Some(MediaKind::Video)
+}
+
+/// Builds `theme`'s Frame Cache, if it needs one, on a thread of its own:
+/// a video of minutes takes ffmpeg a while, and the player must keep
+/// sending keep-alives, following Triggers and answering Quit meanwhile.
+/// `waker` cuts the player's wait short when the build is done.
+fn start_build(
+    theme: &Theme,
+    library: &Library,
+    info: &DeviceInfo,
+    video: VideoOptions,
+    waker: Option<aioscreen_player::Waker>,
+) -> JoinHandle<Result<(), String>> {
+    let (theme, library, info) = (theme.clone(), library.clone(), info.clone());
+    std::thread::Builder::new()
+        .name("frame-cache".into())
+        .spawn(move || {
+            let built = Scene::prepare(&theme, &library, &info, &video).map_err(|e| e.to_string());
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+            built
+        })
+        .expect("spawn the Frame Cache thread")
+}
+
+/// A Frame Cache being built for the Scene `wanted`.
+struct Build {
+    wanted: Loaded,
+    done: JoinHandle<Result<(), String>>,
+}
+
 /// What a loaded Scene was built from; a change in any of them reloads it.
 #[derive(Clone, PartialEq)]
 struct Loaded {
@@ -198,7 +242,7 @@ where
     T: Transport + 'static,
     F: Fn() -> Result<Lcd<T>, LcdError> + Send + Clone + 'static,
 {
-    let lcd = loop {
+    let mut lcd = loop {
         match connect() {
             Ok(lcd) => break lcd,
             Err(why) => {
@@ -243,19 +287,20 @@ where
     shared.update(|s| s.themes = entries);
 
     let mut fonts = FontBook::system();
-    let open = |theme: &Theme, settings: &Settings, fonts: &mut FontBook| {
-        let video = VideoOptions {
-            ffmpeg: options.ffmpeg.clone(),
-            cache_root: options.cache_root.clone(),
-            cache_limit_bytes: settings.cache_limit_bytes(),
-            fps: settings.fps,
-        };
-        if theme.background.media.as_ref().map(|m| m.kind) == Some(MediaKind::Video) {
+    let preparing = |theme: &Theme| {
+        if is_video(theme) {
             shared.note(Some(format!(
                 "Preparing \"{}\": its Frame Cache is built once per video.",
                 theme.label
             )));
         }
+    };
+    let failed = |theme: &Theme, why: &str| {
+        shared.note(Some(format!("\"{}\" would not load: {why}", theme.label)));
+    };
+    // After a build, so the Frame Cache is there and this is quick.
+    let open = |theme: &Theme, settings: &Settings, fonts: &mut FontBook| {
+        let video = video_options(&options, settings);
         let scene = Scene::open(theme, &options.library, &info, &video, fonts);
         let loaded = Loaded {
             theme: theme.id.clone(),
@@ -270,17 +315,41 @@ where
                     s.theme_label = theme.label.clone();
                 });
             }
-            Err(why) => shared.note(Some(format!("\"{}\" would not load: {why}", theme.label))),
+            Err(why) => failed(theme, &why.to_string()),
         }
         scene.map(|scene| (scene, loaded))
     };
 
     let settings = read_settings(&options.settings_path);
-    // A Theme that will not load leaves the next one to try.
-    let first = chosen(&themes, &settings)
-        .into_iter()
-        .chain(themes.iter())
-        .find_map(|theme| open(theme, &settings, &mut fonts).ok());
+    // A Theme that will not load leaves the next one to try. Its Frame Cache
+    // is built off this thread, so Quit is answered while it builds.
+    let mut first = None;
+    for theme in chosen(&themes, &settings).into_iter().chain(themes.iter()) {
+        preparing(theme);
+        let build = start_build(
+            theme,
+            &options.library,
+            &info,
+            video_options(&options, &settings),
+            None,
+        );
+        while !build.is_finished() {
+            if quit_within(&rx, Duration::from_millis(100)) {
+                let _ = lcd.lcd_off();
+                return;
+            }
+        }
+        match build.join() {
+            Ok(Ok(())) => {
+                if let Ok(opened) = open(theme, &settings, &mut fonts) {
+                    first = Some(opened);
+                    break;
+                }
+            }
+            Ok(Err(why)) => failed(theme, &why),
+            Err(_) => failed(theme, "building its Frame Cache failed"),
+        }
+    }
     let Some((scene, mut loaded)) = first else {
         while !quit_within(&rx, Duration::from_secs(3600)) {}
         return;
@@ -321,13 +390,18 @@ where
         player = player.with_diag(Arc::clone(hub));
     }
 
+    let mut building: Option<Build> = None;
     'run: loop {
         for command in rx.try_iter() {
             match command {
-                Command::Hold(on) => player.set_hold(on.then_some(TriggerAction::Pause)),
+                Command::Hold(_) => {}
                 Command::SettingsSaved => player.reload_settings_soon(),
                 Command::Quit => break 'run,
             }
+        }
+        let held = shared.status.lock().unwrap().held;
+        if held != player.hold().is_some() {
+            player.set_hold(held.then_some(TriggerAction::Pause));
         }
         // Published between the tick and the wait: the tray shows a change
         // as soon as the LCD does, not a wait (up to a second) later.
@@ -358,18 +432,53 @@ where
                 fps: settings.fps,
                 cache_limit_mb: settings.cache_limit_mb,
             };
-            if wanted != loaded {
-                // A failed load keeps the old Scene playing and is not retried
-                // until the settings change again.
-                if let Ok((scene, now)) = open(theme, &settings, &mut fonts) {
-                    player.set_scene(scene.renderer, scene.backdrop, Some(scene.loader));
-                    if let Some(hub) = &hub {
-                        hub.set_theme(&theme.label);
+            // The old Scene plays on while the new one's Frame Cache builds.
+            // A failed load keeps it and is not retried until the settings
+            // change again.
+            if wanted == loaded {
+                building = None;
+            } else if building.as_ref().is_some_and(|b| b.wanted == wanted) {
+                if building.as_ref().is_some_and(|b| b.done.is_finished()) {
+                    let build = building.take().expect("checked above");
+                    match build.done.join() {
+                        Ok(Ok(())) => {
+                            if let Ok((scene, now)) = open(theme, &settings, &mut fonts) {
+                                player.set_scene(
+                                    scene.renderer,
+                                    scene.backdrop,
+                                    Some(scene.loader),
+                                );
+                                if let Some(hub) = &hub {
+                                    hub.set_theme(&theme.label);
+                                }
+                                loaded = now;
+                            } else {
+                                loaded = wanted;
+                            }
+                        }
+                        Ok(Err(why)) => {
+                            failed(theme, &why);
+                            loaded = wanted;
+                        }
+                        Err(_) => {
+                            failed(theme, "building its Frame Cache failed");
+                            loaded = wanted;
+                        }
                     }
-                    loaded = now;
-                } else {
-                    loaded = wanted;
                 }
+            } else {
+                preparing(theme);
+                let waker = shared.waker.lock().unwrap().clone();
+                building = Some(Build {
+                    done: start_build(
+                        theme,
+                        &options.library,
+                        &info,
+                        video_options(&options, &settings),
+                        waker,
+                    ),
+                    wanted,
+                });
             }
         }
     }
