@@ -2,6 +2,7 @@
 //! frames, backlight. The protocol is written up in `docs/protocol.md`.
 
 pub mod fake;
+pub mod null;
 pub mod protocol;
 mod transport;
 

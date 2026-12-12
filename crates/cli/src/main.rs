@@ -1,12 +1,11 @@
 mod frame;
 mod interrupt;
-mod null;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use aioscreen_lcd::{Lcd, SerialTransport, Transport};
+use aioscreen_lcd::{null, Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
     default_cache_root, Clock, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player,

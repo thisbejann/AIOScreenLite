@@ -212,6 +212,12 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         }
     }
 
+    /// Reads the settings file on the next tick instead of within a second:
+    /// the settings window just saved it.
+    pub fn reload_settings_soon(&mut self) {
+        self.settings_checked = None;
+    }
+
     /// The settings in force: the file's last good save, or the defaults.
     pub fn settings(&self) -> &Settings {
         &self.settings

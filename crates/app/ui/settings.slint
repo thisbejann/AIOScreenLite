@@ -1,0 +1,499 @@
+// The settings window. One type scale (28 title, 14 body and section
+// headers, 12 captions), spacing on a 4 px grid, and the Fluent palette, so
+// it follows the system's light or dark mode.
+
+import { Button, ComboBox, Slider, SpinBox, ScrollView, Palette } from "std-widgets.slint";
+
+export struct ThemeCard {
+    id: string,
+    label: string,
+    preview: image,
+    has-preview: bool,
+    video: bool,
+}
+
+export struct TriggerRow {
+    label: string,
+    detail: string,
+    action: int,
+}
+
+export struct RuleRow {
+    program: string,
+    when: int,
+    action: int,
+}
+
+global Look {
+    out property <length> title: 28px;
+    out property <length> body: 14px;
+    out property <length> caption: 12px;
+    out property <color> secondary: Palette.foreground.transparentize(0.4);
+    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #ffffff0d : #ffffffb3;
+    out property <color> card-border: Palette.color-scheme == ColorScheme.dark ? #0000001a : #0000000f;
+    out property <color> base: Palette.color-scheme == ColorScheme.dark ? #202020 : #f3f3f3;
+    out property <color> hover: Palette.color-scheme == ColorScheme.dark ? #ffffff0f : #0000000a;
+    out property <color> critical: Palette.color-scheme == ColorScheme.dark ? #ff99a4 : #c42b1c;
+}
+
+component Caption inherits Text {
+    font-size: Look.caption;
+    color: Look.secondary;
+    wrap: word-wrap;
+}
+
+component SectionHeader inherits Text {
+    font-size: Look.body;
+    font-weight: 600;
+    accessible-role: text;
+}
+
+component PageTitle inherits Text {
+    font-size: Look.title;
+    font-weight: 600;
+}
+
+// A settings card: a label and its explanation on the left, the control on
+// the right.
+component SettingRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    background: Look.card;
+    border-color: Look.card-border;
+    border-width: 1px;
+    border-radius: 4px;
+    min-height: 64px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.label;
+                font-size: Look.body;
+                wrap: word-wrap;
+            }
+            if root.detail != "": Caption {
+                text: root.detail;
+            }
+        }
+        @children
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 36px;
+    border-radius: 4px;
+    background: root.selected ? Look.hover : touch.has-hover ? Look.hover.transparentize(0.4) : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: Palette.accent-background;
+        visible: root.selected;
+    }
+    Text {
+        x: 16px;
+        text: root.text;
+        font-size: Look.body;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component ThemeTile inherits Rectangle {
+    in property <ThemeCard> card;
+    in property <bool> selected;
+    callback chosen;
+    border-radius: 8px;
+    background: touch.has-hover ? Look.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.card.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.chosen(); }
+    VerticalLayout {
+        padding: 4px;
+        spacing: 8px;
+        Rectangle {
+            height: self.width * 1080 / 2400;
+            border-radius: 4px;
+            clip: true;
+            background: Palette.alternate-background;
+            border-width: root.selected ? 2px : 1px;
+            border-color: root.selected ? Palette.accent-background : Look.card-border;
+            Image {
+                source: root.card.preview;
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+                visible: root.card.has-preview;
+            }
+            if !root.card.has-preview: Caption {
+                text: "No preview";
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            // The accent outline is drawn over the picture.
+            Rectangle {
+                border-radius: 4px;
+                border-width: root.selected ? 2px : 0px;
+                border-color: Palette.accent-background;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.card.label;
+                font-size: Look.body;
+                font-weight: root.selected ? 600 : 400;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Caption {
+                text: root.selected ? "In use" : root.card.video ? "Video" : "Picture";
+                color: root.selected ? Palette.accent-background : Look.secondary;
+                horizontal-stretch: 0;
+            }
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "AIOScreenLite settings";
+    preferred-width: 920px;
+    preferred-height: 640px;
+    min-width: 720px;
+    min-height: 480px;
+    background: Look.base;
+    default-font-size: Look.body;
+
+    // 0 follows the system, 1 light, 2 dark (for screenshots).
+    in property <int> scheme;
+    in-out property <int> page;
+    in property <string> status;
+    in property <string> problem;
+    in property <[ThemeCard]> themes;
+    in property <string> theme-id;
+    in property <[TriggerRow]> triggers;
+    in property <[RuleRow]> rules;
+    in property <[string]> programs;
+    in-out property <string> new-program;
+    in-out property <int> new-when;
+    in-out property <int> new-action: 1;
+    in-out property <int> brightness: 100;
+    in-out property <int> fps: 30;
+    in-out property <int> debounce-ms: 500;
+    in-out property <int> cache-mb: 2048;
+    in property <string> settings-path;
+
+    callback choose-theme(string);
+    callback set-trigger(int, int);
+    callback set-rule(int, int, int);
+    callback remove-rule(int);
+    callback pick-program(int);
+    callback browse-program();
+    callback add-rule();
+    callback refresh-programs();
+    callback set-brightness(int);
+    callback set-fps(int);
+    callback set-debounce(int);
+    callback set-cache(int);
+    callback open-settings-folder();
+
+    property <[string]> actions: ["Keep running", "Pause", "Stop", "LCD Off"];
+    property <[string]> whens: ["While running", "While focused"];
+    property <[string]> pages: ["Theme", "Triggers", "App Rules", "General"];
+
+    changed scheme => {
+        if root.scheme == 1 { Palette.color-scheme = ColorScheme.light; }
+        if root.scheme == 2 { Palette.color-scheme = ColorScheme.dark; }
+    }
+
+    HorizontalLayout {
+        // Navigation
+        VerticalLayout {
+            width: 240px;
+            padding: 16px;
+            padding-top: 24px;
+            spacing: 4px;
+            VerticalLayout {
+                padding-left: 16px;
+                padding-bottom: 16px;
+                spacing: 4px;
+                Text {
+                    text: "AIOScreenLite";
+                    font-size: Look.body;
+                    font-weight: 600;
+                }
+                Caption {
+                    text: root.status;
+                    accessible-label: "Status";
+                    accessible-value: root.status;
+                }
+            }
+            for name[i] in root.pages: NavItem {
+                text: name;
+                selected: root.page == i;
+                clicked => { root.page = i; }
+            }
+            Rectangle { }
+        }
+
+        // Page
+        ScrollView {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 24px;
+                padding-bottom: 32px;
+                spacing: 4px;
+                alignment: start;
+
+                PageTitle {
+                    text: root.pages[root.page];
+                }
+                if root.problem != "": Text {
+                    text: root.problem;
+                    color: Look.critical;
+                    wrap: word-wrap;
+                    font-size: Look.caption;
+                }
+
+                // Theme
+                if root.page == 0: VerticalLayout {
+                    spacing: 16px;
+                    padding-top: 8px;
+                    Caption {
+                        text: "What the LCD shows. Only the Vendor App's Themes that fit the LCD are listed; make new ones there.";
+                    }
+                    gallery := Rectangle {
+                        property <length> gap: 16px;
+                        property <int> columns: max(1, floor((self.width + self.gap) / (240px + self.gap)));
+                        property <length> tile-width: (self.width - (self.columns - 1) * self.gap) / self.columns;
+                        property <length> tile-height: self.tile-width * 1080 / 2400 + 40px;
+                        height: ceil(root.themes.length / self.columns) * (self.tile-height + self.gap);
+                        for card[i] in root.themes: ThemeTile {
+                            x: mod(i, gallery.columns) * (gallery.tile-width + gallery.gap);
+                            y: floor(i / gallery.columns) * (gallery.tile-height + gallery.gap);
+                            width: gallery.tile-width;
+                            height: gallery.tile-height;
+                            card: card;
+                            selected: card.id == root.theme-id;
+                            chosen => { root.choose-theme(card.id); }
+                        }
+                    }
+                }
+
+                // Triggers
+                if root.page == 1: VerticalLayout {
+                    spacing: 4px;
+                    padding-top: 8px;
+                    Caption {
+                        text: "What the LCD does while something else is going on. When several Triggers fire, the strongest Trigger Action wins: LCD Off, then Stop, then Pause.";
+                    }
+                    Rectangle { height: 12px; }
+                    SectionHeader { text: "Trigger Actions"; }
+                    Rectangle { height: 4px; }
+                    for row[i] in root.triggers: SettingRow {
+                        label: row.label;
+                        detail: row.detail;
+                        ComboBox {
+                            width: 180px;
+                            model: root.actions;
+                            current-index: row.action;
+                            accessible-label: row.label;
+                            selected => { root.set-trigger(i, self.current-index); }
+                        }
+                    }
+                    Rectangle { height: 24px; }
+                    SectionHeader { text: "Timing"; }
+                    Rectangle { height: 4px; }
+                    SettingRow {
+                        label: "Debounce";
+                        detail: "How long a change must hold, in milliseconds, before the LCD follows it. Alt-tabbing past a maximized window changes nothing.";
+                        SpinBox {
+                            width: 140px;
+                            minimum: 0;
+                            maximum: 10000;
+                            step-size: 100;
+                            value: root.debounce-ms;
+                            accessible-label: "Debounce";
+                            edited(v) => { root.set-debounce(v); }
+                        }
+                    }
+                }
+
+                // App Rules
+                if root.page == 2: VerticalLayout {
+                    spacing: 4px;
+                    padding-top: 8px;
+                    Caption {
+                        text: "An App Rule binds a Trigger Action to one program while it runs or has the focus. It takes precedence over every Trigger; when several match, the strongest wins.";
+                    }
+                    Rectangle { height: 12px; }
+                    SectionHeader { text: "Add an App Rule"; }
+                    Rectangle { height: 4px; }
+                    SettingRow {
+                        label: "Program";
+                        detail: root.new-program == "" ? "Pick a program with a window open, or browse to its .exe." : root.new-program;
+                        ComboBox {
+                            width: 220px;
+                            model: root.programs;
+                            current-index: -1;
+                            current-value: root.new-program == "" ? "Running programs" : root.new-program;
+                            accessible-label: "Running programs";
+                            selected => { root.pick-program(self.current-index); }
+                        }
+                        Button {
+                            text: "Browse…";
+                            accessible-label: "Browse";
+                            clicked => { root.browse-program(); }
+                        }
+                    }
+                    SettingRow {
+                        label: "When and what";
+                        detail: "While the program runs at all, or only while it has the focus.";
+                        ComboBox {
+                            width: 150px;
+                            model: root.whens;
+                            current-index <=> root.new-when;
+                            accessible-label: "New rule when";
+                        }
+                        ComboBox {
+                            width: 140px;
+                            model: root.actions;
+                            current-index <=> root.new-action;
+                            accessible-label: "New rule action";
+                        }
+                        Button {
+                            text: "Add rule";
+                            primary: true;
+                            enabled: root.new-program != "";
+                            clicked => { root.add-rule(); }
+                        }
+                    }
+                    Rectangle { height: 24px; }
+                    SectionHeader { text: root.rules.length == 0 ? "Rules" : "Rules (" + root.rules.length + ")"; }
+                    Rectangle { height: 4px; }
+                    if root.rules.length == 0: Caption {
+                        text: "No App Rules yet.";
+                    }
+                    for rule[i] in root.rules: SettingRow {
+                        label: rule.program;
+                        ComboBox {
+                            width: 150px;
+                            model: root.whens;
+                            current-index: rule.when;
+                            accessible-label: rule.program + " when";
+                            selected => { root.set-rule(i, self.current-index, rule.action); }
+                        }
+                        ComboBox {
+                            width: 140px;
+                            model: root.actions;
+                            current-index: rule.action;
+                            accessible-label: rule.program + " action";
+                            selected => { root.set-rule(i, rule.when, self.current-index); }
+                        }
+                        Button {
+                            text: "Remove";
+                            accessible-label: "Remove " + rule.program;
+                            clicked => { root.remove-rule(i); }
+                        }
+                    }
+                }
+
+                // General
+                if root.page == 3: VerticalLayout {
+                    spacing: 4px;
+                    padding-top: 8px;
+                    Caption {
+                        text: "Changes apply as you make them.";
+                    }
+                    Rectangle { height: 12px; }
+                    SectionHeader { text: "LCD"; }
+                    Rectangle { height: 4px; }
+                    SettingRow {
+                        label: "Brightness";
+                        detail: "The backlight level.";
+                        Slider {
+                            width: 200px;
+                            minimum: 0;
+                            maximum: 100;
+                            step: 5;
+                            value: root.brightness;
+                            accessible-label: "Brightness";
+                            changed(v) => { root.brightness = round(v); }
+                            released(v) => { root.set-brightness(round(v)); }
+                        }
+                        Text {
+                            width: 40px;
+                            text: root.brightness + " %";
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle { height: 24px; }
+                    SectionHeader { text: "Video"; }
+                    Rectangle { height: 4px; }
+                    SettingRow {
+                        label: "Frame rate";
+                        detail: "Frames per second for video Backgrounds, up to 60. Still pictures are unaffected.";
+                        SpinBox {
+                            width: 140px;
+                            minimum: 1;
+                            maximum: 60;
+                            value: root.fps;
+                            accessible-label: "Frame rate";
+                            edited(v) => { root.set-fps(v); }
+                        }
+                    }
+                    SettingRow {
+                        label: "Frame Cache size";
+                        detail: "Megabytes of ready-made video frames to keep. The least recently used go first.";
+                        SpinBox {
+                            width: 140px;
+                            minimum: 256;
+                            maximum: 65536;
+                            step-size: 256;
+                            value: root.cache-mb;
+                            accessible-label: "Frame Cache size";
+                            edited(v) => { root.set-cache(v); }
+                        }
+                    }
+                    Rectangle { height: 24px; }
+                    SectionHeader { text: "Settings file"; }
+                    Rectangle { height: 4px; }
+                    SettingRow {
+                        label: root.settings-path;
+                        detail: "A TOML file you can also edit by hand; a save applies at once.";
+                        Button {
+                            text: "Open folder";
+                            clicked => { root.open-settings-folder(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "aioscreenlite"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Tray app and settings window for the AIO cooler LCD"
+
+[lib]
+name = "aioscreenlite"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aioscreenlite"
+path = "src/main.rs"
+
+[dependencies]
+aioscreen-lcd = { path = "../lcd" }
+aioscreen-player = { path = "../player" }
+aioscreen-theme = { path = "../theme" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "accessibility"] }
+tray-icon = "0.28"
+rfd = { version = "0.18", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Security"] }
+
+[build-dependencies]
+slint-build = "1.19"
