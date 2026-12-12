@@ -599,6 +599,7 @@ fn fill(ui: &SettingsWindow, model: &SettingsModel) {
     });
     sync(ui.get_rules(), rule_rows(model), |m| ui.set_rules(m));
     ui.set_brightness(i32::from(s.brightness));
+    ui.set_hide_camera_hole(s.hide_camera_hole);
     ui.set_fps(s.fps as i32);
     ui.set_debounce_ms(s.debounce_ms.min(10_000) as i32);
     ui.set_cache_mb(s.cache_limit_mb.min(65_536) as i32);
@@ -740,6 +741,7 @@ fn wire(ui: &SettingsWindow) {
         }
     });
     ui.on_set_brightness(|v| edit_window(|w| w.model.set_brightness(v.clamp(0, 100) as u8)));
+    ui.on_set_hide_camera_hole(|hide| edit_window(|w| w.model.set_hide_camera_hole(hide)));
     ui.on_set_fps(|v| edit_window(|w| w.model.set_fps(v.max(1) as u32)));
     ui.on_set_debounce(|v| edit_window(|w| w.model.set_debounce_ms(v.max(0) as u64)));
     ui.on_set_cache(|v| edit_window(|w| w.model.set_cache_limit_mb(v.max(0) as u64)));

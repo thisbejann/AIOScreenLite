@@ -109,9 +109,12 @@ fn options(scratch: &Scratch, fps: u32) -> VideoOptions {
     }
 }
 
-fn corner(jpeg: &[u8]) -> [u8; 3] {
-    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).unwrap();
-    image.to_rgb8().get_pixel(3, 3).0
+/// The colour at the frame's centre, clear of the camera-hole margin.
+fn centre(jpeg: &[u8]) -> [u8; 3] {
+    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .unwrap()
+        .to_rgb8();
+    image.get_pixel(image.width() / 2, image.height() / 2).0
 }
 
 fn near(actual: [u8; 3], expected: [u8; 3]) -> bool {
@@ -153,9 +156,9 @@ fn frames_arrive_in_order_at_the_configured_rate_and_loop_seamlessly() {
     let colors = [[204, 0, 0], [0, 204, 0], [0, 0, 204]];
     for (n, jpeg) in frames.iter().enumerate() {
         assert!(
-            near(corner(jpeg), colors[n % 3]),
+            near(centre(jpeg), colors[n % 3]),
             "frame {n} is out of order: {:?}",
-            corner(jpeg)
+            centre(jpeg)
         );
     }
 }
