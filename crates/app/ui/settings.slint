@@ -64,7 +64,8 @@ component SettingRow inherits Rectangle {
     border-color: Look.card-border;
     border-width: 1px;
     border-radius: 4px;
-    min-height: 64px;
+    // No min-height here: one set on the card replaces the height its layout
+    // needs, and a caption that wraps to two lines spills out of the card.
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -72,6 +73,7 @@ component SettingRow inherits Rectangle {
         padding-bottom: 12px;
         spacing: 16px;
         VerticalLayout {
+            min-height: 40px;
             alignment: center;
             spacing: 4px;
             horizontal-stretch: 1;
