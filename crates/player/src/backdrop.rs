@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use aioscreen_theme::{Library, MediaKind, Placement, Theme};
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, RgbImage};
+use image::RgbImage;
 
 use crate::PlayerError;
 
@@ -118,12 +118,7 @@ fn cover(image: RgbImage, (width, height): (u32, u32)) -> RgbImage {
     let scaled = if (scaled_w, scaled_h) == image.dimensions() {
         image
     } else {
-        imageops::resize(
-            &DynamicImage::ImageRgb8(image).to_rgb8(),
-            scaled_w,
-            scaled_h,
-            FilterType::Triangle,
-        )
+        imageops::resize(&image, scaled_w, scaled_h, FilterType::Triangle)
     };
     let x = (scaled_w - width) / 2;
     let y = (scaled_h - height) / 2;

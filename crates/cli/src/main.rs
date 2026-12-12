@@ -1,4 +1,5 @@
 mod frame;
+mod interrupt;
 mod null;
 
 use std::path::PathBuf;
@@ -174,8 +175,11 @@ fn play<T: Transport>(lcd: Lcd<T>, name: &str, seconds: Option<u64>) -> Result<(
         SystemClock::new(),
     );
     let limit = seconds.map(Duration::from_secs);
+    interrupt::install();
     player
-        .run(|clock: &SystemClock| limit.is_none_or(|limit| clock.monotonic() < limit))
+        .run(|clock: &SystemClock| {
+            !interrupt::requested() && limit.is_none_or(|limit| clock.monotonic() < limit)
+        })
         .map_err(err)?;
     player.lcd_off().map_err(err)
 }

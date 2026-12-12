@@ -70,8 +70,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// tick, with the clock.
     pub fn run(&mut self, mut keep_going: impl FnMut(&C) -> bool) -> Result<(), PlayerError> {
         while keep_going(&self.clock) {
+            let began = self.clock.monotonic();
             let wait = self.tick()?;
-            self.clock.sleep(wait);
+            // Encoding and sending take time; do not add it to the interval.
+            let spent = self.clock.monotonic().saturating_sub(began);
+            self.clock.sleep(wait.saturating_sub(spent));
         }
         Ok(())
     }

@@ -52,8 +52,8 @@ pub fn format_time(time: &LocalTime, format: &str) -> String {
                 match token {
                     "YYYY" => out.push_str(&format!("{:04}", time.year)),
                     "YY" => out.push_str(&format!("{:02}", time.year.rem_euclid(100))),
-                    "MMMM" => out.push_str(MONTHS[time.month as usize - 1]),
-                    "MMM" => out.push_str(&MONTHS[time.month as usize - 1][..3]),
+                    "MMMM" => out.push_str(MONTHS[(time.month as usize).clamp(1, 12) - 1]),
+                    "MMM" => out.push_str(&MONTHS[(time.month as usize).clamp(1, 12) - 1][..3]),
                     "MM" => out.push_str(&format!("{:02}", time.month)),
                     "M" => out.push_str(&time.month.to_string()),
                     "DD" => out.push_str(&format!("{:02}", time.day)),
