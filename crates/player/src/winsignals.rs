@@ -302,6 +302,25 @@ impl WatchedSignals {
     }
 }
 
+/// Ends a [`WatchedSignals::wait`] early from another thread, as a change on
+/// the PC does: the tray uses it so a click is followed at once.
+#[derive(Clone)]
+pub struct Waker(Arc<Shared>);
+
+impl Waker {
+    pub fn wake(&self) {
+        let mut guard = self.0.state.lock().unwrap();
+        guard.1 += 1;
+        self.0.changed.notify_all();
+    }
+}
+
+impl WatchedSignals {
+    pub fn waker(&self) -> Waker {
+        Waker(Arc::clone(&self.shared))
+    }
+}
+
 impl Signals for WatchedSignals {
     fn state(&mut self) -> PcState {
         let guard = self.shared.state.lock().unwrap();

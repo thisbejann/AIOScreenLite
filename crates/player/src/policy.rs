@@ -162,6 +162,13 @@ impl Debounce {
         applied
     }
 
+    /// Follows `wanted` at once, as for a change the user asked for.
+    pub fn force(&mut self, wanted: PlaybackState) -> PlaybackState {
+        self.applied = Some(wanted);
+        self.candidate = None;
+        wanted
+    }
+
     /// How long until a pending change would be followed.
     pub fn pending(&self, now: Duration, wait: Duration) -> Option<Duration> {
         self.candidate

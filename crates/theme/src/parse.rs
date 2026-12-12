@@ -29,6 +29,7 @@ pub fn parse_theme(json: &str) -> Result<Theme, ThemeError> {
         height: size("deviceHeight")?,
         background: background(&root),
         widgets,
+        preview: text_of(&root, "preView").filter(|p| !p.is_empty()),
     })
 }
 

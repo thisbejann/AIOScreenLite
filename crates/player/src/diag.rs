@@ -67,6 +67,11 @@ impl DiagHub {
         reason.clone_into(&mut live.reason);
     }
 
+    /// The Theme now playing, after a switch.
+    pub fn set_theme(&self, label: &str) {
+        label.clone_into(&mut self.live.lock().unwrap().theme);
+    }
+
     pub(crate) fn set_pc(&self, pc: &str) {
         pc.clone_into(&mut self.live.lock().unwrap().pc);
     }

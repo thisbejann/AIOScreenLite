@@ -19,6 +19,7 @@ pub mod frame_cache;
 mod player;
 mod policy;
 mod render;
+mod scene;
 mod sensors;
 mod settings;
 mod signals;
@@ -40,19 +41,21 @@ pub use frame_cache::{
     default_cache_root, find_ffmpeg, CacheRequest, FrameCache, FrameCacheStore, FrameCacheWriter,
     DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
-pub use player::{Loader, Player, Reconnect, BACKLIGHT, REFRESH};
+pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, program_key, Debounce, Decision, PcState};
 pub use render::{widget_text, Renderer};
+pub use scene::Scene;
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
     LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SmnPort,
     SystemPort, THM_TCON_CUR_TMP,
 };
 pub use settings::{
-    AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_DEBOUNCE_MS,
+    AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_BRIGHTNESS,
+    DEFAULT_CACHE_LIMIT_MB, DEFAULT_DEBOUNCE_MS,
 };
 pub use signals::{AudioGate, Needs, NoSignals, Signals};
 pub use state::PlaybackState;
 pub use tap::FrameTap;
 #[cfg(windows)]
-pub use winsignals::{window_title, WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};
+pub use winsignals::{window_title, Waker, WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};
