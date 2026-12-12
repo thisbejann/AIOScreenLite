@@ -63,7 +63,8 @@ fn handshake() {
             angle: 90,
         }
     );
-    assert_eq!(lcd.info().frame_size(), (1200, 540));
+    assert_eq!(lcd.info().canvas_size(), (1200, 540));
+    assert_eq!(lcd.info().frame_size(), (540, 1200));
     assert_eq!(lcd.info().max_frame_bytes(), 120 * 1024);
     assert_golden("handshake", &lcd.into_transport().transcript());
 }
@@ -119,7 +120,7 @@ fn reply_split_across_reads_after_noise() {
     let mut first = vec![0x00, 0xFF, 0x55];
     first.extend_from_slice(head);
     let lcd = Lcd::connect(FakeTransport::replying([first, tail.to_vec()])).unwrap();
-    assert_eq!(lcd.info().frame_size(), (1200, 540));
+    assert_eq!(lcd.info().canvas_size(), (1200, 540));
 }
 
 #[test]
@@ -157,4 +158,33 @@ fn a_frame_after_a_long_silence_enters_live_mode_again() {
         .filter(|e| matches!(e, Event::Write(bytes) if *bytes == live))
         .count();
     assert_eq!(lives, 2, "entered once, and again after the silence");
+}
+
+/// Issue #16: the real 6.67" LCD reports its panel as 2400×1080 at angle 90,
+/// the opposite way round from the Vendor App's stored copy. Either way the
+/// content is landscape, drawn at 1200×540, and goes out turned into
+/// portrait 540×1200 frames (checked on the real LCD).
+#[test]
+fn panel_at_90_degrees_draws_landscape_and_sends_portrait_whichever_way_it_reports() {
+    for (w, h) in [(2400, 1080), (1080, 2400)] {
+        let json = format!(
+            r#"{{"data":{{"uid":"X","width":{w},"height":{h},"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0"}}}}"#
+        );
+        let reply = encode_command(Command::GetDeviceInfo, json.as_bytes());
+        let lcd = Lcd::connect(FakeTransport::replying([reply])).expect("handshake");
+        assert_eq!(lcd.info().content_size(), (2400, 1080), "reported {w}x{h}");
+        assert_eq!(lcd.info().canvas_size(), (1200, 540), "reported {w}x{h}");
+        assert_eq!(lcd.info().frame_size(), (540, 1200), "reported {w}x{h}");
+    }
+}
+
+/// Issue #16: a reply an earlier session left behind (here a bare status
+/// packet) must not be taken for the device info.
+#[test]
+fn connect_skips_a_stale_reply_before_the_device_info() {
+    let stale = encode_command(Command::Live, &[0x00]);
+    let mut bytes = stale;
+    bytes.extend_from_slice(&device_info_reply("4.0"));
+    let lcd = Lcd::connect(FakeTransport::replying([bytes])).expect("handshake");
+    assert_eq!(lcd.info().model, "D215-NOR-JD9365-6.67inch-hor");
 }

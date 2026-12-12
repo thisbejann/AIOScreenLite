@@ -122,9 +122,26 @@ pub fn load_scene(
             )));
         }
         let path = library.media_path(&media.path);
-        let (x, y, bw, bh) = background_box(&theme.background.placement, frame_size);
-        let picture = load_cover(&path, (bw, bh))?;
-        imageops::replace(&mut canvas, &picture, x, y);
+        // The Vendor App's x, y, width and height are a crop window on the
+        // picture, in percent of the picture, scaled to fill the LCD: the
+        // "Space" Theme's 2.75 / 0 / 95.23 / 100 on a 15000×6428 picture is
+        // exactly the LCD's 2.22:1 (issue #16, compared with the Vendor
+        // App's own preview).
+        let p = &theme.background.placement;
+        // A window under a quarter of the picture would mean scaling it up
+        // past 400%; hold it there, as the placement cap did.
+        let (cw, ch) = (p.width.clamp(25.0, 100.0), p.height.clamp(25.0, 100.0));
+        let full = (
+            (f64::from(fw) * 100.0 / cw).round().max(1.0) as u32,
+            (f64::from(fh) * 100.0 / ch).round().max(1.0) as u32,
+        );
+        let picture = load_cover(&path, full)?;
+        let left = ((p.x.max(0.0) / 100.0 * f64::from(full.0)).round() as u32)
+            .min(full.0.saturating_sub(fw));
+        let top = ((p.y.max(0.0) / 100.0 * f64::from(full.1)).round() as u32)
+            .min(full.1.saturating_sub(fh));
+        let window = imageops::crop_imm(&picture, left, top, fw, fh).to_image();
+        imageops::replace(&mut canvas, &window, 0, 0);
     }
     Ok(StaticBackdrop(canvas))
 }

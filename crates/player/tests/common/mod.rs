@@ -79,3 +79,19 @@ pub fn sent(transport: &FakeTransport) -> Vec<Sent> {
 pub fn frames(sent: &[Sent]) -> usize {
     sent.iter().filter(|s| matches!(s, Sent::Frame(_))).count()
 }
+
+/// How many times the picture changed: a frame sent again unchanged, as
+/// each tick does to keep the LCD lit, does not count.
+pub fn distinct_frames(sent: &[Sent]) -> usize {
+    let mut last: Option<&Vec<u8>> = None;
+    let mut count = 0;
+    for s in sent {
+        if let Sent::Frame(jpeg) = s {
+            if last != Some(jpeg) {
+                count += 1;
+            }
+            last = Some(jpeg);
+        }
+    }
+    count
+}

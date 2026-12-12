@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use aioscreen_player::encode_jpeg;
+use aioscreen_lcd::DeviceInfo;
+use aioscreen_player::{encode_jpeg, to_panel};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbImage};
 
@@ -25,13 +26,14 @@ impl Rotation {
     }
 }
 
-/// Loads an image, rotates it, scales it to cover `size` (cropping the
-/// overflow around the centre) and encodes a JPEG of at most `max_bytes`.
+/// Loads an image, rotates it, scales it to cover the LCD's canvas (cropping
+/// the overflow around the centre), fits it to the panel at `brightness`, and
+/// encodes a JPEG the LCD accepts.
 pub fn jpeg_frame(
     path: &Path,
-    size: (u32, u32),
+    info: &DeviceInfo,
     rotation: Rotation,
-    max_bytes: usize,
+    brightness: u8,
 ) -> Result<Vec<u8>, String> {
     let image =
         image::open(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
@@ -41,7 +43,8 @@ pub fn jpeg_frame(
         Rotation::Cw180 => image.rotate180(),
         Rotation::Cw270 => image.rotate270(),
     };
-    encode_jpeg(&cover(image, size), max_bytes).map_err(|err| err.to_string())
+    let frame = to_panel(cover(image, info.canvas_size()), info, brightness);
+    encode_jpeg(&frame, info.max_frame_bytes()).map_err(|err| err.to_string())
 }
 
 fn cover(image: DynamicImage, (width, height): (u32, u32)) -> RgbImage {

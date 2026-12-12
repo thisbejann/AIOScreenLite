@@ -46,7 +46,9 @@ fn afternoon() -> LocalTime {
 }
 
 #[test]
-fn a_static_image_theme_is_the_picture_placed_on_a_black_canvas() {
+/// Issue #16: x, y, width and height crop the picture; the crop fills the
+/// LCD, as in the Vendor App's own preview.
+fn a_static_image_theme_is_its_crop_window_filling_the_canvas() {
     // Space has no widgets: the frame is the Background alone.
     assert_golden("space", &render("Space", &mut NoSensors, afternoon()));
 }

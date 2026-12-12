@@ -30,7 +30,8 @@ enum Sent {
     Backlight(u8),
     LcdOff,
     EndOfStream,
-    Frame,
+    /// A frame, by its bytes.
+    Frame(Vec<u8>),
 }
 
 /// The bytes written to the LCD, shared so a test reads them mid-run and
@@ -103,10 +104,23 @@ fn classify(log: &Log) -> Vec<Sent> {
                 other => panic!("unexpected command {other:#x}"),
             });
         } else {
-            out.push(Sent::Frame);
+            out.push(Sent::Frame(bytes.clone()));
         }
     }
     out
+}
+
+/// How many times the picture changed; the held frame sent again each
+/// second to keep the LCD lit does not count.
+fn distinct_frames(sent: &[Sent]) -> usize {
+    let frames = sent.iter().filter_map(|s| match s {
+        Sent::Frame(jpeg) => Some(jpeg),
+        _ => None,
+    });
+    let mut last = None;
+    frames
+        .filter(|jpeg| last.replace(*jpeg) != Some(*jpeg))
+        .count()
 }
 
 fn count(sent: &[Sent], what: &Sent) -> usize {
@@ -141,7 +155,16 @@ impl Drop for Ticker {
 impl Backdrop for Ticker {
     fn frame(&mut self, elapsed: Duration) -> (&RgbImage, u64) {
         self.last_media.set(elapsed);
-        (&self.image, (elapsed.as_millis() / 250) as u64)
+        let beat = (elapsed.as_millis() / 250) as u64;
+        // Each beat is a different picture, so a frame sent again unchanged
+        // can be told from a new one.
+        let shade = (beat * 37 % 256) as u8;
+        for (x, y, pixel) in self.image.enumerate_pixels_mut() {
+            if x < 64 && y < 64 {
+                *pixel = image::Rgb([shade; 3]);
+            }
+        }
+        (&self.image, beat)
     }
 
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
@@ -500,7 +523,7 @@ fn paused_holds_the_last_frame_and_resumes_instantly_where_it_left_off() {
     rig.pc(|pc| pc.maximized = true);
     rig.run_to(3.0);
     assert_eq!(rig.state(), PlaybackState::Paused);
-    let frozen = count(&rig.sent(), &Sent::Frame);
+    let frozen = distinct_frames(&rig.sent());
     let media_at_pause = rig.media.get();
     assert!(
         frozen >= 8,
@@ -510,13 +533,20 @@ fn paused_holds_the_last_frame_and_resumes_instantly_where_it_left_off() {
     rig.run_to(12.0);
     let sent = rig.sent();
     assert_eq!(
-        count(&sent, &Sent::Frame),
+        distinct_frames(&sent),
         frozen,
-        "no new frame for nine seconds"
+        "no new picture for nine seconds"
     );
+    // The held frame goes out again each second behind a Live: the LCD
+    // blanks on keep-alives alone (issue #16).
     assert!(
-        sent.iter().rev().take(9).all(|s| *s == Sent::Live),
-        "but the LCD is still told Live Mode goes on"
+        sent.iter()
+            .rev()
+            .take(18)
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .all(|pair| matches!(pair, [Sent::Frame(_), Sent::Live])),
+        "but the LCD is still told Live Mode goes on, with the held frame"
     );
     assert_eq!(count(&sent, &Sent::EndOfStream), 0, "the picture stays up");
 
@@ -526,10 +556,7 @@ fn paused_holds_the_last_frame_and_resumes_instantly_where_it_left_off() {
     rig.run_to(13.6);
     assert_eq!(rig.state(), PlaybackState::Playing);
     rig.run_to(14.5);
-    assert!(
-        count(&rig.sent(), &Sent::Frame) > frozen,
-        "frames flow at once"
-    );
+    assert!(distinct_frames(&rig.sent()) > frozen, "frames flow at once");
     let drift = rig.media.get().saturating_sub(media_at_pause);
     assert!(
         drift < Duration::from_secs(2),
@@ -546,13 +573,13 @@ fn stopped_frees_the_background_and_a_resume_loads_it_again() {
     rig.run_to(4.0);
     assert_eq!(rig.state(), PlaybackState::Stopped);
     assert_eq!(rig.alive.get(), 0, "the Background is gone");
-    let frames = count(&rig.sent(), &Sent::Frame);
+    let frames = distinct_frames(&rig.sent());
     rig.run_to(10.0);
     let sent = rig.sent();
     assert_eq!(
-        count(&sent, &Sent::Frame),
+        distinct_frames(&sent),
         frames,
-        "the snapshot the LCD holds is not resent"
+        "the snapshot stays the picture"
     );
     assert_eq!(count(&sent, &Sent::EndOfStream), 0);
 
@@ -560,7 +587,7 @@ fn stopped_frees_the_background_and_a_resume_loads_it_again() {
     rig.run_to(12.0);
     assert_eq!(rig.state(), PlaybackState::Playing);
     assert_eq!(rig.alive.get(), 1, "loaded again");
-    assert!(count(&rig.sent(), &Sent::Frame) > frames);
+    assert!(distinct_frames(&rig.sent()) > frames);
 }
 
 #[test]
@@ -574,10 +601,7 @@ fn sensors_still_tick_about_once_a_second_while_paused_and_stopped() {
         });
         rig.run_to(4.0);
         assert_ne!(rig.state(), PlaybackState::Playing);
-        let (frames, samples) = (
-            count(&rig.sent(), &Sent::Frame),
-            rig.sensors.refreshes.get(),
-        );
+        let (frames, samples) = (distinct_frames(&rig.sent()), rig.sensors.refreshes.get());
         rig.sensors.celsius.set(77.0);
         rig.run_to(14.0);
         let ticks = rig.sensors.refreshes.get() - samples;
@@ -586,7 +610,7 @@ fn sensors_still_tick_about_once_a_second_while_paused_and_stopped() {
             "{trigger}: {ticks} samples in 10 s"
         );
         assert_eq!(
-            count(&rig.sent(), &Sent::Frame),
+            distinct_frames(&rig.sent()),
             frames + 1,
             "{trigger}: the new temperature is drawn once"
         );
@@ -616,7 +640,10 @@ fn lcd_off_sends_nothing_until_the_display_wakes() {
     assert_eq!(rig.state(), PlaybackState::Playing);
     let after = &sent[before..];
     assert_eq!(after.first(), Some(&Sent::Backlight(100)), "{after:?}");
-    assert!(after.contains(&Sent::Frame), "a frame follows: {after:?}");
+    assert!(
+        after.iter().any(|s| matches!(s, Sent::Frame(_))),
+        "a frame follows: {after:?}"
+    );
 }
 
 #[test]
@@ -653,7 +680,7 @@ fn the_lcd_is_reacquired_after_an_unplug_and_replug() {
     let after = &sent[before..];
     assert!(after.contains(&Sent::Backlight(100)), "{after:?}");
     assert!(
-        after.contains(&Sent::Frame),
+        after.iter().any(|s| matches!(s, Sent::Frame(_))),
         "the picture is back: {after:?}"
     );
     assert_eq!(rig.state(), PlaybackState::Playing);

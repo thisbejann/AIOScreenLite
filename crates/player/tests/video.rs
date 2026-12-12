@@ -148,7 +148,9 @@ fn frames_arrive_in_order_at_the_configured_rate_and_loop_seamlessly() {
     assert_eq!(clock.monotonic(), Duration::from_secs(3), "no drift");
     let frames = sent_frames(&lcd.into_transport());
     assert_eq!(frames.len(), 30, "one frame per 100 ms");
-    let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+    // At the default brightness the panel gets 80% of each colour, the
+    // Vendor App's brightness ratio (issue #16).
+    let colors = [[204, 0, 0], [0, 204, 0], [0, 0, 204]];
     for (n, jpeg) in frames.iter().enumerate() {
         assert!(
             near(corner(jpeg), colors[n % 3]),
@@ -188,7 +190,7 @@ fn a_cached_video_theme_plays_from_a_cache_built_once() {
     let backdrop = load_backdrop(
         theme,
         &library,
-        lcd.info().frame_size(),
+        lcd.info().canvas_size(),
         max,
         &options(&scratch, 10),
     )

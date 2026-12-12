@@ -115,7 +115,7 @@ fn saving_the_file_changes_a_running_player_without_a_restart() {
     std::fs::write(&path, "[triggers]\nmaximized = \"keep\"\n").unwrap();
     let theme = theme("Space");
     let lcd = connected_lcd();
-    let backdrop = load_scene(&theme, &library(), lcd.info().frame_size()).unwrap();
+    let backdrop = load_scene(&theme, &library(), lcd.info().canvas_size()).unwrap();
     let signals = FakeSignals::default();
     let mut player: Player<FakeTransport, NoSensors, FakeClock> = Player::new(
         lcd,
