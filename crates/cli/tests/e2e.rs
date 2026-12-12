@@ -166,13 +166,22 @@ impl Drop for Window {
 }
 
 /// What the player should do while a scenario holds. Triggers (#6) turn this
-/// into the defaults: maximized pauses, fullscreen stops, and so on.
+/// into the defaults (TODO #6: until then these scenarios only prove the
+/// harness; the reaction is asserted vacuously): maximized pauses, fullscreen stops, and so on.
 fn expected_state(_scenario: &str) -> &'static str {
     "playing"
 }
 
+/// Reports a scenario the machine cannot run. The test still passes, so the
+/// skip goes to the output and, on CI, to the job summary.
 fn skip(why: &str) {
     eprintln!("SKIPPED: {why}");
+    if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(summary) {
+            let _ = writeln!(file, "- E2E scenario skipped: {why}");
+        }
+    }
 }
 
 fn monitor_count() -> usize {

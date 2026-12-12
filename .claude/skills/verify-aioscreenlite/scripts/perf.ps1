@@ -16,8 +16,8 @@ if (-not (Test-Path $exe)) { Push-Location $RepoRoot; try { & cargo build --rele
 $cpus = [Environment]::ProcessorCount
 $libArgs = @(if ($Library) { '--library'; (Resolve-Path $Library).Path })
 if (-not $StaticTheme) {
-    $line = & $exe themes --dry-run @libArgs 2>$null | Where-Object { $_ -match '\bimage\b' } | Select-Object -First 1
-    $StaticTheme = $line.Substring(2, 28).Trim()
+    $line = & $exe themes --dry-run @libArgs 2>$null | Where-Object { $_ -match '^\s{2}.+?\s{2,}image\s' } | Select-Object -First 1
+    $StaticTheme = ($line -replace '^\s{2}(.+?)\s{2,}image\s.*$', '$1')
 }
 
 function Measure-Play([string]$theme) {

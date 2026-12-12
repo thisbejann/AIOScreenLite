@@ -40,9 +40,9 @@ switch ($Command) {
         $dry = @(if ($Fake) { '--dry-run' })
         if (-not $Theme) {
             # The first Theme with a still image, so the run is a static Theme.
-            $line = & $exe themes @dry @libArgs 2>$null | Where-Object { $_ -match '\bimage\b' } | Select-Object -First 1
+            $line = & $exe themes @dry @libArgs 2>$null | Where-Object { $_ -match '^\s{2}.+?\s{2,}image\s' } | Select-Object -First 1
             if (-not $line) { throw 'no image Theme found; pass -Theme' }
-            $Theme = $line.Substring(2, 28).Trim()
+            $Theme = ($line -replace '^\s{2}(.+?)\s{2,}image\s.*$', '$1')
         }
 
         $tap = Join-Path $StateDir 'tap'
