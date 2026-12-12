@@ -86,6 +86,14 @@ function Assert-AdminOnly([string]$path) {
     if ($WhatIfPreference) { Write-Warning "the install would stop here: $why" } else { throw $why }
 }
 
+# SHA-256 of a file, through .NET: Get-FileHash is missing when Windows PowerShell is started from
+# PowerShell 7 (its module path points at 7's modules).
+function Get-Sha256([string]$path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($path)
+    try { [BitConverter]::ToString($sha.ComputeHash($stream)) } finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 function Get-Task([string]$name) {
     Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue | Select-Object -First 1
 }
@@ -138,7 +146,7 @@ if (-not (Test-Path -LiteralPath $InstallDir) -and $PSCmdlet.ShouldProcess($Inst
 }
 Assert-AdminOnly $InstallDir
 Assert-AdminOnly $target
-if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $Exe).Hash) {
+if ((Test-Path $target) -and (Get-Sha256 $target) -eq (Get-Sha256 $Exe)) {
     Step "player at $target is up to date"
 } else {
     if ($PSCmdlet.ShouldProcess($target, "Copy $Exe")) {

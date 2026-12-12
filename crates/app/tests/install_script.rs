@@ -15,6 +15,9 @@ fn script() -> PathBuf {
 
 fn run(args: &[&str]) -> String {
     let out = Command::new("powershell")
+        // Started from PowerShell 7 (as CI does), Windows PowerShell would
+        // inherit 7's module path and miss its own cmdlets (Get-Acl).
+        .env_remove("PSModulePath")
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(script())
         .args(args)
