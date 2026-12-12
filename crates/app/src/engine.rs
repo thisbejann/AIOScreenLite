@@ -324,7 +324,14 @@ where
         // The settings name the Theme, the frame rate and the cache size:
         // a save that changes one loads the Scene again.
         let settings = player.settings().clone();
-        if let Some(theme) = chosen(&themes, &settings) {
+        // A Theme the settings name; without one (or one that is gone) the
+        // Theme playing stays, so a fallback past a broken Theme sticks.
+        let named = settings
+            .theme
+            .as_deref()
+            .and_then(|id| themes.iter().find(|t| t.id == id));
+        let theme = named.or_else(|| themes.iter().find(|t| t.id == loaded.theme));
+        if let Some(theme) = theme {
             let wanted = Loaded {
                 theme: theme.id.clone(),
                 fps: settings.fps,

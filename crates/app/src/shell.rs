@@ -13,7 +13,7 @@ use aioscreenlite::model::{action_at, action_index, when_at, when_index, Setting
 use aioscreenlite::programs::{self, Program};
 use aioscreenlite::ui::{RuleRow, SettingsWindow, ThemeCard, TriggerRow};
 use aioscreenlite::vendor;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
@@ -513,20 +513,19 @@ fn preview_image(path: &Path) -> Option<slint::Image> {
     Some(slint::Image::from_rgb8(buffer))
 }
 
-fn trigger_rows(model: &SettingsModel) -> ModelRc<TriggerRow> {
-    let rows: Vec<TriggerRow> = TRIGGERS
+fn trigger_rows(model: &SettingsModel) -> Vec<TriggerRow> {
+    TRIGGERS
         .iter()
         .map(|(trigger, label, detail)| TriggerRow {
             label: (*label).into(),
             detail: (*detail).into(),
             action: action_index(model.trigger(*trigger)) as i32,
         })
-        .collect();
-    ModelRc::new(VecModel::from(rows))
+        .collect()
 }
 
-fn rule_rows(model: &SettingsModel) -> ModelRc<RuleRow> {
-    let rows: Vec<RuleRow> = model
+fn rule_rows(model: &SettingsModel) -> Vec<RuleRow> {
+    model
         .settings()
         .app_rules
         .iter()
@@ -535,8 +534,7 @@ fn rule_rows(model: &SettingsModel) -> ModelRc<RuleRow> {
             when: when_index(rule.when) as i32,
             action: action_index(rule.action) as i32,
         })
-        .collect();
-    ModelRc::new(VecModel::from(rows))
+        .collect()
 }
 
 fn program_names(programs: &[Program]) -> ModelRc<SharedString> {
@@ -549,11 +547,32 @@ fn program_names(programs: &[Program]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(names))
 }
 
+/// Updates the rows that changed in place, so the controls in the other rows
+/// (and the one the user is working, with its keyboard focus) stay as they
+/// are; a different row count replaces the model.
+fn sync<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+    replace: impl FnOnce(ModelRc<T>),
+) {
+    if current.row_count() != rows.len() {
+        replace(ModelRc::new(VecModel::from(rows)));
+        return;
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if current.row_data(i).as_ref() != Some(&row) {
+            current.set_row_data(i, row);
+        }
+    }
+}
+
 /// Puts every value of the model into the window.
 fn fill(ui: &SettingsWindow, model: &SettingsModel) {
     let s = model.settings();
-    ui.set_triggers(trigger_rows(model));
-    ui.set_rules(rule_rows(model));
+    sync(ui.get_triggers(), trigger_rows(model), |m| {
+        ui.set_triggers(m)
+    });
+    sync(ui.get_rules(), rule_rows(model), |m| ui.set_rules(m));
     ui.set_brightness(i32::from(s.brightness));
     ui.set_fps(s.fps as i32);
     ui.set_debounce_ms(s.debounce_ms.min(10_000) as i32);

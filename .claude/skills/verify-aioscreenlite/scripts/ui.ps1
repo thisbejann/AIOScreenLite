@@ -32,12 +32,22 @@ if (-not ('AioUi.Native' -as [type])) {
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
 [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int max, uint flags);
 [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out RECT rect);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
+[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 '@
 }
+
+# Menu rectangles and the cursor in the same (physical) pixels.
+[AioUi.Native]::SetProcessDpiAwarenessContext([IntPtr]-4) | Out-Null
 
 function Get-Pids { @(Get-Process $ProcessName -ErrorAction SilentlyContinue | ForEach-Object Id) }
 
@@ -54,9 +64,11 @@ function Find-Window([string]$title) {
 
 function Find-Named($root, [string]$name) {
     $cond = New-Object System.Windows.Automation.PropertyCondition($UIA::NameProperty, $name)
-    $el = $root.FindFirst($Scope::Descendants, $cond)
-    if (-not $el) { throw "no element named '$name'" }
-    $el
+    # A row's label and its control share the name: the control wins.
+    $all = @($root.FindAll($Scope::Descendants, $cond))
+    if (-not $all) { throw "no element named '$name'" }
+    $control = @($all | Where-Object { $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text })
+    if ($control) { $control[0] } else { $all[0] }
 }
 
 function Try-Pattern($el, $pattern) {
@@ -117,21 +129,31 @@ switch ($Command) {
         "pressed $Arg2"
     }
     'select' {
+        # Slint's ComboBox takes no UI Automation selection, so it is focused and stepped with the
+        # arrow keys, reading its value after each step. Keys are sent only while the app's own
+        # window has the foreground.
         $w = Find-Window $Arg1
         $combo = Find-Named $w $Arg2
-        Press $combo
-        Start-Sleep -Milliseconds 300
-        # The list opens inside the window or as a popup of the app.
-        $item = $null
-        foreach ($root in @($w) + (Get-AppWindows)) {
-            $cond = New-Object System.Windows.Automation.AndCondition(
-                (New-Object System.Windows.Automation.PropertyCondition($UIA::NameProperty, $Arg3)),
-                (New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)))
-            $item = $root.FindFirst($Scope::Descendants, $cond)
-            if ($item) { break }
+        $value = (Try-Pattern $combo ([System.Windows.Automation.ValuePattern]::Pattern))
+        if (-not $value) { throw "'$Arg2' is not a ComboBox" }
+        $combo.SetFocus()
+        Start-Sleep -Milliseconds 200
+        $fg = [AioUi.Native]::GetForegroundWindow(); $fgPid = 0
+        [AioUi.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid) | Out-Null
+        if ((Get-Pids) -notcontains $fgPid) { throw "the settings window is not in the foreground; not sending keys" }
+        foreach ($key in 0x26, 0x28) {   # Up to the top, then Down to the item
+            for ($i = 0; $i -lt 12 -and $value.Current.Value -ne $Arg3; $i++) {
+                $before = $value.Current.Value
+                Send-Key $key
+                # A row the app redraws is a new element: find it again.
+                $combo = Find-Named (Find-Window $Arg1) $Arg2
+                $value = Try-Pattern $combo ([System.Windows.Automation.ValuePattern]::Pattern)
+                # The accessibility tree follows a moment later.
+                for ($t = 0; $t -lt 10 -and $value.Current.Value -eq $before; $t++) { Start-Sleep -Milliseconds 50 }
+                if ($value.Current.Value -eq $before) { break }   # an end of the list
+            }
         }
-        if (-not $item) { throw "the '$Arg2' list has no item '$Arg3'" }
-        Press $item
+        if ($value.Current.Value -ne $Arg3) { throw "'$Arg2' has no item '$Arg3' (it shows '$($value.Current.Value)')" }
         "selected $Arg3 in $Arg2"
     }
     'set' {
@@ -168,8 +190,9 @@ switch ($Command) {
         foreach ($m in $menus) { Get-MenuItems $m | ForEach-Object { "{0} `"{1}`" enabled={2} checked={3} submenu={4}" -f $_.Index, $_.Name, $_.Enabled, $_.Checked, $_.Submenu } }
     }
     'menu-invoke' {
-        # Win32 menus show UI Automation no items, so the item is found in the menu's own data and
-        # chosen with the keyboard, which goes to the open menu only (it holds the keyboard while open).
+        # Win32 menus show UI Automation no items, and an app started in the background may not
+        # get the keyboard. So the item is found by name in the menu's own data and clicked where
+        # the menu says it is: an open menu takes the click whatever has the foreground.
         $menus = @(Get-Menus)
         if (-not $menus) { throw 'no tray menu is open' }
         $m = $null; $item = $null
@@ -179,22 +202,28 @@ switch ($Command) {
         }
         if (-not $item) { throw "the open menu has no item '$Arg1'" }
         if (-not $item.Enabled) { throw "'$Arg1' is disabled" }
-        $hwnd = [IntPtr]$m.Current.NativeWindowHandle
-        $hmenu = [AioUi.Native]::SendMessageW($hwnd, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)
-        $count = [AioUi.Native]::GetMenuItemCount($hmenu)
-        for ($step = 0; $step -le $count; $step++) {
-            if (([AioUi.Native]::GetMenuState($hmenu, $item.Index, 0x400) -band 0x80) -ne 0) { break }
-            Send-Key 0x28   # Down
+        $hmenu = [AioUi.Native]::SendMessageW([IntPtr]$m.Current.NativeWindowHandle, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)
+        $r = New-Object AioUi.Native+RECT
+        if (-not [AioUi.Native]::GetMenuItemRect([IntPtr]::Zero, $hmenu, $item.Index, [ref]$r)) { throw "no rectangle for '$Arg1'" }
+        [AioUi.Native]::SetCursorPos([int](($r.Left + $r.Right) / 2), [int](($r.Top + $r.Bottom) / 2)) | Out-Null
+        Start-Sleep -Milliseconds 150
+        [AioUi.Native]::mouse_event(0x2, 0, 0, 0, [IntPtr]::Zero); [AioUi.Native]::mouse_event(0x4, 0, 0, 0, [IntPtr]::Zero)
+        if ($item.Submenu) {
+            for ($i = 0; $i -lt 20 -and @(Get-Menus).Count -lt 2; $i++) { Start-Sleep -Milliseconds 100 }
+            "opened $Arg1"; return
         }
-        if (([AioUi.Native]::GetMenuState($hmenu, $item.Index, 0x400) -band 0x80) -eq 0) { throw "could not highlight '$Arg1'" }
-        if ($item.Submenu) { Send-Key 0x27; Start-Sleep -Milliseconds 300; "opened $Arg1"; return }   # Right
-        Send-Key 0x0D   # Enter
         "pressed $Arg1"
     }
     'menu-close' {
         if (Get-Menus) {
             # Escape closes one level; the tray menu has at most two.
-            foreach ($i in 1..2) { if (Get-Menus) { Send-Key 0x1B } }
+            # Escape, posted to each menu window: no keyboard focus needed.
+            foreach ($m in @(Get-Menus)) {
+                $h = [IntPtr]$m.Current.NativeWindowHandle
+                [AioUi.Native]::PostMessageW($h, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero) | Out-Null
+                [AioUi.Native]::PostMessageW($h, 0x0101, [IntPtr]0x1B, [IntPtr]::Zero) | Out-Null
+                Start-Sleep -Milliseconds 150
+            }
         }
         'menu closed'
     }

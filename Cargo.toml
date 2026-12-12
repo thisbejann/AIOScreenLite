@@ -12,3 +12,14 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Theme previews and Frame Caches decode JPEG and PNG; unoptimized, a debug
+# build takes seconds to open the settings window.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
