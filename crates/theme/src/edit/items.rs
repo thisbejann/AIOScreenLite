@@ -93,7 +93,10 @@ impl Property {
             Self::Size(n) | Self::Scale(n) if !(n.is_finite() && *n > 0.0) => {
                 bad("a number above 0")
             }
-            Self::Font(name) if name.trim().is_empty() => bad("a font family"),
+            // The family is written inside quotes, as the Vendor App does.
+            Self::Font(name) if name.trim().is_empty() || name.contains(['"', ',']) => {
+                bad("one font family, without quotes or commas")
+            }
             Self::Shadow(Some(s)) if !(s.offset_x.is_finite() && s.offset_y.is_finite()) => {
                 bad("offsets must be finite numbers")
             }
