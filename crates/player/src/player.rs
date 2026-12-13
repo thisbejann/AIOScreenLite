@@ -104,8 +104,6 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     /// An Edit Preview in progress: it plays in place of the settings' Theme.
     preview: Option<Preview>,
     preview_host: Option<HostState>,
-    /// The Frame Cache build of an ended preview, still running.
-    preview_leftover: Option<preview::Build>,
     preview_file: Option<PreviewFile>,
 }
 
@@ -150,7 +148,6 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             backlight_set: false,
             preview: None,
             preview_host: None,
-            preview_leftover: None,
             preview_file: None,
         }
     }

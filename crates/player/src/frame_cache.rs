@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -98,11 +98,22 @@ pub fn find_ffmpeg_in(
 pub struct BuildProgress {
     done: AtomicU64,
     total: AtomicU64,
+    cancelled: AtomicBool,
 }
 
 impl BuildProgress {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Asks the build to stop: it ends with an error at the next frame, and
+    /// ffmpeg is killed.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     /// Frames written so far.
@@ -194,6 +205,9 @@ impl FrameCacheStore {
             progress.total.store(frames.unwrap_or(0), Ordering::Relaxed);
         }
         let decoded = run_ffmpeg(ffmpeg, request, |jpeg| {
+            if progress.is_some_and(BuildProgress::is_cancelled) {
+                return Err(media("the build was cancelled".to_owned()));
+            }
             let pushed = if jpeg.len() <= request.max_frame_bytes {
                 writer.push(jpeg)
             } else {

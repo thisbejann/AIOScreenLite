@@ -28,6 +28,10 @@ pub const PREVIEW_EVERY: Duration = Duration::from_millis(250);
 /// A Frame Cache build is looked at this often.
 const BUILD_POLL: Duration = Duration::from_millis(100);
 
+/// The developer's preview file is not read past this size (a Theme is tens
+/// of kilobytes).
+const MAX_PREVIEW_FILE: u64 = 8 * 1024 * 1024;
+
 /// The developer's preview file is looked at this often.
 const FILE_POLL: Duration = Duration::from_millis(250);
 
@@ -137,13 +141,18 @@ pub(super) struct Preview {
     pub(super) saved: Option<Saved>,
     build: Option<Build>,
     failure: Option<String>,
+    /// The Background of the newest document asked for.
+    latest_bg: Option<Background>,
     /// A Background whose Frame Cache failed to build: it is not tried
     /// again until the document changes its Background.
     failed_bg: Option<Background>,
 }
 
-pub(super) struct Build {
+struct Build {
     theme: Theme,
+    /// How the build was made, so opening its result finds the cache it
+    /// built even if the settings changed meanwhile.
+    video: VideoOptions,
     progress: Arc<BuildProgress>,
     done: Receiver<Result<(), String>>,
 }
@@ -204,9 +213,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             saved: None,
             build: None,
             failure: None,
+            latest_bg: None,
             failed_bg: None,
         });
         preview.label.clone_from(&theme.label);
+        preview.latest_bg = Some(theme.background.clone());
         if preview.failed_bg.as_ref() != Some(&theme.background) {
             preview.failure = None;
         }
@@ -225,9 +236,10 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         let Some(preview) = self.preview.take() else {
             return;
         };
-        // Two builds of one cache share a folder: the next preview waits
-        // for this one to be done.
-        self.preview_leftover = preview.build;
+        // A build nobody wants any more stops.
+        if let Some(build) = &preview.build {
+            build.progress.cancel();
+        }
         if let Some(saved) = preview.saved {
             self.restore(saved);
             if self.mode == crate::PlaybackState::Stopped {
@@ -246,7 +258,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
 
     pub fn preview_status(&self) -> Option<PreviewStatus> {
         let preview = self.preview.as_ref()?;
-        let phase = if let Some(build) = &preview.build {
+        let building = preview
+            .build
+            .as_ref()
+            .filter(|b| Some(&b.theme.background) == preview.latest_bg.as_ref());
+        let phase = if let Some(build) = building {
             PreviewPhase::Building(build.progress.fraction())
         } else if let Some(why) = &preview.failure {
             PreviewPhase::Failed(why.clone())
@@ -299,11 +315,6 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// Returns how soon it wants another tick.
     pub(super) fn step_preview(&mut self, now: Duration) -> Option<Duration> {
         self.poll_preview_file(now);
-        if let Some(left) = &self.preview_leftover {
-            if !matches!(left.done.try_recv(), Err(TryRecvError::Empty)) {
-                self.preview_leftover = None;
-            }
-        }
         let file_wait = self.preview_file.as_ref().map(|_| FILE_POLL);
         let Some(mut preview) = self.preview.take() else {
             return file_wait;
@@ -319,39 +330,24 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
 
     fn run_preview(&mut self, preview: &mut Preview, now: Duration) -> Option<Duration> {
         if let Some(build) = preview.build.take() {
-            match build.done.try_recv() {
-                Err(TryRecvError::Empty) => preview.build = Some(build),
-                Ok(Ok(())) => {
-                    // The newest edit goes in with the Background if it kept
-                    // it; if the Background changed again meanwhile, the
-                    // cache is just kept for later.
-                    match preview.wanted.take() {
-                        Some(wanted) if wanted.background == build.theme.background => {
-                            self.open_preview(preview, &wanted, now);
-                        }
-                        Some(wanted) => preview.wanted = Some(wanted),
-                        // Nothing wanted now: the document went back to what
-                        // is already shown, and this cache is just kept.
-                        None => {}
-                    }
+            let result = match build.done.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    preview.build = Some(build);
+                    None
                 }
-                Ok(Err(why)) => {
-                    preview.failure = Some(why);
-                    // Not tried again until the document changes Background.
-                    preview.failed_bg = Some(build.theme.background.clone());
-                    if preview
-                        .wanted
-                        .as_ref()
-                        .is_some_and(|w| w.background == build.theme.background)
-                    {
-                        preview.wanted = None;
-                    }
-                }
+                Ok(result) => Some((build, result)),
                 Err(TryRecvError::Disconnected) => {
-                    preview.failure = Some("building the Frame Cache failed".to_owned());
-                    preview.failed_bg = Some(build.theme.background.clone());
-                    preview.wanted = None;
+                    Some((build, Err("building the Frame Cache failed".to_owned())))
                 }
+            };
+            if let Some((build, result)) = result {
+                self.finish_build(preview, build, result, now);
+            }
+        }
+        // A build for a Background the document has left is not waited out.
+        if let (Some(build), Some(wanted)) = (&preview.build, &preview.wanted) {
+            if build.theme.background != wanted.background {
+                build.progress.cancel();
             }
         }
         let building = preview.build.is_some().then_some(BUILD_POLL);
@@ -373,12 +369,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         }
         let theme = theme.clone();
         if moves(&theme) {
-            // One build at a time, and none while an ended preview's runs.
+            // One build at a time.
             if preview.build.is_some() {
                 return building;
-            }
-            if self.preview_leftover.is_some() {
-                return Some(BUILD_POLL);
             }
             self.start_build(preview, theme);
             return Some(BUILD_POLL);
@@ -388,8 +381,45 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             return Some(left);
         }
         preview.wanted = None;
-        self.open_preview(preview, &theme, now);
+        self.open_preview(preview, &theme, None, now);
         building
+    }
+
+    /// Takes a finished Frame Cache build: the newest edit goes in with the
+    /// Background if it kept it; if the Background changed again meanwhile,
+    /// the cache is just kept for later.
+    fn finish_build(
+        &mut self,
+        preview: &mut Preview,
+        build: Build,
+        result: Result<(), String>,
+        now: Duration,
+    ) {
+        match result {
+            Ok(()) => match preview.wanted.take() {
+                Some(wanted) if wanted.background == build.theme.background => {
+                    self.open_preview(preview, &wanted, Some(build.video), now);
+                }
+                Some(wanted) => preview.wanted = Some(wanted),
+                // Nothing wanted now: the document went back to what is
+                // already shown.
+                None => {}
+            },
+            // Stopped on purpose, for a document that moved on.
+            Err(_) if build.progress.is_cancelled() => {}
+            Err(why) => {
+                preview.failure = Some(why);
+                // Not tried again until the document changes Background.
+                preview.failed_bg = Some(build.theme.background.clone());
+                if preview
+                    .wanted
+                    .as_ref()
+                    .is_some_and(|w| w.background == build.theme.background)
+                {
+                    preview.wanted = None;
+                }
+            }
+        }
     }
 
     /// Draws `theme`'s widgets over the Background already in play.
@@ -408,12 +438,20 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
 
     /// Loads `theme` whole and puts it in play. A failure leaves the
     /// previous frame up and is reported.
-    fn open_preview(&mut self, preview: &mut Preview, theme: &Theme, now: Duration) {
+    fn open_preview(
+        &mut self,
+        preview: &mut Preview,
+        theme: &Theme,
+        video: Option<VideoOptions>,
+        now: Duration,
+    ) {
         let Some(host) = self.preview_host.as_mut() else {
             preview.failure = Some("this player cannot preview".to_owned());
             return;
         };
-        let video = host.video(&self.settings);
+        // A finished build is opened as it was built: opening it can never
+        // start a build of its own on this thread.
+        let video = video.unwrap_or_else(|| host.video(&self.settings));
         match host.open(theme, &video) {
             Ok(scene) => {
                 let old = self.swap_scene(scene.renderer, scene.backdrop, Some(scene.loader));
@@ -441,6 +479,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         };
         preview.wanted = Some(theme.clone());
         let video = host.video(&self.settings);
+        let video_for_build = video.clone();
         let (library, info) = (host.host.library.clone(), host.info.clone());
         let progress = Arc::new(BuildProgress::new());
         let (tx, done) = mpsc::channel();
@@ -457,6 +496,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             Ok(_) => {
                 preview.build = Some(Build {
                     theme,
+                    video: video_for_build,
                     progress,
                     done,
                 })
@@ -491,6 +531,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             None => {
                 file.seen = None;
                 self.end_preview();
+            }
+            Some(stamp) if stamp.1 > MAX_PREVIEW_FILE => {
+                if let Some(diag) = &self.diag {
+                    diag.set_preview(&format!("{} is too big to be a Theme", path.display()));
+                }
             }
             Some(stamp) => {
                 let theme = std::fs::read_to_string(&path)

@@ -863,3 +863,82 @@ fn going_back_to_the_shown_background_drops_the_build_that_was_for_another() {
         "the LCD still shows Space, not the video the build was for"
     );
 }
+
+/// Adversarial review of #41: a settings save that changes the frame rate
+/// while a preview builds its cache must not make the player thread build a
+/// second cache itself.
+#[test]
+fn a_settings_change_during_a_preview_build_never_builds_on_the_player_thread() {
+    use aioscreen_player::{PreviewPhase, SettingsFile};
+    use aioscreen_theme::ThemeDocument;
+
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let document = ThemeDocument::open(library.theme_file("1780640224000_ONCE").unwrap()).unwrap();
+    let settings_path = scratch.path("settings.toml");
+    fs::write(&settings_path, "fps = 10\n").unwrap();
+    let mut player = previewing_player(&scratch, library, ffmpeg())
+        .with_settings_file(SettingsFile::new(&settings_path));
+    player.tick().unwrap();
+    player.preview(document.theme().clone());
+    player.step().unwrap();
+    // The frame rate changes while the 10 fps cache builds.
+    fs::write(&settings_path, "fps = 20\n").unwrap();
+    player.reload_settings_soon();
+    let mut slowest = Duration::ZERO;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let began = std::time::Instant::now();
+        player.step().unwrap();
+        slowest = slowest.max(began.elapsed());
+        match player.preview_status().unwrap().phase {
+            PreviewPhase::Showing => break,
+            PreviewPhase::Failed(why) => panic!("the preview failed: {why}"),
+            _ => {}
+        }
+        assert!(std::time::Instant::now() < deadline, "it never showed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a tick took {slowest:?}: the player thread built a cache"
+    );
+}
+
+/// Adversarial review of #41: asking for another video's Background stops
+/// the build of the one the document left, and Diag does not show the old
+/// build's progress under the new document.
+#[test]
+fn switching_to_another_video_mid_build_stops_the_first_build() {
+    use aioscreen_player::PreviewPhase;
+    use aioscreen_theme::ThemeDocument;
+
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let first = ThemeDocument::open(library.theme_file("1780640224000_ONCE").unwrap())
+        .unwrap()
+        .theme()
+        .clone();
+    // The same video framed differently: another cache.
+    let mut second = first.clone();
+    second.background.placement.x += 1.0;
+    second.label = "second".into();
+    let mut player = previewing_player(&scratch, library, ffmpeg());
+    player.tick().unwrap();
+    player.preview(first);
+    player.step().unwrap();
+    player.preview(second);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        player.step().unwrap();
+        let status = player.preview_status().unwrap();
+        assert_eq!(status.label, "second");
+        match status.phase {
+            PreviewPhase::Showing => break,
+            PreviewPhase::Failed(why) => panic!("the preview failed: {why}"),
+            _ => {}
+        }
+        assert!(std::time::Instant::now() < deadline, "it never showed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
