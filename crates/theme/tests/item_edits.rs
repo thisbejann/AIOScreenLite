@@ -247,6 +247,8 @@ fn a_refused_property_leaves_the_others_unapplied() {
         Property::Size(0.0),
         Property::Scale(f64::NAN),
         Property::Font(" ".into()),
+        Property::Font("A\"B".into()),
+        Property::Font("A, B".into()),
     ] {
         assert!(doc.set("st02", &[bad]).is_err());
     }
