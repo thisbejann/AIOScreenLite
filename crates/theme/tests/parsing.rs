@@ -153,7 +153,7 @@ fn a_huge_background_zoom_is_bounded_not_an_out_of_memory_abort() {
 
 #[test]
 fn progress_bars_parse_with_their_geometry_colours_source_and_range() {
-    use aioscreen_theme::{Bar, Rgba};
+    use aioscreen_theme::{Bar, BarFill, Rgba};
     let themes = library().themes().unwrap();
     let theme = find(&themes, "WatchingUniverse").unwrap();
     let ram = theme
@@ -172,7 +172,7 @@ fn progress_bars_parse_with_their_geometry_colours_source_and_range() {
             radius: 6.0,
             range: (0.0, 100.0),
             trail: rgba(255, 255, 255, 46),
-            fill: (rgba(191, 233, 255, 255), rgba(63, 182, 255, 255)),
+            fill: BarFill::Gradient(rgba(191, 233, 255, 255), rgba(63, 182, 255, 255)),
             border: None,
         })
     );
@@ -194,8 +194,13 @@ fn a_single_colour_bar_fills_with_its_first_colour_and_a_border_is_kept() {
     ) else {
         panic!("not a bar")
     };
-    assert_eq!(bar.fill.0, bar.fill.1);
-    assert_eq!(bar.fill.0.r, 255);
+    let red = aioscreen_theme::Rgba {
+        r: 255,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    assert_eq!(bar.fill, aioscreen_theme::BarFill::Gradient(red, red));
     let border = bar.border.expect("border");
     assert_eq!((border.width, border.color.g), (2.0, 255));
     assert_eq!(bar.range, (20.0, 60.0));
@@ -207,4 +212,35 @@ fn a_single_colour_bar_fills_with_its_first_colour_and_a_border_is_kept() {
 #[test]
 fn a_rotated_bar_is_not_drawn_yet() {
     assert_eq!(one_bar(r#""rotate":90,"width":300"#), WidgetKind::Other);
+}
+
+#[test]
+fn a_bar_with_no_fill_type_is_single_coloured_as_in_the_vendor_app() {
+    let WidgetKind::Progress(bar) = one_bar(r#""borderBgColor":["255,0,0,1","0,0,255,1"]"#) else {
+        panic!("not a bar")
+    };
+    let red = aioscreen_theme::Rgba {
+        r: 255,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    assert_eq!(bar.fill, aioscreen_theme::BarFill::Gradient(red, red));
+}
+
+#[test]
+fn a_cut_bar_is_ten_steps_fading_from_the_first_colour_into_the_second() {
+    let WidgetKind::Progress(bar) =
+        one_bar(r#""borderBgType":"cut","borderBgColor":["255,0,0,0.3","0,0,255,1"]"#)
+    else {
+        panic!("not a bar")
+    };
+    let aioscreen_theme::BarFill::Steps(steps) = bar.fill else {
+        panic!("not steps")
+    };
+    // The colours' own alpha is dropped; the step sets it.
+    let alphas: Vec<u8> = steps.iter().map(|c| c.a).collect();
+    assert_eq!(alphas, [255, 230, 204, 179, 153, 128, 153, 179, 204, 230]);
+    assert!(steps[..5].iter().all(|c| (c.r, c.b) == (255, 0)));
+    assert!(steps[5..].iter().all(|c| (c.r, c.b) == (0, 255)));
 }

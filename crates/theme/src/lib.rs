@@ -105,14 +105,25 @@ pub struct Bar {
     pub radius: f64,
     /// The readings an empty and a full bar stand for.
     pub range: (f64, f64),
-    /// The unfilled part, under the fill.
+    /// The unfilled part: under a gradient fill, or the unlit steps.
     pub trail: Rgba,
-    /// Gradient stops at the bar's left and right ends. The fill reveals the
-    /// part of the gradient it covers; the gradient is not squeezed into it.
-    pub fill: (Rgba, Rgba),
+    pub fill: BarFill,
     /// Drawn inside the box, over the trail.
     pub border: Option<Border>,
 }
+
+/// How a bar's filled part is painted (`borderBgType`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BarFill {
+    /// Stops at the bar's left and right ends. The fill reveals the part of
+    /// the gradient it covers; the gradient is not squeezed into it.
+    Gradient(Rgba, Rgba),
+    /// `cut`: [`STEPS`] cells, lit left to right, each in its own colour.
+    Steps([Rgba; STEPS]),
+}
+
+/// Cells in a `cut` bar.
+pub const STEPS: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Border {

@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use crate::{
-    Align, Background, Bar, Border, Media, MediaKind, Placement, Rgba, TextShadow, Theme,
-    ThemeError, Widget, WidgetKind,
+    Align, Background, Bar, BarFill, Border, Media, MediaKind, Placement, Rgba, TextShadow, Theme,
+    ThemeError, Widget, WidgetKind, STEPS,
 };
 
 /// Parses the text of one Vendor App Theme file.
@@ -156,8 +156,9 @@ fn number(value: &Value, key: &str, default: f64) -> f64 {
 }
 
 /// The Vendor App draws a `progress` widget as a box in `trailColor` holding
-/// a window, as wide as the reading's share, onto a left-to-right gradient
-/// (`6857.async.js` in its UI bundle). A rotated bar is not drawn yet.
+/// a window, as wide as the reading's share, onto a left-to-right gradient,
+/// or as a row of steps (`6857.async.js` in its UI bundle). A rotated bar is
+/// not drawn yet.
 fn bar(style: &Value) -> Option<Bar> {
     if number(style, "rotate", 0.0) != 0.0 {
         return None;
@@ -169,11 +170,24 @@ fn bar(style: &Value) -> Option<Bar> {
         .map(|list| list.iter().filter_map(|c| color(c.as_str()?)).collect())
         .unwrap_or_default();
     let first = stops.first().copied().unwrap_or(Rgba::TRANSPARENT);
-    // `single` paints the first colour only; `normal` (and `cut`, a stepped
-    // bar this player draws plain) run from the first colour to the second.
-    let last = match style.get("borderBgType").and_then(Value::as_str) {
-        Some("single") => first,
-        _ => stops.get(1).copied().unwrap_or(first),
+    let second = stops.get(1).copied().unwrap_or(first);
+    // The Vendor App's default is `single`: the first colour alone.
+    let fill = match style.get("borderBgType").and_then(Value::as_str) {
+        Some("normal") => BarFill::Gradient(first, second),
+        // An antd bar of 10 steps: the first colour fading from opaque to
+        // 0.6, then the second rising from 0.5 to 0.9 (`fe` in the bundle).
+        Some("cut") => BarFill::Steps(std::array::from_fn(|i| {
+            let (rgb, alpha) = if i < STEPS / 2 {
+                (first, 1.0 - i as f64 * 0.1)
+            } else {
+                (second, i as f64 * 0.1)
+            };
+            Rgba {
+                a: (alpha * 255.0).round() as u8,
+                ..rgb
+            }
+        })),
+        _ => BarFill::Gradient(first, first),
     };
     let range = style.get("dataRange").and_then(Value::as_array);
     let bound = |i: usize, default: f64| {
@@ -189,7 +203,7 @@ fn bar(style: &Value) -> Option<Bar> {
         radius: number(style, "borderRadius", 0.0).max(0.0),
         range: (bound(0, 0.0), bound(1, 100.0)),
         trail: color_at("trailColor").unwrap_or(Rgba::TRANSPARENT),
-        fill: (first, last),
+        fill,
         border: (border_width > 0.0).then(|| Border {
             width: border_width,
             color: color_at("borderColor").unwrap_or(Rgba::TRANSPARENT),
@@ -198,10 +212,9 @@ fn bar(style: &Value) -> Option<Bar> {
 }
 
 fn shadow(value: &Value) -> Option<TextShadow> {
-    let number = |key: &str| value.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     Some(TextShadow {
-        offset_x: number("offsetX"),
-        offset_y: number("offsetY"),
+        offset_x: number(value, "offsetX", 0.0),
+        offset_y: number(value, "offsetY", 0.0),
         color: color(value.get("color")?.as_str()?)?,
     })
 }

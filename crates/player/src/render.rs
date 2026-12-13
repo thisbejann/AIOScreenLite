@@ -1,7 +1,7 @@
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use std::fmt;
 
-use aioscreen_theme::{Align, Bar, Rgba, Theme, Widget, WidgetKind};
+use aioscreen_theme::{Align, Bar, BarFill, Rgba, Theme, Widget, WidgetKind, STEPS};
 use image::{Rgb, RgbImage};
 
 use crate::timefmt::format_time;
@@ -125,12 +125,15 @@ impl Renderer {
     pub fn samples(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<Sample> {
         self.widgets()
             .map(|w| match (sample(w, time, sensors), &w.kind) {
-                // Snap the fill to whole pixels of the drawn bar: a static
-                // Theme sends a frame only when a sample changes, so a
-                // reading that moves less than a pixel costs nothing.
+                // Snap the fill to what can be seen, whole pixels or whole
+                // steps: a static Theme sends a frame only when a sample
+                // changes, so a reading that moves less costs nothing.
                 (Sample::Fill(Some(share)), WidgetKind::Progress(bar)) => {
-                    let pixels = (bar.width * self.ratio * w.scale).max(1.0);
-                    Sample::Fill(Some((share * pixels).round() / pixels))
+                    let units = match bar.fill {
+                        BarFill::Gradient(..) => self.fill_width(w, bar).max(1.0),
+                        BarFill::Steps(_) => STEPS as f64,
+                    };
+                    Sample::Fill(Some((share * units).round() / units))
                 }
                 (other, _) => other,
             })
@@ -184,8 +187,16 @@ impl Renderer {
         frame
     }
 
-    /// Trail, then fill, then border, each clipped to the rounded box. Like
-    /// text, the box is scaled about its centre by the editor scale.
+    /// How many frame pixels wide a bar's fill is when full: the box less
+    /// its border on both sides.
+    fn fill_width(&self, w: &Widget, bar: &Bar) -> f64 {
+        let border = bar.border.map_or(0.0, |b| b.width);
+        (bar.width - 2.0 * border).max(0.0) * self.ratio * w.scale
+    }
+
+    /// Trail and gradient, or steps, then border, each clipped to the
+    /// rounded box. Like text, the box is scaled about its centre by the
+    /// editor scale.
     fn draw_bar(&self, frame: &mut RgbImage, w: &Widget, bar: &Bar, share: f64) {
         let k = self.ratio * w.scale;
         let (width, height) = (bar.width * k, bar.height * k);
@@ -214,11 +225,32 @@ impl Renderer {
                 }
                 let in_inner = inner.coverage(cx, cy);
                 let pixel = frame.get_pixel_mut(px, py);
-                blend(pixel, bar.trail, in_outer);
-                let filled = in_inner * (fill_right - cx + 0.5).clamp(0.0, 1.0);
-                if filled > 0.0 {
-                    let t = ((cx - inner.left) / inner.width).clamp(0.0, 1.0);
-                    blend(pixel, lerp(bar.fill.0, bar.fill.1, t), filled);
+                match bar.fill {
+                    BarFill::Gradient(from, to) => {
+                        blend(pixel, bar.trail, in_outer);
+                        let filled = in_inner * (fill_right - cx + 0.5).clamp(0.0, 1.0);
+                        if filled > 0.0 && inner.width > 0.0 {
+                            let t = ((cx - inner.left) / inner.width).clamp(0.0, 1.0);
+                            blend(pixel, lerp(from, to, t), filled);
+                        }
+                    }
+                    BarFill::Steps(colors) => {
+                        // antd's steps bar: cells (width - 20) / 10 wide, 2 px
+                        // apart, the first round(10 × share) lit; the box
+                        // itself has no trail.
+                        let cell = (bar.width - 20.0).max(0.0) / STEPS as f64 * k;
+                        let pitch = cell + 2.0 * k;
+                        let lit = (share * STEPS as f64).round() as usize;
+                        let i = ((cx - inner.left) / pitch).floor();
+                        if (0.0..STEPS as f64).contains(&i) {
+                            let start = inner.left + i * pitch;
+                            let overlap =
+                                (start + cell).min(f64::from(px) + 1.0) - start.max(f64::from(px));
+                            let i = i as usize;
+                            let color = if i < lit { colors[i] } else { bar.trail };
+                            blend(pixel, color, in_inner * overlap.clamp(0.0, 1.0));
+                        }
+                    }
                 }
                 if let Some(border) = bar.border {
                     blend(pixel, border.color, (in_outer - in_inner).max(0.0));

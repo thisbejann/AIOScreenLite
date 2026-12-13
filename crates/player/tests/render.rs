@@ -144,7 +144,8 @@ fn bar_frame(extra: &str, reading: Option<f64>) -> RgbImage {
             {{"type":"progress","children":{{"dataSource":"memLayout_utilization",
               "x":100,"y":40,"width":200,"height":20,"borderRadius":10,"dataRange":[0,100],
               "trailColor":"255,255,255,0.5","borderBgColor":["255,0,0,1","0,0,255,1"],
-              "borderBgType":"normal"{extra}}}}}]}}"#
+              "borderBgType":"normal"
+              {extra}}}}}]}}"#
     );
     let theme = aioscreen_theme::parse_theme(&json).unwrap();
     let renderer = Renderer::new(&theme, 400, &mut FontBook::new(vec![]));
@@ -191,4 +192,20 @@ fn a_bar_border_is_drawn_inside_its_box() {
     assert_eq!(rgb(&framed, 200, 40), [0, 255, 0]);
     assert_eq!(rgb(&framed, 200, 59), [0, 255, 0]);
     assert_eq!(rgb(&framed, 250, 50), [128, 128, 128]);
+}
+
+#[test]
+fn a_cut_bar_lights_whole_steps_and_leaves_gaps_between_them() {
+    // Cells are (200 - 20) / 10 = 18 px wide, 2 px apart, from x = 100.
+    // 44 % lights round(4.4) = 4 cells.
+    let cut = bar_frame(r#","borderBgType":"cut","borderRadius":0"#, Some(44.0));
+    assert_eq!(rgb(&cut, 105, 50), [255, 0, 0], "first cell, opaque red");
+    assert_eq!(rgb(&cut, 165, 50), [179, 0, 0], "fourth cell, red at 0.7");
+    assert_eq!(
+        rgb(&cut, 118, 50),
+        [0, 0, 0],
+        "gap: no trail behind the cells"
+    );
+    assert_eq!(rgb(&cut, 185, 50), [128, 128, 128], "fifth cell, unlit");
+    assert_eq!(rgb(&cut, 285, 50), [128, 128, 128], "last cell, unlit");
 }

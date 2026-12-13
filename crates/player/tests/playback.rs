@@ -192,12 +192,17 @@ fn a_bar_reading_that_moves_less_than_a_pixel_is_the_same_sample() {
     let theme = theme("WatchingUniverse");
     let renderer = renderer(&theme);
     let time = LocalTime::new(2026, 12, 11, 15, 7, 9);
+    let bar = renderer
+        .widgets()
+        .position(|w| matches!(w.kind, aioscreen_theme::WidgetKind::Progress(_)))
+        .expect("the RAM bar");
     let at = |value: f64| {
         renderer.samples(
             &time,
             &mut FakeSensors::with("memLayout_utilization", value),
-        )
+        )[bar]
+            .clone()
     };
-    assert_eq!(at(40.1)[14], at(40.3)[14]);
-    assert_ne!(at(40.0)[14], at(42.0)[14]);
+    assert_eq!(at(40.1), at(40.3));
+    assert_ne!(at(40.0), at(42.0));
 }
