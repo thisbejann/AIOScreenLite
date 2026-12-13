@@ -11,3 +11,6 @@ aioscreen-lcd = { path = "../lcd" }
 aioscreen-player = { path = "../player" }
 aioscreen-theme = { path = "../theme" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+serde_json = "1"

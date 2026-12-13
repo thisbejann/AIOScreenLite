@@ -37,7 +37,7 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far only the **Edited Copy** and `aioscreen theme show|move` exist; the rest is planned.
+Spec #24, ADR 0005. So far the **Edited Copy** and `aioscreen theme show|move|set|add|remove` exist; the window is planned.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
