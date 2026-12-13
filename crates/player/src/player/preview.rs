@@ -20,7 +20,7 @@ use aioscreen_theme::{parse_theme, Background, Library, Theme};
 
 use super::{Loader, Player, Saved};
 use crate::frame_cache::BuildProgress;
-use crate::{Clock, FontBook, Renderer, Scene, SensorSource, VideoOptions};
+use crate::{Clock, FontBook, Renderer, Scene, SensorSource, Settings, VideoOptions};
 
 /// Preview updates are applied no closer together than this: a few a second.
 pub const PREVIEW_EVERY: Duration = Duration::from_millis(250);
@@ -95,6 +95,16 @@ impl HostState {
         }
     }
 
+    /// How this host builds a Frame Cache under `settings`.
+    fn video(&self, settings: &Settings) -> VideoOptions {
+        VideoOptions {
+            ffmpeg: self.host.ffmpeg.clone(),
+            cache_root: self.host.cache_root.clone(),
+            cache_limit_bytes: settings.cache_limit_bytes(),
+            fps: settings.fps,
+        }
+    }
+
     fn open(&mut self, theme: &Theme, video: &VideoOptions) -> Result<Scene, crate::PlayerError> {
         let dirs = &self.host.font_dirs;
         let fonts = self.fonts.get_or_insert_with(|| font_book(dirs));
@@ -127,9 +137,12 @@ pub(super) struct Preview {
     pub(super) saved: Option<Saved>,
     build: Option<Build>,
     failure: Option<String>,
+    /// A Background whose Frame Cache failed to build: it is not tried
+    /// again until the document changes its Background.
+    failed_bg: Option<Background>,
 }
 
-struct Build {
+pub(super) struct Build {
     theme: Theme,
     progress: Arc<BuildProgress>,
     done: Receiver<Result<(), String>>,
@@ -191,9 +204,12 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             saved: None,
             build: None,
             failure: None,
+            failed_bg: None,
         });
         preview.label.clone_from(&theme.label);
-        preview.failure = None;
+        if preview.failed_bg.as_ref() != Some(&theme.background) {
+            preview.failure = None;
+        }
         preview.wanted = Some(theme);
         if first {
             // Triggers stop counting at once.
@@ -209,6 +225,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         let Some(preview) = self.preview.take() else {
             return;
         };
+        // Two builds of one cache share a folder: the next preview waits
+        // for this one to be done.
+        self.preview_leftover = preview.build;
         if let Some(saved) = preview.saved {
             self.restore(saved);
             if self.mode == crate::PlaybackState::Stopped {
@@ -280,6 +299,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// Returns how soon it wants another tick.
     pub(super) fn step_preview(&mut self, now: Duration) -> Option<Duration> {
         self.poll_preview_file(now);
+        if let Some(left) = &self.preview_leftover {
+            if !matches!(left.done.try_recv(), Err(TryRecvError::Empty)) {
+                self.preview_leftover = None;
+            }
+        }
         let file_wait = self.preview_file.as_ref().map(|_| FILE_POLL);
         let Some(mut preview) = self.preview.take() else {
             return file_wait;
@@ -306,12 +330,15 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                             self.open_preview(preview, &wanted, now);
                         }
                         Some(wanted) => preview.wanted = Some(wanted),
-                        None => self.open_preview(preview, &build.theme, now),
+                        // Nothing wanted now: the document went back to what
+                        // is already shown, and this cache is just kept.
+                        None => {}
                     }
                 }
                 Ok(Err(why)) => {
                     preview.failure = Some(why);
-                    // Not tried again until the document changes.
+                    // Not tried again until the document changes Background.
+                    preview.failed_bg = Some(build.theme.background.clone());
                     if preview
                         .wanted
                         .as_ref()
@@ -322,6 +349,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 }
                 Err(TryRecvError::Disconnected) => {
                     preview.failure = Some("building the Frame Cache failed".to_owned());
+                    preview.failed_bg = Some(build.theme.background.clone());
                     preview.wanted = None;
                 }
             }
@@ -339,21 +367,29 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             self.redraw_preview(preview, &theme, now);
             return building;
         }
-        if preview.build.is_some() {
-            // One build at a time; this Background is next.
+        if preview.failed_bg.as_ref() == Some(&theme.background) {
+            preview.wanted = None;
             return building;
         }
-        let theme = preview.wanted.clone().expect("checked above");
+        let theme = theme.clone();
         if moves(&theme) {
+            // One build at a time, and none while an ended preview's runs.
+            if preview.build.is_some() {
+                return building;
+            }
+            if self.preview_leftover.is_some() {
+                return Some(BUILD_POLL);
+            }
             self.start_build(preview, theme);
             return Some(BUILD_POLL);
         }
+        // A picture needs no build, whatever is building for another video.
         if let Some(left) = rate_limit(preview, now) {
             return Some(left);
         }
         preview.wanted = None;
         self.open_preview(preview, &theme, now);
-        None
+        building
     }
 
     /// Draws `theme`'s widgets over the Background already in play.
@@ -377,12 +413,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             preview.failure = Some("this player cannot preview".to_owned());
             return;
         };
-        let video = VideoOptions {
-            ffmpeg: host.host.ffmpeg.clone(),
-            cache_root: host.host.cache_root.clone(),
-            cache_limit_bytes: self.settings.cache_limit_bytes(),
-            fps: self.settings.fps,
-        };
+        let video = host.video(&self.settings);
         match host.open(theme, &video) {
             Ok(scene) => {
                 let old = self.swap_scene(scene.renderer, scene.backdrop, Some(scene.loader));
@@ -392,6 +423,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 preview.shown_bg = Some(theme.background.clone());
                 preview.applied_at = Some(now);
                 preview.failure = None;
+                preview.failed_bg = None;
                 if self.mode == crate::PlaybackState::Stopped {
                     self.unload(now);
                 }
@@ -408,12 +440,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             return;
         };
         preview.wanted = Some(theme.clone());
-        let video = VideoOptions {
-            ffmpeg: host.host.ffmpeg.clone(),
-            cache_root: host.host.cache_root.clone(),
-            cache_limit_bytes: self.settings.cache_limit_bytes(),
-            fps: self.settings.fps,
-        };
+        let video = host.video(&self.settings);
         let (library, info) = (host.host.library.clone(), host.info.clone());
         let progress = Arc::new(BuildProgress::new());
         let (tx, done) = mpsc::channel();

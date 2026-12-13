@@ -692,3 +692,133 @@ fn a_previewed_video_builds_its_cache_aside_and_switches_when_it_is_ready() {
         frames(&sent)
     );
 }
+
+/// A preview-capable player of "Space" whose host library is `library`.
+fn previewing_player(
+    scratch: &Scratch,
+    library: Library,
+    ffmpeg: PathBuf,
+) -> Player<aioscreen_lcd::fake::FakeTransport, NoSensors, FakeClock> {
+    use aioscreen_player::{PreviewHost, Settings};
+    let before = theme("Space");
+    let lcd = connected_lcd();
+    let backdrop = load_scene(&before, &common::library(), lcd.info().canvas_size()).unwrap();
+    let settings = Settings {
+        fps: 10,
+        ..Settings::default()
+    };
+    Player::new(
+        lcd,
+        renderer(&before),
+        Box::new(backdrop),
+        NoSensors,
+        clock(),
+    )
+    .with_settings(settings)
+    .with_preview_host(PreviewHost {
+        library,
+        ffmpeg: Some(ffmpeg),
+        cache_root: scratch.path("cache"),
+        font_dirs: Some(vec![manifest("tests/fixtures/fonts")]),
+    })
+}
+
+#[test]
+fn a_video_that_cannot_be_built_is_not_tried_again_until_the_background_changes() {
+    use aioscreen_player::PreviewPhase;
+    use aioscreen_theme::ThemeDocument;
+
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let document = ThemeDocument::open(library.theme_file("1780640224000_ONCE").unwrap()).unwrap();
+    let mut player = previewing_player(&scratch, library, scratch.path("no-such-ffmpeg.exe"));
+    player.tick().unwrap();
+    player.preview(document.theme().clone());
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !matches!(
+        player.preview_status().unwrap().phase,
+        PreviewPhase::Failed(_)
+    ) {
+        player.step().unwrap();
+        assert!(std::time::Instant::now() < deadline, "it never failed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Each further edit of the same Background leaves the failure up and
+    // starts no new build.
+    for _ in 0..10 {
+        player.preview(document.theme().clone());
+        player.step().unwrap();
+        let phase = player.preview_status().unwrap().phase;
+        assert!(matches!(phase, PreviewPhase::Failed(_)), "{phase:?}");
+    }
+}
+
+#[test]
+fn going_back_to_the_shown_background_drops_the_build_that_was_for_another() {
+    use aioscreen_player::PreviewPhase;
+    use aioscreen_theme::ThemeDocument;
+
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    // The Space Theme and its picture join the library next to the video.
+    let from = common::library();
+    for sub in ["themes", "media/image"] {
+        fs::create_dir_all(library.root().join(sub)).unwrap();
+        for entry in fs::read_dir(from.root().join(sub)).unwrap() {
+            let entry = entry.unwrap();
+            let to = library.root().join(sub).join(entry.file_name());
+            if !to.exists() {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    let video = ThemeDocument::open(library.theme_file("1780640224000_ONCE").unwrap()).unwrap();
+    let space = ThemeDocument::open(library.theme_file("Space").unwrap()).unwrap();
+    let mut player = previewing_player(&scratch, library, ffmpeg());
+    player.tick().unwrap();
+    // Show Space, ask for the video (its build starts), then ask for Space again.
+    player.preview(space.theme().clone());
+    player.step().unwrap();
+    player.preview(video.theme().clone());
+    player.step().unwrap();
+    assert!(matches!(
+        player.preview_status().unwrap().phase,
+        PreviewPhase::Building(_)
+    ));
+    player.preview(space.theme().clone());
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while matches!(
+        player.preview_status().unwrap().phase,
+        PreviewPhase::Building(_)
+    ) {
+        player.step().unwrap();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the build never ended"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..3 {
+        player.step().unwrap();
+    }
+    let (lcd, _) = player.into_parts();
+    let frames: Vec<_> = sent_frames(&lcd.into_transport())
+        .iter()
+        .map(|jpeg| {
+            image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+                .unwrap()
+                .to_rgb8()
+        })
+        .collect();
+    let (first, last) = (frames.first().unwrap(), frames.last().unwrap());
+    let total: u64 = first
+        .as_raw()
+        .iter()
+        .zip(last.as_raw())
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    assert!(
+        (total as f64 / first.as_raw().len() as f64) < 1.0,
+        "the LCD still shows Space, not the video the build was for"
+    );
+}
