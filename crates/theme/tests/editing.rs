@@ -1,0 +1,391 @@
+//! Editing Themes, over copies of the real fixtures. Every test works in its
+//! own temporary folder, removed when the test ends.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use aioscreen_theme::{EditError, Library, ThemeDocument};
+use serde_json::Value;
+
+const WATCHING_UNIVERSE: &str = "46_2400_1080_WatchingUniverse_clock.json";
+const SMALL_GROUPS: &str = "23_480_340_small_theme_groups.json";
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library/themes")
+}
+
+/// A library folder under the system temp dir, removed on drop.
+struct Sandbox {
+    root: PathBuf,
+}
+
+impl Sandbox {
+    fn with(files: &[&str]) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "aioscreen-theme-edit-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let sandbox = Self { root };
+        fs::create_dir_all(sandbox.themes()).unwrap();
+        for file in files {
+            fs::copy(fixtures().join(file), sandbox.themes().join(file)).unwrap();
+        }
+        sandbox
+    }
+
+    fn themes(&self) -> PathBuf {
+        self.root.join("themes")
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.themes().join(name)
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.themes())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // A test may leave a read-only file behind when it fails midway.
+        if let Ok(entries) = fs::read_dir(self.themes()) {
+            for entry in entries.flatten() {
+                if let Ok(meta) = entry.metadata() {
+                    let mut perms = meta.permissions();
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(entry.path(), perms);
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The paths of the leaves that differ between two documents.
+fn differences(a: &Value, b: &Value) -> Vec<String> {
+    fn walk(path: String, a: &Value, b: &Value, out: &mut Vec<String>) {
+        match (a, b) {
+            (Value::Object(x), Value::Object(y)) if x.keys().eq(y.keys()) => {
+                for (key, value) in x {
+                    walk(format!("{path}/{key}"), value, &y[key], out);
+                }
+            }
+            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+                for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                    walk(format!("{path}/{i}"), p, q, out);
+                }
+            }
+            _ if a == b => {}
+            _ => out.push(path),
+        }
+    }
+    let mut out = Vec::new();
+    walk(String::new(), a, b, &mut out);
+    out
+}
+
+fn saved_copies(sandbox: &Sandbox, before: &[String]) -> Vec<String> {
+    sandbox
+        .names()
+        .into_iter()
+        .filter(|n| !before.contains(n))
+        .collect()
+}
+
+#[test]
+fn opening_and_writing_back_loses_nothing() {
+    let mut types = Vec::new();
+    for entry in fs::read_dir(fixtures()).unwrap() {
+        let path = entry.unwrap().path();
+        let Ok(doc) = ThemeDocument::open(&path) else {
+            continue; // 99_broken.json
+        };
+        let original = read_json(&path);
+        let written: Value = serde_json::from_str(&doc.to_json_string()).unwrap();
+        assert_eq!(written, original, "{}", path.display());
+        types.extend(doc.theme().widgets.iter().map(|w| w.item_type.clone()));
+    }
+    for kept in ["arc", "group", "media", "block", "progress"] {
+        assert!(
+            types.iter().any(|t| t == kept),
+            "no fixture Item of type {kept}"
+        );
+    }
+}
+
+#[test]
+fn every_item_is_listed_whether_or_not_it_is_drawn() {
+    let doc = ThemeDocument::open(fixtures().join(SMALL_GROUPS)).unwrap();
+    let listed = doc.theme().widgets.len();
+    let in_file = doc.json()["children"].as_array().unwrap().len();
+    assert_eq!(listed, in_file);
+    let block = doc.item("sihC").unwrap();
+    assert_eq!(block.item_type, "block");
+    assert_eq!(block.size, Some((479.0, 48.0)));
+}
+
+#[test]
+fn a_move_changes_the_style_position_and_nothing_else() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let mut doc = ThemeDocument::open(sandbox.file(WATCHING_UNIVERSE)).unwrap();
+    let before = doc.json().clone();
+    doc.move_item("st02", 100.0, 200.0).unwrap();
+
+    assert_eq!(
+        differences(&before, doc.json()),
+        ["/children/1/children/x", "/children/1/children/y"]
+    );
+    let moved = doc.item("st02").unwrap();
+    assert_eq!((moved.x, moved.y), (100.0, 200.0));
+    assert_eq!(doc.json()["children"][1]["children"]["x"], 100);
+    assert_eq!(doc.json()["children"][1]["tx"], before["children"][1]["tx"]);
+}
+
+#[test]
+fn a_move_is_in_canvas_coordinates_so_the_item_offset_is_subtracted() {
+    let mut doc = ThemeDocument::open(fixtures().join(SMALL_GROUPS)).unwrap();
+    // The block sits at style x 80 with tx -81: canvas x -1.
+    assert_eq!(doc.item("sihC").unwrap().x, -1.0);
+    doc.move_item("sihC", 10.0, 20.5).unwrap();
+    let item = &doc.json()["children"][0];
+    assert_eq!(item["children"]["x"], 91);
+    assert_eq!(item["children"]["y"], serde_json::json!(20.5 - 292.0));
+    assert_eq!(
+        (item["tx"].as_i64(), item["ty"].as_i64()),
+        (Some(-81), Some(292))
+    );
+    let moved = doc.item("sihC").unwrap();
+    assert_eq!((moved.x, moved.y), (10.0, 20.5));
+}
+
+#[test]
+fn a_vendor_group_is_listed_but_cannot_be_moved() {
+    let groups = "23_480_340_small_theme_groups.json";
+    let sandbox = Sandbox::with(&[groups]);
+    let mut doc = ThemeDocument::open(sandbox.file(groups)).unwrap();
+    assert_eq!(doc.item("tnUh").unwrap().item_type, "group");
+    let err = doc.move_item("tnUh", 10.0, 10.0).unwrap_err();
+    assert!(matches!(err, EditError::NotMovable(id) if id == "1749213387000_tnUh"));
+    assert!(!doc.undo(), "a refused move is not an edit");
+}
+
+#[test]
+fn an_item_without_a_style_object_cannot_be_moved() {
+    let sandbox = Sandbox::with(&[]);
+    let path = sandbox.file("1_100_100_x_a.json");
+    fs::write(
+        &path,
+        r#"{"id":"a","deviceWidth":100,"deviceHeight":100,"children":[
+            {"id":"1_grp","type":"group","children":[{"id":"1_in"}],"tx":3,"ty":4}]}"#,
+    )
+    .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    assert_eq!(doc.theme().widgets.len(), 1, "the group is still listed");
+    assert_eq!(doc.item("grp").unwrap().x, 3.0);
+    let err = doc.move_item("grp", 1.0, 1.0).unwrap_err();
+    assert!(matches!(err, EditError::NotMovable(id) if id == "1_grp"));
+}
+
+#[test]
+fn undo_and_redo_walk_the_edits_and_a_new_edit_ends_redo() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let mut doc = ThemeDocument::open(sandbox.file(WATCHING_UNIVERSE)).unwrap();
+    let start = doc.json().clone();
+    assert!(!doc.undo(), "nothing to undo yet");
+
+    doc.move_item("st02", 100.0, 200.0).unwrap();
+    let first = doc.json().clone();
+    doc.move_item("st02", 300.0, 400.0).unwrap();
+
+    assert!(doc.undo());
+    assert_eq!(doc.json(), &first);
+    assert_eq!(doc.item("st02").unwrap().x, 100.0);
+    assert!(doc.undo());
+    assert_eq!(doc.json(), &start);
+    assert!(!doc.undo());
+
+    assert!(doc.redo());
+    assert_eq!(doc.json(), &first);
+
+    doc.move_item("st03", 5.0, 6.0).unwrap();
+    assert!(!doc.redo(), "a new edit ends the redo line");
+}
+
+#[test]
+fn items_are_found_by_id_or_by_the_end_of_it() {
+    let doc = ThemeDocument::open(fixtures().join(WATCHING_UNIVERSE)).unwrap();
+    assert_eq!(doc.item("st02").unwrap().id, "1796861900002_st02");
+    assert_eq!(
+        doc.item("1796861900002_st02").unwrap().id,
+        "1796861900002_st02"
+    );
+    match doc.item("1").unwrap_err() {
+        EditError::Ambiguous { matches, .. } => {
+            assert_eq!(
+                matches,
+                [
+                    "1796861900001_st01",
+                    "1796861900011_st11",
+                    "1796861900021_st21"
+                ]
+            );
+        }
+        other => panic!("expected Ambiguous, got {other}"),
+    }
+    assert!(matches!(doc.item("nope"), Err(EditError::NoSuchItem(q)) if q == "nope"));
+    assert!(matches!(doc.item(""), Err(EditError::NoSuchItem(_))));
+}
+
+#[test]
+fn an_item_without_a_type_is_still_listed_and_movable() {
+    let sandbox = Sandbox::with(&[]);
+    let path = sandbox.file("1_100_100_x_a.json");
+    fs::write(
+        &path,
+        r#"{"id":"a","deviceWidth":100,"deviceHeight":100,"children":[
+            {"id":"1_odd","children":{"x":5,"y":6}}]}"#,
+    )
+    .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    assert_eq!(doc.item("odd").unwrap().item_type, "");
+    assert_eq!(doc.move_item("odd", 7.0, 8.0).unwrap(), "1_odd");
+    assert_eq!(
+        (doc.item("odd").unwrap().x, doc.item("odd").unwrap().y),
+        (7.0, 8.0)
+    );
+}
+
+#[test]
+fn the_first_save_of_a_vendor_theme_makes_an_edited_copy() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE, "41_2400_1080_Space.json"]);
+    let original_path = sandbox.file(WATCHING_UNIVERSE);
+    let original_bytes = fs::read(&original_path).unwrap();
+    let before = sandbox.names();
+
+    let mut doc = ThemeDocument::open(&original_path).unwrap();
+    assert!(!doc.is_edited_copy());
+    doc.move_item("st02", 100.0, 200.0).unwrap();
+    let saved = doc.save().unwrap();
+
+    assert!(saved.copied);
+    assert_eq!(saved.label, "WatchingUniverse (edited)");
+    assert_eq!(fs::read(&original_path).unwrap(), original_bytes);
+    let added = saved_copies(&sandbox, &before);
+    assert_eq!(added.len(), 1, "{added:?}");
+    let json = read_json(&sandbox.file(&added[0]));
+    let id = json["id"].as_str().unwrap();
+    let (millis, letters) = id.split_once('_').unwrap();
+    assert!(millis.chars().all(|c| c.is_ascii_digit()) && !millis.is_empty());
+    assert!(letters.len() == 4 && letters.chars().all(|c| c.is_ascii_alphabetic()));
+    assert_ne!(id, "1796860656000_SIGI");
+    assert_eq!(
+        added[0],
+        format!("47_2400_1080_WatchingUniverse (edited)_{id}.json")
+    );
+    assert_eq!(json["label"], "WatchingUniverse (edited)");
+    assert_eq!(json["title"], millis);
+    assert_eq!(json["aioscreenlite"]["editedFrom"], "1796860656000_SIGI");
+    assert_eq!(json["children"][1]["children"]["x"], 100);
+    assert_eq!(saved.path, sandbox.file(&added[0]));
+    assert_eq!(doc.path(), saved.path);
+    assert!(doc.is_edited_copy());
+    assert_eq!(doc.theme().id, id);
+}
+
+#[test]
+fn later_saves_go_in_place_and_a_second_copy_gets_the_next_name() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let original_path = sandbox.file(WATCHING_UNIVERSE);
+    let before = sandbox.names();
+
+    let mut doc = ThemeDocument::open(&original_path).unwrap();
+    doc.move_item("st02", 100.0, 200.0).unwrap();
+    let first = doc.save().unwrap();
+    let after_first = sandbox.names();
+
+    doc.move_item("st02", 7.0, 8.0).unwrap();
+    let again = doc.save().unwrap();
+    assert!(!again.copied);
+    assert_eq!(again.path, first.path);
+    assert_eq!(sandbox.names(), after_first, "no new file");
+    assert_eq!(read_json(&first.path)["children"][1]["children"]["x"], 7);
+
+    let mut other = ThemeDocument::open(&original_path).unwrap();
+    other.move_item("st03", 1.0, 2.0).unwrap();
+    let second = other.save().unwrap();
+    assert!(second.copied);
+    assert_eq!(second.label, "WatchingUniverse (edited 2)");
+    let added = saved_copies(&sandbox, &after_first);
+    assert_eq!(added.len(), 1);
+    assert!(added[0].starts_with("48_2400_1080_WatchingUniverse (edited 2)_"));
+    assert_eq!(before.len() + 2, sandbox.names().len());
+}
+
+#[test]
+fn a_label_with_path_characters_is_safe_in_the_file_name() {
+    let sandbox = Sandbox::with(&[]);
+    let path = sandbox.file("5_100_100_x_a.json");
+    fs::write(
+        &path,
+        r#"{"id":"a","label":"a/b:c","deviceWidth":100,"deviceHeight":100,"children":[]}"#,
+    )
+    .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    let saved = doc.save().unwrap();
+    let name = saved
+        .path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(name.starts_with("6_100_100_a_b_c (edited)_"), "{name}");
+}
+
+#[test]
+#[cfg(windows)]
+fn a_failed_write_leaves_the_old_file_whole() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let mut doc = ThemeDocument::open(sandbox.file(WATCHING_UNIVERSE)).unwrap();
+    doc.move_item("st02", 100.0, 200.0).unwrap();
+    let copy = doc.save().unwrap().path;
+    let bytes = fs::read(&copy).unwrap();
+    let names = sandbox.names();
+
+    let mut perms = fs::metadata(&copy).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&copy, perms).unwrap();
+    doc.move_item("st02", 300.0, 400.0).unwrap();
+    let result = doc.save();
+    let mut perms = fs::metadata(&copy).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    fs::set_permissions(&copy, perms).unwrap();
+
+    assert!(result.is_err());
+    assert_eq!(fs::read(&copy).unwrap(), bytes);
+    assert_eq!(sandbox.names(), names, "no temporary file left behind");
+}
+
+#[test]
+fn a_theme_file_is_found_by_id_or_label_and_unknown_names_fail() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE, "41_2400_1080_Space.json"]);
+    let library = Library::new(&sandbox.root);
+    let expected = sandbox.file(WATCHING_UNIVERSE);
+    assert_eq!(library.theme_file("watchinguniverse").unwrap(), expected);
+    assert_eq!(library.theme_file("1796860656000_SIGI").unwrap(), expected);
+    assert!(library.theme_file("nothing like it").is_err());
+}

@@ -37,7 +37,7 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Planned (spec #24, ADR 0005): none of these exist yet. Until they land, Themes are made in the **Vendor App**.
+Spec #24, ADR 0005. So far only the **Edited Copy** and `aioscreen theme show|move` exist; the rest is planned.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.

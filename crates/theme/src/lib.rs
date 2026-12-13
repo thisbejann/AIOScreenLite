@@ -5,6 +5,7 @@
 //! options; anything this player does not draw still parses, as
 //! [`WidgetKind::Other`], so one odd Theme never hides the rest of the library.
 
+mod edit;
 mod parse;
 
 use std::fmt;
@@ -12,6 +13,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use edit::{EditError, Saved, ThemeDocument};
 pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
 #[derive(Debug)]
@@ -177,9 +179,18 @@ pub struct TextShadow {
     pub color: Rgba,
 }
 
-/// A Sensor Widget (or fixed label) with the styling the Theme gives it.
+/// An Item of the Theme: a Sensor Widget, fixed label or bar with the styling
+/// the Theme gives it, or an Item this player does not draw
+/// ([`WidgetKind::Other`]), kept so it can be listed and moved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widget {
+    /// The Item id the Theme stores, such as `1796861900002_st02`; empty when
+    /// the entry has none.
+    pub id: String,
+    /// The Vendor App's `type` for the Item: `data`, `arc`, `group`, ...
+    pub item_type: String,
+    /// Style `width` × `height`, when the Item has both.
+    pub size: Option<(f64, f64)>,
     pub kind: WidgetKind,
     /// The Vendor App's name for the reading, such as `time_current` or
     /// `cpuLayout_temperature`.
@@ -256,6 +267,20 @@ impl Library {
     /// Every Theme that parses, ordered by the number in its file name.
     /// Files that do not parse are skipped.
     pub fn themes(&self) -> Result<Vec<Theme>, ThemeError> {
+        Ok(self.theme_files()?.into_iter().map(|(_, t)| t).collect())
+    }
+
+    /// The file of the Theme with this id or label (ignoring case), found as
+    /// [`find`] does.
+    pub fn theme_file(&self, name: &str) -> Result<PathBuf, ThemeError> {
+        self.theme_files()?
+            .into_iter()
+            .find(|(_, theme)| matches_name(theme, name))
+            .map(|(path, _)| path)
+            .ok_or_else(|| ThemeError::NotFound(name.to_owned()))
+    }
+
+    fn theme_files(&self) -> Result<Vec<(PathBuf, Theme)>, ThemeError> {
         let dir = self.root.join("themes");
         let entries = fs::read_dir(&dir).map_err(|err| ThemeError::Io(dir.clone(), err))?;
         let mut files: Vec<(u32, PathBuf)> = entries
@@ -268,8 +293,8 @@ impl Library {
         Ok(files
             .into_iter()
             .filter_map(|(_, path)| {
-                let text = fs::read_to_string(path).ok()?;
-                parse_theme(&text).ok()
+                let text = fs::read_to_string(&path).ok()?;
+                Some((path, parse_theme(&text).ok()?))
             })
             .collect())
     }
@@ -284,15 +309,20 @@ impl Library {
     }
 }
 
-/// Finds a Theme by id or by label, ignoring case.
+/// Finds a Theme by id, or by label ignoring case. The first match in the
+/// list wins.
 pub fn find<'a>(themes: &'a [Theme], name: &str) -> Result<&'a Theme, ThemeError> {
     themes
         .iter()
-        .find(|t| t.id == name || t.label.eq_ignore_ascii_case(name))
+        .find(|t| matches_name(t, name))
         .ok_or_else(|| ThemeError::NotFound(name.to_owned()))
 }
 
-fn file_number(path: &Path) -> u32 {
+fn matches_name(theme: &Theme, name: &str) -> bool {
+    theme.id == name || theme.label.eq_ignore_ascii_case(name)
+}
+
+pub(crate) fn file_number(path: &Path) -> u32 {
     path.file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| n.split('_').next())
