@@ -57,6 +57,18 @@ Commands:
                         Move an Item (its id, or the end of it, such as st02)
                         to canvas position x,y. A Vendor Theme is copied to an
                         Edited Copy first; the original is never written.
+  theme set <theme> <item> <property>=<value>... [--library DIR]
+                        Change an Item: source, text, format, decimals (0-3),
+                        hideunit, font, size, color (#rrggbb[aa] or r,g,b[,a]),
+                        bold, align (left|center|right), shadow (none or
+                        <dx>,<dy>,<colour>) and scale. A source must be one the
+                        player reads (docs/sensors.md).
+  theme add <theme> reading <source> [<x> <y>] [--library DIR]
+  theme add <theme> text <text> [<x> <y>] [--library DIR]
+                        Add a reading or a fixed text Item at x,y (default:
+                        the canvas centre), styled as the Vendor App adds one.
+  theme remove <theme> <item> [--library DIR]
+                        Delete one Item.
   diag                  Print the running player's state: Playback State,
                         frames, fps, widget texts, CPU and memory.
 
@@ -87,7 +99,7 @@ enum Action {
         seconds: Option<u64>,
     },
     Diag,
-    /// `theme show|move`: edits a Theme file, so it never talks to the LCD.
+    /// `theme show|move|set|add|remove`: edits a Theme file, so it never talks to the LCD.
     Theme(ThemeCommand),
 }
 
@@ -473,20 +485,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             seconds: seconds.map(u64::from),
         },
         "diag" => Action::Diag,
-        "theme" => Action::Theme(
-            match operand().ok_or("theme needs show or move")?.as_str() {
-                "show" => ThemeCommand::Show {
-                    theme: operand().ok_or("theme show needs a Theme name")?,
-                },
-                "move" => ThemeCommand::Move {
-                    theme: operand().ok_or("theme move needs a Theme name")?,
-                    item: operand().ok_or("theme move needs an Item")?,
-                    x: coordinate(&operand().ok_or("theme move needs x and y")?)?,
-                    y: coordinate(&operand().ok_or("theme move needs x and y")?)?,
-                },
-                other => return Err(format!("unknown theme command {other}")),
-            },
-        ),
+        "theme" => Action::Theme(theme_cmd::parse(&mut std::iter::from_fn(&mut operand))?),
         other => return Err(format!("unknown command {other}")),
     };
     if let Some(extra) = operand() {
@@ -503,13 +502,6 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
 fn number(text: &str, what: &str) -> Result<u32, String> {
     text.parse()
         .map_err(|_| format!("{what} takes a number, not {text}"))
-}
-
-fn coordinate(text: &str) -> Result<f64, String> {
-    text.parse::<f64>()
-        .ok()
-        .filter(|n| n.is_finite())
-        .ok_or_else(|| format!("a position is a number, not {text}"))
 }
 
 fn percent(text: &str) -> Result<u8, String> {

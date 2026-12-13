@@ -163,6 +163,7 @@ dependencies = [
  "aioscreen-player",
  "aioscreen-theme",
  "image",
+ "serde_json",
 ]
 
 [[package]]

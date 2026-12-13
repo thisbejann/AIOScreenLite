@@ -80,7 +80,7 @@ fn background(root: &Value) -> Background {
 /// the canvas.
 pub const MAX_PLACEMENT_PERCENT: f64 = 400.0;
 
-fn media_kind(path: &str) -> MediaKind {
+pub(crate) fn media_kind(path: &str) -> MediaKind {
     let lower = path.to_ascii_lowercase();
     if [".mp4", ".webm", ".mov", ".mkv"]
         .iter()
