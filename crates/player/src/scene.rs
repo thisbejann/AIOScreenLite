@@ -1,6 +1,8 @@
 //! A Theme made ready to play: its renderer, its Background, and the loader
 //! that brings the Background back after a Stop.
 
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
 use aioscreen_lcd::DeviceInfo;
 use aioscreen_theme::{Library, Theme};
 
@@ -32,6 +34,40 @@ impl Scene {
         .map(drop)
     }
 
+    /// [`Scene::prepare`] on a thread of its own, when `theme` has a Frame
+    /// Cache to build: a video of minutes takes ffmpeg a while, and the
+    /// player must keep sending keep-alives and answering Quit meanwhile.
+    /// `done` runs once the result can be read, to wake the player.
+    pub fn prepare_off_thread(
+        theme: &Theme,
+        library: &Library,
+        info: &DeviceInfo,
+        video: VideoOptions,
+        done: impl FnOnce() + Send + 'static,
+    ) -> Preparing {
+        let (tx, rx) = mpsc::channel();
+        if !theme
+            .background
+            .media
+            .as_ref()
+            .is_some_and(|m| m.kind.moves())
+        {
+            // Nothing to build: `open` loads the Background itself.
+            let _ = tx.send(Ok(()));
+            return Preparing(rx);
+        }
+        let (theme, library, info) = (theme.clone(), library.clone(), info.clone());
+        std::thread::Builder::new()
+            .name("frame-cache".into())
+            .spawn(move || {
+                let built = Self::prepare(&theme, &library, &info, &video);
+                let _ = tx.send(built.map_err(|e| e.to_string()));
+                done();
+            })
+            .expect("spawn the Frame Cache thread");
+        Preparing(rx)
+    }
+
     /// Loads `theme` for the LCD that `info` describes. A video Background
     /// builds its Frame Cache first if it has none.
     pub fn open(
@@ -53,5 +89,19 @@ impl Scene {
             backdrop,
             loader,
         })
+    }
+}
+
+/// A [`Scene::prepare_off_thread`] under way.
+pub struct Preparing(Receiver<Result<(), String>>);
+
+impl Preparing {
+    /// The build's result, once it is done; then [`Scene::open`] is quick.
+    pub fn result(&self) -> Option<Result<(), String>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err("building its Frame Cache failed".into())),
+        }
     }
 }

@@ -355,3 +355,39 @@ fn adding_and_deleting_a_theme_file_updates_the_theme_list() {
     assert_eq!(shrunk.themes.len(), count, "{:?}", shrunk.themes);
     engine.quit();
 }
+
+#[test]
+fn with_no_theme_to_play_a_theme_saved_later_plays() {
+    let dir = scratch("none-yet");
+    std::fs::write(dir.join("settings.toml"), KEEP_ALL).unwrap();
+    let library = video_library(&dir);
+    let themes = library.root().join("themes");
+    let space = std::fs::read_to_string(themes.join("41_2400_1080_Space.json")).unwrap();
+    for entry in std::fs::read_dir(&themes).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let options = Options {
+        library,
+        settings_path: dir.join("settings.toml"),
+        cache_root: dir.join("cache"),
+        ffmpeg: None,
+        tap: None,
+        diag_pipe: None,
+        test_signals: false,
+    };
+    let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
+    let waiting = wait_for(&engine, Duration::from_secs(10), |s| {
+        s.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("No Theme fits"))
+    });
+    assert!(waiting.note.is_some(), "{waiting:?}");
+    save(&themes.join("41_2400_1080_Space.json"), &space);
+    let playing = wait_for(&engine, Duration::from_secs(5), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    assert_eq!(playing.state, Some(PlaybackState::Playing), "{playing:?}");
+    assert_eq!(playing.theme_id, "1796304118000_77aM");
+    assert_eq!(playing.note, None);
+    engine.quit();
+}

@@ -87,9 +87,9 @@ impl ThemeWatch {
     }
 }
 
-/// A file [`Library`] reads as a Theme.
+/// A file [`Library`] reads as a Theme: any `.json`, hidden ones included.
 fn is_theme_file(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "json") && !is_hidden(path)
+    path.extension().is_some_and(|ext| ext == "json")
 }
 
 fn is_hidden(path: &Path) -> bool {

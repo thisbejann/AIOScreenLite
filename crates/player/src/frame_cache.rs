@@ -12,6 +12,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::{encode_jpeg, PlayerError};
@@ -127,7 +128,12 @@ impl FrameCacheStore {
         let key = cache_key(request)?;
         let dir = self.root.join(&key);
         if !dir.join("index.bin").is_file() {
-            self.build(&ffmpeg()?, request, &dir)?;
+            // A second build of this cache in this process waits for the
+            // first, then finds it built.
+            let _turn = BuildTurn::take(&dir);
+            if !dir.join("index.bin").is_file() {
+                self.build(&ffmpeg()?, request, &dir)?;
+            }
         }
         let cache = FrameCache::open(&dir)?;
         touch(&dir.join("index.bin"));
@@ -200,6 +206,33 @@ impl FrameCacheStore {
                 total -= size;
             }
         }
+    }
+}
+
+/// The right to build one cache in this process. Two builds of a cache
+/// share its build folder ([`build_dir`] tells processes apart, not threads),
+/// so a build waits while another thread builds the same cache.
+struct BuildTurn(PathBuf);
+
+static BUILDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BUILT: Condvar = Condvar::new();
+
+impl BuildTurn {
+    fn take(dir: &Path) -> Self {
+        let mut building = BUILDING.lock().unwrap();
+        while building.iter().any(|d| d == dir) {
+            building = BUILT.wait(building).unwrap();
+        }
+        building.push(dir.to_owned());
+        Self(dir.to_owned())
+    }
+}
+
+impl Drop for BuildTurn {
+    fn drop(&mut self) {
+        let mut building = BUILDING.lock().unwrap();
+        building.retain(|d| *d != self.0);
+        BUILT.notify_all();
     }
 }
 

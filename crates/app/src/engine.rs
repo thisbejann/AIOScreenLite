@@ -3,16 +3,16 @@
 //! the settings file, which it reads whenever it is saved.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
+use aioscreen_lcd::{Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
-    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings, SettingsFile,
-    SystemClock, ThemeWatch, TriggerAction, VideoOptions,
+    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Preparing, Scene, Settings,
+    SettingsFile, SystemClock, ThemeWatch, TriggerAction, VideoOptions,
 };
 use aioscreen_theme::{Library, Theme};
 
@@ -203,51 +203,10 @@ fn needs_frame_cache(theme: &Theme) -> bool {
         .is_some_and(|m| m.kind.moves())
 }
 
-/// Builds `theme`'s Frame Cache, if it needs one, on a thread of its own:
-/// a video of minutes takes ffmpeg a while, and the player must keep
-/// sending keep-alives, following Triggers and answering Quit meanwhile.
-/// `waker` cuts the player's wait short when the build is done: the result
-/// is sent first, so the woken player finds it.
-fn start_build(
-    theme: &Theme,
-    library: &Library,
-    info: &DeviceInfo,
-    video: VideoOptions,
-    waker: Option<aioscreen_player::Waker>,
-) -> Receiver<Result<(), String>> {
-    let (tx, rx) = mpsc::channel();
-    if !needs_frame_cache(theme) {
-        // Nothing to build: `open` loads the Background itself.
-        let _ = tx.send(Ok(()));
-        return rx;
-    }
-    let (theme, library, info) = (theme.clone(), library.clone(), info.clone());
-    std::thread::Builder::new()
-        .name("frame-cache".into())
-        .spawn(move || {
-            let built = Scene::prepare(&theme, &library, &info, &video).map_err(|e| e.to_string());
-            let _ = tx.send(built);
-            if let Some(waker) = waker {
-                waker.wake();
-            }
-        })
-        .expect("spawn the Frame Cache thread");
-    rx
-}
-
-/// A build's result, once it is done.
-fn built(done: &Receiver<Result<(), String>>) -> Option<Result<(), String>> {
-    match done.try_recv() {
-        Ok(result) => Some(result),
-        Err(TryRecvError::Empty) => None,
-        Err(TryRecvError::Disconnected) => Some(Err("building its Frame Cache failed".into())),
-    }
-}
-
 /// A Frame Cache being built for the Scene `wanted`.
 struct Build {
     wanted: Loaded,
-    done: Receiver<Result<(), String>>,
+    done: Preparing,
 }
 
 /// What a loaded Scene was built from; a change in any of them reloads it,
@@ -257,6 +216,14 @@ struct Loaded {
     theme: Theme,
     fps: u32,
     cache_limit_mb: u64,
+}
+
+impl Loaded {
+    fn is(&self, theme: &Theme, settings: &Settings) -> bool {
+        self.theme == *theme
+            && self.fps == settings.fps
+            && self.cache_limit_mb == settings.cache_limit_mb
+    }
 }
 
 fn run<T, F>(connect: F, options: Options, rx: Receiver<Command>, shared: Shared)
@@ -278,22 +245,20 @@ where
     shared.note(None);
     let info = lcd.info().clone();
     let (w, h) = info.content_size();
-    let mut themes = match options.library.themes_for(w, h) {
-        Ok(themes) if !themes.is_empty() => themes,
-        Ok(_) => {
-            shared.note(Some(format!(
-                "No Theme fits the LCD ({w}x{h}). Make one in the Vendor App."
-            )));
-            while !quit_within(&rx, Duration::from_secs(3600)) {}
-            return;
+    // Watched from the start, so a Theme saved while the first one loads (or
+    // while none can play) is not missed.
+    let waker = Arc::clone(&shared.waker);
+    let watch = match ThemeWatch::start(&options.library, move || {
+        if let Some(waker) = waker.lock().unwrap().as_ref() {
+            waker.wake();
         }
+    }) {
+        Ok(watch) => Some(watch),
         Err(why) => {
-            shared.note(Some(format!("Cannot read the Vendor App's Themes: {why}")));
-            while !quit_within(&rx, Duration::from_secs(3600)) {}
-            return;
+            shared.note(Some(format!("Themes saved on disk need a restart: {why}")));
+            None
         }
     };
-    shared.update(|s| s.themes = entries(&themes, &options.library));
 
     let mut fonts = FontBook::system();
     let preparing = |theme: &Theme| {
@@ -329,41 +294,65 @@ where
         scene.map(|scene| (scene, loaded))
     };
 
-    let settings = read_settings(&options.settings_path);
-    // A Theme that will not load leaves the next one to try. Its Frame Cache
-    // is built off this thread, so Quit is answered while it builds.
-    let mut first = None;
-    for theme in chosen(&themes, &settings).into_iter().chain(themes.iter()) {
-        preparing(theme);
-        let build = start_build(
-            theme,
-            &options.library,
-            &info,
-            video_options(&options, &settings),
-            None,
-        );
-        let result = loop {
-            if let Some(result) = built(&build) {
-                break result;
-            }
-            if quit_within(&rx, Duration::from_millis(100)) {
-                let _ = lcd.lcd_off();
-                return;
+    let mut themes;
+    let (scene, mut loaded) = loop {
+        themes = match options.library.themes_for(w, h) {
+            Ok(themes) => themes,
+            Err(why) => {
+                shared.note(Some(format!("Cannot read the Vendor App's Themes: {why}")));
+                Vec::new()
             }
         };
-        match result {
-            Ok(()) => {
-                if let Ok(opened) = open(theme, &settings, &mut fonts) {
-                    first = Some(opened);
-                    break;
-                }
-            }
-            Err(why) => failed(theme, &why),
+        shared.update(|s| s.themes = entries(&themes, &options.library));
+        if themes.is_empty() && shared.status.lock().unwrap().note.is_none() {
+            shared.note(Some(format!(
+                "No Theme fits the LCD ({w}x{h}). Make one in the Vendor App."
+            )));
         }
-    }
-    let Some((scene, mut loaded)) = first else {
-        while !quit_within(&rx, Duration::from_secs(3600)) {}
-        return;
+        let settings = read_settings(&options.settings_path);
+        // A Theme that will not load leaves the next one to try. Its Frame Cache
+        // is built off this thread, so Quit is answered while it builds.
+        let mut first = None;
+        for theme in chosen(&themes, &settings).into_iter().chain(themes.iter()) {
+            preparing(theme);
+            let build = Scene::prepare_off_thread(
+                theme,
+                &options.library,
+                &info,
+                video_options(&options, &settings),
+                || {},
+            );
+            let result = loop {
+                if let Some(result) = build.result() {
+                    break result;
+                }
+                if quit_within(&rx, Duration::from_millis(100)) {
+                    let _ = lcd.lcd_off();
+                    return;
+                }
+            };
+            match result {
+                Ok(()) => {
+                    if let Ok(opened) = open(theme, &settings, &mut fonts) {
+                        first = Some(opened);
+                        break;
+                    }
+                }
+                Err(why) => failed(theme, &why),
+            }
+        }
+        if let Some(opened) = first {
+            break opened;
+        }
+        // Nothing plays: wait for a Theme to be saved, or Quit.
+        loop {
+            if quit_within(&rx, Duration::from_secs(1)) {
+                return;
+            }
+            if watch.as_ref().is_some_and(ThemeWatch::take) {
+                break;
+            }
+        }
     };
 
     let reconnect = connect.clone();
@@ -406,19 +395,6 @@ where
     if let Some(hub) = &hub {
         player = player.with_diag(Arc::clone(hub));
     }
-
-    let waker = Arc::clone(&shared.waker);
-    let watch = match ThemeWatch::start(&options.library, move || {
-        if let Some(waker) = waker.lock().unwrap().as_ref() {
-            waker.wake();
-        }
-    }) {
-        Ok(watch) => Some(watch),
-        Err(why) => {
-            shared.note(Some(format!("Themes saved on disk need a restart: {why}")));
-            None
-        }
-    };
 
     let mut building: Option<Build> = None;
     'run: loop {
@@ -471,46 +447,43 @@ where
             .and_then(|id| themes.iter().find(|t| t.id == id));
         let theme = named.or_else(|| themes.iter().find(|t| t.id == loaded.theme.id));
         if let Some(theme) = theme {
+            // The old Scene plays on while the new one's Frame Cache builds.
+            // A failed load keeps it and is not retried until the settings
+            // change again. Checked every frame, so nothing is cloned here.
+            if loaded.is(theme, &settings) {
+                building = None;
+                continue;
+            }
             let wanted = Loaded {
                 theme: theme.clone(),
                 fps: settings.fps,
                 cache_limit_mb: settings.cache_limit_mb,
             };
-            // The old Scene plays on while the new one's Frame Cache builds.
-            // A failed load keeps it and is not retried until the settings
-            // change again.
-            if wanted == loaded {
+            // A build for what is no longer wanted is dropped; one of the
+            // same Frame Cache waits for it (FrameCacheStore::ensure).
+            if building.as_ref().is_some_and(|b| b.wanted != wanted) {
                 building = None;
-                continue;
-            }
-            // A build for what is no longer wanted is dropped, except one
-            // writing the very Frame Cache the new one needs (same Background
-            // and frame rate): two builds of one cache share its build folder.
-            if let Some(stale) = building.as_ref().filter(|b| b.wanted != wanted) {
-                let same_cache = stale.wanted.theme.background == wanted.theme.background
-                    && stale.wanted.fps == wanted.fps;
-                if built(&stale.done).is_some() || !same_cache {
-                    building = None;
-                } else {
-                    continue;
-                }
             }
             if building.is_none() {
                 preparing(theme);
                 let waker = shared.waker.lock().unwrap().clone();
                 building = Some(Build {
-                    done: start_build(
+                    done: Scene::prepare_off_thread(
                         theme,
                         &options.library,
                         &info,
                         video_options(&options, &settings),
-                        waker,
+                        move || {
+                            if let Some(waker) = waker {
+                                waker.wake();
+                            }
+                        },
                     ),
                     wanted: wanted.clone(),
                 });
             }
             // A Theme with nothing to build is done at once and plays now.
-            if let Some(result) = building.as_ref().and_then(|b| built(&b.done)) {
+            if let Some(result) = building.as_ref().and_then(|b| b.done.result()) {
                 building = None;
                 match result {
                     Ok(()) => {
