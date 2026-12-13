@@ -242,3 +242,121 @@ fn move_on_the_playing_theme_reloads_it_within_a_second() {
     // about 0.3 s.
     assert!(took < Duration::from_millis(2500), "took {took:?}");
 }
+
+fn edited_json(library: &Library) -> serde_json::Value {
+    let copy = library
+        .files()
+        .into_iter()
+        .find(|f| f.contains("(edited)"))
+        .expect("an Edited Copy");
+    serde_json::from_str(&fs::read_to_string(library.0.join("themes").join(copy)).unwrap()).unwrap()
+}
+
+#[test]
+fn set_changes_the_named_properties() {
+    let library = Library::new();
+    let out = stdout(&library.aioscreen(&[
+        "theme",
+        "set",
+        "WatchingUniverse",
+        "st02",
+        "source=graphics_temperature",
+        "color=#ff000080",
+        "size=30",
+        "bold=true",
+        "align=center",
+        "shadow=2,3,0,0,0",
+        "decimals=1",
+        "hideunit=true",
+        "font=Segoe UI",
+        "scale=1.5",
+    ]));
+    assert!(
+        out.contains("set source, color, size, bold, align, shadow, decimals, hideunit, font, scale of st02 in \"WatchingUniverse\""),
+        "{out}"
+    );
+    let json = edited_json(&library);
+    let style = &json["children"][1]["children"];
+    assert_eq!(style["dataSource"], "graphics_temperature");
+    assert_eq!(style["color"], "255,0,0,0.502");
+    assert_eq!(style["fontSize"], 30);
+    assert_eq!(style["align"], "center");
+    assert_eq!(style["textShadow"]["offsetX"], 2);
+    assert_eq!(style["fontFamily"], "\"Segoe UI\"");
+    let shown = stdout(&library.aioscreen(&["theme", "show", "WatchingUniverse (edited)"]));
+    assert_eq!(row(&shown, "st02")[2], "graphics_temperature", "{shown}");
+}
+
+#[test]
+fn set_refuses_a_source_the_player_does_not_read_and_writes_nothing() {
+    let library = Library::new();
+    let out = library.aioscreen(&[
+        "theme",
+        "set",
+        "WatchingUniverse",
+        "st02",
+        "source=cpuLayout_powerDraw",
+    ]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not one the player reads"));
+    let bad = library.aioscreen(&["theme", "set", "WatchingUniverse", "st02", "colour=red"]);
+    assert!(!bad.status.success());
+    let none = library.aioscreen(&["theme", "set", "WatchingUniverse", "st02"]);
+    assert!(!none.status.success());
+    assert_eq!(library.files(), [FIXTURE], "nothing was written");
+}
+
+#[test]
+fn add_and_remove_items() {
+    let library = Library::new();
+    let added = stdout(&library.aioscreen(&[
+        "theme",
+        "add",
+        "WatchingUniverse",
+        "reading",
+        "graphics_utilization",
+        "500",
+        "400",
+    ]));
+    assert!(
+        added.contains("added reading of graphics_utilization as "),
+        "{added}"
+    );
+    assert!(
+        added.contains(" at 500,400 in \"WatchingUniverse\""),
+        "{added}"
+    );
+    let text = stdout(&library.aioscreen(&[
+        "theme",
+        "add",
+        "WatchingUniverse (edited)",
+        "text",
+        "Hello there",
+    ]));
+    assert!(text.contains("at 1200,540"), "the canvas centre: {text}");
+
+    let shown = stdout(&library.aioscreen(&["theme", "show", "WatchingUniverse (edited)"]));
+    assert_eq!(shown.lines().count(), 26, "two more Items: {shown}");
+    let reading = shown
+        .lines()
+        .find(|l| l.contains("graphics_utilization") && l.contains("500"))
+        .unwrap();
+    assert!(reading.contains("data"), "{reading}");
+    assert!(shown.contains("\"Hello there\""), "{shown}");
+
+    let removed =
+        stdout(&library.aioscreen(&["theme", "remove", "WatchingUniverse (edited)", "st02"]));
+    assert!(removed.contains("removed st02"), "{removed}");
+    let shown = stdout(&library.aioscreen(&["theme", "show", "WatchingUniverse (edited)"]));
+    assert_eq!(shown.lines().count(), 25, "{shown}");
+    assert!(!shown.lines().any(|l| l.starts_with("st02 ")), "{shown}");
+
+    let unknown = library.aioscreen(&[
+        "theme",
+        "add",
+        "WatchingUniverse",
+        "reading",
+        "graphics_fanSpeed",
+    ]);
+    assert!(!unknown.status.success());
+}

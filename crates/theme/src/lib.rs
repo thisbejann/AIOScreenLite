@@ -13,7 +13,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use edit::{EditError, Saved, ThemeDocument};
+pub use edit::{EditError, NewItem, Property, Saved, ThemeDocument, Toward, READABLE_SOURCES};
 pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
 #[derive(Debug)]

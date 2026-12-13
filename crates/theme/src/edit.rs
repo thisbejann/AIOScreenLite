@@ -18,6 +18,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
+mod items;
+
+pub use items::{NewItem, Property, Toward, READABLE_SOURCES};
+
 use crate::parse::theme_from_value;
 use crate::{file_number, parse_theme, Theme, ThemeError, Widget};
 
@@ -35,6 +39,20 @@ pub enum EditError {
     NotMovable(String),
     /// A position that is not a finite number.
     BadPosition,
+    /// A data source the player does not read (docs/sensors.md).
+    UnknownSource(String),
+    /// A property value out of its range.
+    BadValue(String),
+    /// The property does not belong to this type of Item.
+    NotApplicable {
+        id: String,
+        item_type: String,
+        property: &'static str,
+    },
+    /// A group cannot be copied.
+    IsGroup(String),
+    /// A group still holding Items cannot be removed.
+    GroupNotEmpty(String),
 }
 
 impl fmt::Display for EditError {
@@ -48,6 +66,24 @@ impl fmt::Display for EditError {
             }
             Self::NotMovable(id) => write!(f, "Item {id} has no position to move"),
             Self::BadPosition => write!(f, "a position must be a finite number"),
+            Self::UnknownSource(source) => write!(
+                f,
+                "data source \"{source}\" is not one the player reads: {}",
+                READABLE_SOURCES.join(", ")
+            ),
+            Self::BadValue(why) => f.write_str(why),
+            Self::NotApplicable {
+                id,
+                item_type,
+                property,
+            } => write!(f, "Item {id} is a {item_type} Item and has no {property}"),
+            Self::IsGroup(id) => write!(f, "Item {id} is a group and cannot be copied"),
+            Self::GroupNotEmpty(id) => {
+                write!(
+                    f,
+                    "Item {id} is a group with Items in it; remove them first"
+                )
+            }
         }
     }
 }
