@@ -13,6 +13,7 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::{encode_jpeg, PlayerError};
@@ -164,7 +165,12 @@ impl FrameCacheStore {
         let key = cache_key(request)?;
         let dir = self.root.join(&key);
         if !dir.join("index.bin").is_file() {
-            self.build(&ffmpeg()?, request, &dir, progress)?;
+            // A second build of this cache in this process waits for the
+            // first, then finds it built.
+            let _turn = BuildTurn::take(&dir);
+            if !dir.join("index.bin").is_file() {
+                self.build(&ffmpeg()?, request, &dir, progress)?;
+            }
         }
         let cache = FrameCache::open(&dir)?;
         touch(&dir.join("index.bin"));
@@ -255,18 +261,39 @@ impl FrameCacheStore {
     }
 }
 
+/// The right to build one cache in this process. Two builds of a cache
+/// share its build folder ([`build_dir`] tells processes apart, not threads),
+/// so a build waits while another thread builds the same cache.
+struct BuildTurn(PathBuf);
+
+static BUILDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BUILT: Condvar = Condvar::new();
+
+impl BuildTurn {
+    fn take(dir: &Path) -> Self {
+        let mut building = BUILDING.lock().unwrap();
+        while building.iter().any(|d| d == dir) {
+            building = BUILT.wait(building).unwrap();
+        }
+        building.push(dir.to_owned());
+        Self(dir.to_owned())
+    }
+}
+
+impl Drop for BuildTurn {
+    fn drop(&mut self) {
+        let mut building = BUILDING.lock().unwrap();
+        building.retain(|d| *d != self.0);
+        BUILT.notify_all();
+    }
+}
+
 /// Where the cache `dir` is built: its whole name (keys hold dots, so no
-/// extension is swapped) plus this process's id and a number for this build,
-/// so no two builds, in this process or another, ever share or delete each
-/// other's half-written frames, even of the same cache.
+/// extension is swapped) plus this process's id, so two processes building
+/// at once never share or delete each other's half-written frames.
 pub fn build_dir(dir: &Path) -> PathBuf {
-    static BUILDS: AtomicU64 = AtomicU64::new(0);
     let mut name = dir.file_name().unwrap_or_default().to_owned();
-    name.push(format!(
-        ".tmp-{}-{}",
-        std::process::id(),
-        BUILDS.fetch_add(1, Ordering::Relaxed)
-    ));
+    name.push(format!(".tmp-{}", std::process::id()));
     dir.with_file_name(name)
 }
 

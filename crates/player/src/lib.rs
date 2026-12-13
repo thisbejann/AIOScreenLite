@@ -27,6 +27,7 @@ mod signals;
 mod state;
 pub mod sysdirs;
 mod tap;
+mod theme_watch;
 mod timefmt;
 #[cfg(windows)]
 mod winsignals;
@@ -48,7 +49,7 @@ pub use player::preview::{PreviewHost, PreviewPhase, PreviewStatus, PREVIEW_EVER
 pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, decide_preview, program_key, Debounce, Decision, PcState};
 pub use render::{sample, widget_text, Renderer, Sample};
-pub use scene::Scene;
+pub use scene::{Preparing, Scene};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
     LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SmnPort,
@@ -61,5 +62,6 @@ pub use settings::{
 pub use signals::{AudioGate, Needs, NoSignals, Signals};
 pub use state::PlaybackState;
 pub use tap::FrameTap;
+pub use theme_watch::ThemeWatch;
 #[cfg(windows)]
 pub use winsignals::{window_title, Waker, WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};

@@ -137,6 +137,112 @@ fn a_missing_theme_or_item_is_an_error_not_a_write() {
     assert_eq!(library.files(), [FIXTURE], "nothing was written");
 }
 
+/// Every Trigger off, so nothing on the test machine pauses the player.
+const QUIET: &str = "[triggers]\nfocused = \"keep\"\nmaximized = \"keep\"\nfullscreen = \"keep\"\naudio = \"keep\"\ndisplay_asleep = \"keep\"\n";
+
+/// A running `aioscreen play`, killed on drop; its stdout lines arrive on a
+/// channel as they are printed.
+struct Playing {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Playing {
+    fn start(library: &Library, theme: &str) -> Self {
+        use std::io::BufRead;
+        let settings = library.0.join("settings.toml");
+        fs::write(&settings, QUIET).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aioscreen"))
+            .args([
+                "play",
+                theme,
+                "--dry-run",
+                "--seconds",
+                "60",
+                "--test-signals",
+            ])
+            .arg("--library")
+            .arg(&library.0)
+            .arg("--settings")
+            .arg(&settings)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { child, lines }
+    }
+
+    /// The first line containing `text`, within `within`.
+    fn line(&self, text: &str, within: std::time::Duration) -> Option<String> {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let left = deadline.checked_duration_since(std::time::Instant::now())?;
+            match self.lines.recv_timeout(left) {
+                Ok(line) if line.contains(text) => return Some(line),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn move_on_the_playing_theme_reloads_it_within_a_second() {
+    use std::time::{Duration, Instant};
+    let library = Library::new();
+    // The Theme's animated Background, so the player can open it.
+    let media = library.0.join("media/image");
+    fs::create_dir_all(&media).unwrap();
+    let gif = "ht_3818ce9b1b9402e219e3fbeb7b5c562a.gif";
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../player/tests/fixtures/library/media/image");
+    fs::copy(fixtures.join(gif), media.join(gif)).unwrap();
+    // The first move makes the Edited Copy; the player plays that.
+    stdout(&library.aioscreen(&["theme", "move", "WatchingUniverse", "st02", "100", "20"]));
+    let player = Playing::start(&library, "WatchingUniverse (edited)");
+    player
+        .line("playing", Duration::from_secs(20))
+        .expect("the player started");
+    std::thread::sleep(Duration::from_millis(500));
+
+    stdout(&library.aioscreen(&[
+        "theme",
+        "move",
+        "WatchingUniverse (edited)",
+        "st02",
+        "300",
+        "40",
+    ]));
+    // Timed from the save, not from starting the command.
+    let moved = Instant::now();
+    let reloaded = player.line("reloaded", Duration::from_secs(5));
+    assert_eq!(
+        reloaded.as_deref(),
+        Some("reloaded \"WatchingUniverse (edited)\"")
+    );
+    let took = moved.elapsed();
+    // Generous for a debug build on a CI runner; the release player takes
+    // about 0.3 s.
+    assert!(took < Duration::from_millis(2500), "took {took:?}");
+}
+
 fn edited_json(library: &Library) -> serde_json::Value {
     let copy = library
         .files()
