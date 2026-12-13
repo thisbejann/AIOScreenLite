@@ -394,8 +394,9 @@ fn style_of(entry: &mut Map<String, Value>) -> &mut Map<String, Value> {
 }
 
 /// `"r,g,b,a"` with alpha 0 to 1, the way the Vendor App stores colours.
+/// Three decimals bring every alpha byte back unchanged.
 fn color_text(c: Rgba) -> String {
-    let alpha = (f64::from(c.a) / 255.0 * 100.0).round() / 100.0;
+    let alpha = (f64::from(c.a) / 255.0 * 1000.0).round() / 1000.0;
     format!("{},{},{},{}", c.r, c.g, c.b, json_number(alpha))
 }
 

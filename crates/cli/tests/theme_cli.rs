@@ -172,7 +172,7 @@ fn set_changes_the_named_properties() {
     let json = edited_json(&library);
     let style = &json["children"][1]["children"];
     assert_eq!(style["dataSource"], "graphics_temperature");
-    assert_eq!(style["color"], "255,0,0,0.5");
+    assert_eq!(style["color"], "255,0,0,0.502");
     assert_eq!(style["fontSize"], 30);
     assert_eq!(style["align"], "center");
     assert_eq!(style["textShadow"]["offsetX"], 2);

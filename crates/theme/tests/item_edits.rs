@@ -137,7 +137,7 @@ fn set_values_are_written_the_way_the_vendor_app_writes_them() {
     let entry = &doc.json()["children"][1];
     let style = &entry["children"];
     assert_eq!(style["fontFamily"], "\"Segoe UI\"");
-    assert_eq!(style["color"], "255,0,0,0.5");
+    assert_eq!(style["color"], "255,0,0,0.502");
     assert_eq!(style["fontStyle"], json!(["bold"]));
     assert_eq!(style["tofixCount"], 1);
     assert_eq!(style["hideUnit"], true);
@@ -498,4 +498,14 @@ fn set_background_writes_a_picture_or_a_video_as_the_vendor_app_does() {
     };
     assert!(doc.set_background(Some("a.jpg"), bad).is_err());
     assert_eq!(doc.json(), &before);
+}
+
+#[test]
+fn every_alpha_reads_back_as_it_was_set() {
+    let mut doc = watching_universe();
+    for a in 0..=255u8 {
+        let color = Rgba { a, ..RED };
+        doc.set("st02", &[Property::Color(color)]).unwrap();
+        assert_eq!(doc.item("st02").unwrap().color, color);
+    }
 }
