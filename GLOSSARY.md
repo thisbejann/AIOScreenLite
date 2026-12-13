@@ -28,6 +28,30 @@ The video or image that fills a **Theme**.
 An element of a **Theme** that shows live PC data, such as a temperature, a load or the clock.
 _Avoid_: overlay, gauge (unless it is literally a gauge)
 
+**Item**:
+Any element of a **Theme**'s `children[]`: a **Sensor Widget**, a fixed text, or a kind the player does not draw yet (bar, arc, picture, group).
+_Avoid_: element, layer, node
+
+**Item id**:
+The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_st02`. Tools name an **Item** by any unique ending of it (`st02`).
+
+## Editing
+
+Planned (spec #24, ADR 0005): none of these exist yet. Until they land, Themes are made in the **Vendor App**.
+
+**Theme Editor**:
+The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
+_Avoid_: designer, builder
+
+**Edited Copy**:
+The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" and marked as ours. Later edits save into it; the original is never written.
+
+**Edit Preview**:
+The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep.
+
+**Placeholder**:
+A labelled dashed box the **Theme Editor** shows for an **Item** the player cannot draw yet; it can be moved and deleted.
+
 ## Playback
 
 **Playback State**:
