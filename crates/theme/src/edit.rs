@@ -13,12 +13,13 @@ use std::fs;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
 use crate::parse::theme_from_value;
-use crate::{parse_theme, Theme, ThemeError, Widget};
+use crate::{file_number, parse_theme, Theme, ThemeError, Widget};
 
 #[derive(Debug)]
 pub enum EditError {
@@ -39,7 +40,7 @@ pub enum EditError {
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(path, err) => write!(f, "cannot write {}: {err}", path.display()),
+            Self::Io(path, err) => write!(f, "{}: {err}", path.display()),
             Self::Theme(err) => err.fmt(f),
             Self::NoSuchItem(query) => write!(f, "no such Item \"{query}\""),
             Self::Ambiguous { query, matches } => {
@@ -121,6 +122,9 @@ impl ThemeDocument {
     /// The Item with this id, or the one id ending in `query` (`st02` for
     /// `1796861900002_st02`). An exact id always wins.
     pub fn item(&self, query: &str) -> Result<&Widget, EditError> {
+        if query.is_empty() {
+            return Err(EditError::NoSuchItem(query.to_owned()));
+        }
         let items = || self.theme.widgets.iter().filter(|w| !w.id.is_empty());
         if let Some(exact) = items().find(|w| w.id == query) {
             return Ok(exact);
@@ -138,7 +142,8 @@ impl ThemeDocument {
 
     /// Moves an Item to a canvas position, as `Widget::x` and `y` report it.
     /// Only the style's `x` and `y` change; the Item's `tx` and `ty` stay.
-    pub fn move_item(&mut self, query: &str, x: f64, y: f64) -> Result<(), EditError> {
+    /// Returns the moved Item's full id.
+    pub fn move_item(&mut self, query: &str, x: f64, y: f64) -> Result<String, EditError> {
         if !x.is_finite() || !y.is_finite() {
             return Err(EditError::BadPosition);
         }
@@ -162,7 +167,7 @@ impl ThemeDocument {
         style.insert("x".into(), json_number(x - tx));
         style.insert("y".into(), json_number(y - ty));
         self.replace_json(json)?;
-        Ok(())
+        Ok(id)
     }
 
     /// Takes back the last edit. False when there is none.
@@ -297,13 +302,19 @@ fn new_id() -> (String, String) {
 fn file_safe(label: &str) -> String {
     label
         .chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
 /// What the Theme folder already uses: file numbers and labels.
 struct Folder {
-    highest_number: u64,
+    highest_number: u32,
     labels: Vec<String>,
 }
 
@@ -318,11 +329,7 @@ impl Folder {
             if path.extension().is_none_or(|ext| ext != "json") {
                 continue;
             }
-            let number = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.split('_').next())
-                .and_then(|n| n.parse::<u64>().ok());
+            let number = Some(file_number(&path)).filter(|&n| n != u32::MAX);
             folder.highest_number = folder.highest_number.max(number.unwrap_or(0));
             let theme = fs::read_to_string(&path)
                 .ok()
@@ -354,7 +361,12 @@ fn write_atomically(target: &Path, bytes: &[u8]) -> Result<(), EditError> {
     let name = target
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let temp = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let temp = target.with_file_name(format!(
+        ".{name}.{}-{}.tmp",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
     let result = (|| -> io::Result<()> {
         let mut file = fs::File::create(&temp)?;
         file.write_all(bytes)?;

@@ -179,7 +179,9 @@ pub struct TextShadow {
     pub color: Rgba,
 }
 
-/// A Sensor Widget (or fixed label) with the styling the Theme gives it.
+/// An Item of the Theme: a Sensor Widget, fixed label or bar with the styling
+/// the Theme gives it, or an Item this player does not draw
+/// ([`WidgetKind::Other`]), kept so it can be listed and moved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widget {
     /// The Item id the Theme stores, such as `1796861900002_st02`; empty when
@@ -320,7 +322,7 @@ fn matches_name(theme: &Theme, name: &str) -> bool {
     theme.id == name || theme.label.eq_ignore_ascii_case(name)
 }
 
-fn file_number(path: &Path) -> u32 {
+pub(crate) fn file_number(path: &Path) -> u32 {
     path.file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| n.split('_').next())

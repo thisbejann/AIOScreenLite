@@ -236,6 +236,26 @@ fn items_are_found_by_id_or_by_the_end_of_it() {
         other => panic!("expected Ambiguous, got {other}"),
     }
     assert!(matches!(doc.item("nope"), Err(EditError::NoSuchItem(q)) if q == "nope"));
+    assert!(matches!(doc.item(""), Err(EditError::NoSuchItem(_))));
+}
+
+#[test]
+fn an_item_without_a_type_is_still_listed_and_movable() {
+    let sandbox = Sandbox::with(&[]);
+    let path = sandbox.file("1_100_100_x_a.json");
+    fs::write(
+        &path,
+        r#"{"id":"a","deviceWidth":100,"deviceHeight":100,"children":[
+            {"id":"1_odd","children":{"x":5,"y":6}}]}"#,
+    )
+    .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    assert_eq!(doc.item("odd").unwrap().item_type, "");
+    assert_eq!(doc.move_item("odd", 7.0, 8.0).unwrap(), "1_odd");
+    assert_eq!(
+        (doc.item("odd").unwrap().x, doc.item("odd").unwrap().y),
+        (7.0, 8.0)
+    );
 }
 
 #[test]

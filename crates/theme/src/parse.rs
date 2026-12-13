@@ -95,7 +95,11 @@ fn media_kind(path: &str) -> MediaKind {
 }
 
 fn widget(entry: &Value) -> Option<Widget> {
-    let item_type = entry.get("type").and_then(Value::as_str)?;
+    entry.as_object()?;
+    let item_type = entry
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     // A group keeps its members in an array; it still is an Item to list and
     // move, with nothing to draw.
     let empty = Value::Null;

@@ -24,8 +24,8 @@ pub fn run(command: ThemeCommand, library: &Library) -> Result<(), String> {
         ThemeCommand::Move { theme, item, x, y } => {
             let mut doc = open(library, &theme)?;
             let label = doc.theme().label.clone();
-            let short = short_id(&doc.item(&item).map_err(|e| e.to_string())?.id).to_owned();
-            doc.move_item(&item, x, y).map_err(|e| e.to_string())?;
+            let id = doc.move_item(&item, x, y).map_err(|e| e.to_string())?;
+            let short = short_id(&id);
             let saved = doc.save().map_err(|e| e.to_string())?;
             println!(
                 "moved {short} to {},{} in \"{label}\"",
@@ -56,14 +56,23 @@ fn show(doc: &ThemeDocument) {
     );
     for item in &theme.widgets {
         println!(
-            "{:<8} {:<9} {:<28} {:>8} {:>8} {:>6.2}",
+            "{:<8} {:<9} {:<28} {:>8} {:>8} {:>6}",
             short_id(&item.id),
             item.item_type,
             shows(item),
             position(item.x),
             position(item.y),
-            item.scale
+            scale(item)
         );
+    }
+}
+
+/// One number, or `x×y` when the Item is stretched.
+fn scale(item: &Widget) -> String {
+    if item.scale == item.scale_y {
+        format!("{:.2}", item.scale)
+    } else {
+        format!("{:.2}×{:.2}", item.scale, item.scale_y)
     }
 }
 
