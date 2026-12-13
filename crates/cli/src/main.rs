@@ -9,8 +9,8 @@ use std::time::Duration;
 use aioscreen_lcd::{null, Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
-    default_cache_root, Clock, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player,
-    Reconnect, Scene, Settings, SettingsFile, SystemClock, VideoOptions, MAX_FPS,
+    default_cache_root, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player, Reconnect,
+    Scene, Settings, SettingsFile, SystemClock, ThemeWatch, VideoOptions, MAX_FPS,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -295,8 +295,9 @@ fn play<T: Transport + 'static>(
             theme.label
         );
     }
-    let scene =
-        Scene::open(theme, &library, lcd.info(), &video, &mut FontBook::system()).map_err(err)?;
+    let mut fonts = FontBook::system();
+    let info = lcd.info().clone();
+    let scene = Scene::open(theme, &library, &info, &video, &mut fonts).map_err(err)?;
     println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
     let hub = options
         .diag_pipe
@@ -319,48 +320,80 @@ fn play<T: Transport + 'static>(
     if let Some(reconnect) = reconnect {
         player = player.with_reconnect(reconnect);
     }
-    player = follow_the_pc(player, options)?;
+    let (mut player, wake) = follow_the_pc(player, options)?;
     if let Some(dir) = &options.tap {
         let keep = options.tap_keep.unwrap_or(FrameTap::DEFAULT_KEEP);
         let tap = FrameTap::create(dir, keep)
             .map_err(|e| format!("cannot write Frame Tap to {}: {e}", dir.display()))?;
         player = player.with_tap(tap);
     }
-    if let Some(hub) = hub {
-        player = player.with_diag(hub);
+    if let Some(hub) = &hub {
+        player = player.with_diag(std::sync::Arc::clone(hub));
     }
+    let watch = ThemeWatch::start(&library, wake)
+        .map_err(|why| eprintln!("aioscreen: Themes saved on disk need a restart: {why}"))
+        .ok();
+    let mut playing = theme.clone();
     let limit = seconds.map(Duration::from_secs);
+    let started = std::time::Instant::now();
     interrupt::install();
-    player
-        .run(|clock: &SystemClock| {
-            !interrupt::requested() && limit.is_none_or(|limit| clock.monotonic() < limit)
-        })
-        .map_err(err)?;
+    while !interrupt::requested() && limit.is_none_or(|limit| started.elapsed() < limit) {
+        if watch.as_ref().is_some_and(ThemeWatch::take) {
+            // A save that does not parse (or a deleted file) keeps the Theme
+            // playing; a failed load too, until the next save.
+            let saved = library
+                .themes_for(w, h)
+                .ok()
+                .and_then(|themes| themes.into_iter().find(|t| t.id == playing.id));
+            if let Some(saved) = saved.filter(|saved| *saved != playing) {
+                match Scene::open(&saved, &library, &info, &video, &mut fonts) {
+                    Ok(scene) => {
+                        player.set_scene(scene.renderer, scene.backdrop, Some(scene.loader));
+                        if let Some(hub) = &hub {
+                            hub.set_theme(&saved.label);
+                        }
+                        println!("reloaded \"{}\"", saved.label);
+                    }
+                    Err(why) => eprintln!("aioscreen: \"{}\" would not load: {why}", saved.label),
+                }
+                playing = saved;
+            }
+        }
+        player.step().map_err(err)?;
+    }
     player.lcd_off().map_err(err)
 }
 
 /// Settings from the file (the default one unless `--settings`), and the
 /// PC's signals, unless `--no-signals`.
+/// The player with the settings file and the PC's signals, and what wakes
+/// it from its wait (nothing, when it does not wait on signals).
 fn follow_the_pc<T: Transport, S: aioscreen_player::SensorSource>(
     player: Player<T, S, SystemClock>,
     options: &PlayOptions,
-) -> Result<Player<T, S, SystemClock>, String> {
+) -> Result<(Player<T, S, SystemClock>, Wake), String> {
     let player = match options.settings.clone().or_else(Settings::default_path) {
         Some(path) => player.with_settings_file(SettingsFile::new(path)),
         None => player,
     };
+    let nothing: Wake = Box::new(|| {});
     if options.no_signals {
-        return Ok(player.with_signals(NoSignals));
+        return Ok((player.with_signals(NoSignals), nothing));
     }
     #[cfg(windows)]
     {
         match aioscreen_player::WatchedSignals::start(options.test_signals) {
-            Ok(signals) => return Ok(player.with_signals(signals)),
+            Ok(signals) => {
+                let waker = signals.waker();
+                return Ok((player.with_signals(signals), Box::new(move || waker.wake())));
+            }
             Err(why) => eprintln!("aioscreen: cannot watch the PC, staying Playing: {why}"),
         }
     }
-    Ok(player)
+    Ok((player, nothing))
 }
+
+type Wake = Box<dyn Fn() + Send>;
 
 fn parse(raw: Vec<String>) -> Result<Args, String> {
     let mut positional = Vec::new();

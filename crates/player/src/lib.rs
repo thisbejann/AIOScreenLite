@@ -27,6 +27,7 @@ mod signals;
 mod state;
 pub mod sysdirs;
 mod tap;
+mod theme_watch;
 mod timefmt;
 #[cfg(windows)]
 mod winsignals;
@@ -60,5 +61,6 @@ pub use settings::{
 pub use signals::{AudioGate, Needs, NoSignals, Signals};
 pub use state::PlaybackState;
 pub use tap::FrameTap;
+pub use theme_watch::ThemeWatch;
 #[cfg(windows)]
 pub use winsignals::{window_title, Waker, WatchedSignals, WINDOW_CLASS, WM_SIMULATE_DISPLAY};

@@ -232,3 +232,123 @@ fn turning_off_hide_camera_hole_redraws_the_theme_over_the_whole_panel() {
     );
     engine.quit();
 }
+
+/// The engine over a copy of the fixture Themes, Frame Tap on, playing the
+/// still picture Theme "Space": nothing on it changes unless its file does.
+fn start_on_a_copy(name: &str) -> (Scratch, Scratch, Engine, PathBuf) {
+    let tap = scratch(&format!("{name}-tap"));
+    let dir = scratch(name);
+    std::fs::write(dir.join("settings.toml"), KEEP_ALL).unwrap();
+    let library = video_library(&dir);
+    let themes = library.root().join("themes");
+    let options = Options {
+        library,
+        settings_path: dir.join("settings.toml"),
+        cache_root: dir.join("cache"),
+        ffmpeg: None,
+        tap: Some(tap.to_path_buf()),
+        diag_pipe: None,
+        test_signals: false,
+    };
+    let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
+    let playing = wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    assert_eq!(playing.theme_id, "1796304118000_77aM", "{playing:?}");
+    // Let the first frames land and the watcher settle.
+    std::thread::sleep(Duration::from_millis(500));
+    (tap, dir, engine, themes)
+}
+
+/// Replaces `path` the way a save does: a temporary file beside it, renamed
+/// over it.
+fn save(path: &Path, text: &str) {
+    let temp = path.with_file_name(format!(
+        ".{}.{}-0.tmp",
+        path.file_name().unwrap().to_string_lossy(),
+        std::process::id()
+    ));
+    std::fs::write(&temp, text).unwrap();
+    std::fs::rename(&temp, path).unwrap();
+}
+
+/// The newest tapped frame once it differs from `before`, and how long that
+/// took; `None` when it never did within `within`.
+fn changed_frame(
+    tap: &Path,
+    before: &image::RgbImage,
+    within: Duration,
+) -> Option<(image::RgbImage, Duration)> {
+    let began = Instant::now();
+    while began.elapsed() < within {
+        if let Some(frame) = newest_frame(tap).filter(|f| f != before) {
+            return Some((frame, began.elapsed()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+#[test]
+fn a_theme_saved_on_disk_reaches_the_lcd_within_a_second() {
+    let (tap, _dir, engine, themes) = start_on_a_copy("reload");
+    let before = newest_frame(&tap).expect("a frame was tapped");
+    let file = themes.join("41_2400_1080_Space.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    // The picture moves right, as `aioscreen theme move` moves an Item.
+    save(&file, &text.replace("\"x\": 2.75,", "\"x\": 30,"));
+    let (_, took) = changed_frame(&tap, &before, Duration::from_secs(3))
+        .expect("the saved Theme reached the LCD");
+    assert!(took < Duration::from_millis(1200), "took {took:?}");
+    let status = engine.status();
+    assert_eq!(status.theme_id, "1796304118000_77aM");
+    assert_eq!(status.note, None);
+    engine.quit();
+}
+
+#[test]
+fn a_save_that_does_not_parse_keeps_the_last_good_theme_playing() {
+    let (tap, _dir, engine, themes) = start_on_a_copy("broken");
+    let before = newest_frame(&tap).expect("a frame was tapped");
+    let file = themes.join("41_2400_1080_Space.json");
+    let good = std::fs::read_to_string(&file).unwrap();
+    // Half a file, as a writer that does not replace atomically leaves it.
+    std::fs::write(&file, &good[..good.len() / 2]).unwrap();
+    assert!(
+        changed_frame(&tap, &before, Duration::from_millis(1500)).is_none(),
+        "a broken save changed the LCD"
+    );
+    let status = engine.status();
+    assert_eq!(status.state, Some(PlaybackState::Playing), "{status:?}");
+    assert_eq!(status.theme_id, "1796304118000_77aM");
+    assert_eq!(status.note, None);
+    // The next good save plays.
+    save(&file, &good.replace("\"x\": 2.75,", "\"x\": 30,"));
+    assert!(
+        changed_frame(&tap, &before, Duration::from_secs(3)).is_some(),
+        "the good save after a broken one reached the LCD"
+    );
+    engine.quit();
+}
+
+#[test]
+fn adding_and_deleting_a_theme_file_updates_the_theme_list() {
+    let (_tap, _dir, engine, themes) = start_on_a_copy("list");
+    let count = engine.status().themes.len();
+    let space = std::fs::read_to_string(themes.join("41_2400_1080_Space.json")).unwrap();
+    let added = themes.join("99_2400_1080_Another.json");
+    save(
+        &added,
+        &space
+            .replace("1796304118000_77aM", "1796304118001_ADDD")
+            .replace("\"label\": \"", "\"label\": \"Another "),
+    );
+    let grown = wait_for(&engine, Duration::from_secs(3), |s| {
+        s.themes.iter().any(|t| t.id == "1796304118001_ADDD")
+    });
+    assert_eq!(grown.themes.len(), count + 1, "{:?}", grown.themes);
+    std::fs::remove_file(&added).unwrap();
+    let shrunk = wait_for(&engine, Duration::from_secs(3), |s| s.themes.len() == count);
+    assert_eq!(shrunk.themes.len(), count, "{:?}", shrunk.themes);
+    engine.quit();
+}
