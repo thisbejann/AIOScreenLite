@@ -184,3 +184,20 @@ fn a_progress_bar_follows_its_reading_and_shows_its_trail_without_one() {
         ["bar 77%"]
     );
 }
+
+#[test]
+fn a_bar_reading_that_moves_less_than_a_pixel_is_the_same_sample() {
+    // The RAM bar is 150 px wide at this frame size: 0.2 % is a third of a
+    // pixel, so a static Theme sends no new frame for it.
+    let theme = theme("WatchingUniverse");
+    let renderer = renderer(&theme);
+    let time = LocalTime::new(2026, 12, 11, 15, 7, 9);
+    let at = |value: f64| {
+        renderer.samples(
+            &time,
+            &mut FakeSensors::with("memLayout_utilization", value),
+        )
+    };
+    assert_eq!(at(40.1)[14], at(40.3)[14]);
+    assert_ne!(at(40.0)[14], at(42.0)[14]);
+}

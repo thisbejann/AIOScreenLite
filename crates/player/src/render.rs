@@ -123,7 +123,18 @@ impl Renderer {
 
     /// What every drawn widget shows at this moment.
     pub fn samples(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<Sample> {
-        self.widgets().map(|w| sample(w, time, sensors)).collect()
+        self.widgets()
+            .map(|w| match (sample(w, time, sensors), &w.kind) {
+                // Snap the fill to whole pixels of the drawn bar: a static
+                // Theme sends a frame only when a sample changes, so a
+                // reading that moves less than a pixel costs nothing.
+                (Sample::Fill(Some(share)), WidgetKind::Progress(bar)) => {
+                    let pixels = (bar.width * self.ratio * w.scale).max(1.0);
+                    Sample::Fill(Some((share * pixels).round() / pixels))
+                }
+                (other, _) => other,
+            })
+            .collect()
     }
 
     /// A copy of `background` with every widget drawn on it.
