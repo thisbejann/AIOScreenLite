@@ -7,4 +7,4 @@ publish.workspace = true
 description = "Reads the Vendor App's Themes"
 
 [dependencies]
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

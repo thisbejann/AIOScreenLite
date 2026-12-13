@@ -9,6 +9,11 @@ use crate::{
 pub fn parse_theme(json: &str) -> Result<Theme, ThemeError> {
     let root: Value =
         serde_json::from_str(json).map_err(|err| ThemeError::Invalid(err.to_string()))?;
+    theme_from_value(&root)
+}
+
+/// The model of a Theme already read as JSON.
+pub(crate) fn theme_from_value(root: &Value) -> Result<Theme, ThemeError> {
     let size = |key: &str| {
         root.get(key)
             .and_then(Value::as_f64)
@@ -16,20 +21,20 @@ pub fn parse_theme(json: &str) -> Result<Theme, ThemeError> {
             .map(|n| n as u32)
             .ok_or_else(|| ThemeError::Invalid(format!("missing {key}")))
     };
-    let id = text_of(&root, "id").ok_or_else(|| ThemeError::Invalid("missing id".into()))?;
+    let id = text_of(root, "id").ok_or_else(|| ThemeError::Invalid("missing id".into()))?;
     let widgets = root
         .get("children")
         .and_then(Value::as_array)
         .map(|list| list.iter().filter_map(widget).collect())
         .unwrap_or_default();
     Ok(Theme {
-        label: text_of(&root, "label").unwrap_or_else(|| id.clone()),
+        label: text_of(root, "label").unwrap_or_else(|| id.clone()),
         id,
         width: size("deviceWidth")?,
         height: size("deviceHeight")?,
-        background: background(&root),
+        background: background(root),
         widgets,
-        preview: text_of(&root, "preView").filter(|p| !p.is_empty()),
+        preview: text_of(root, "preView").filter(|p| !p.is_empty()),
     })
 }
 
@@ -90,11 +95,18 @@ fn media_kind(path: &str) -> MediaKind {
 }
 
 fn widget(entry: &Value) -> Option<Widget> {
-    let style = entry.get("children").filter(|c| c.is_object())?;
+    let item_type = entry.get("type").and_then(Value::as_str)?;
+    // A group keeps its members in an array; it still is an Item to list and
+    // move, with nothing to draw.
+    let empty = Value::Null;
+    let style = entry.get("children").filter(|c| c.is_object());
+    let drawable = style.is_some();
+    let style = style.unwrap_or(&empty);
     let source = text_of(style, "dataSource");
     // A `text` widget is a fixed label even when it carries the editor's
     // default `dataSource`; only `data` widgets show readings.
-    let kind = match entry.get("type").and_then(Value::as_str)? {
+    let kind = match item_type {
+        _ if !drawable => WidgetKind::Other,
         "data" => WidgetKind::Data,
         "text" => WidgetKind::Text,
         "progress" => bar(style).map_or(WidgetKind::Other, WidgetKind::Progress),
@@ -109,7 +121,11 @@ fn widget(entry: &Value) -> Option<Widget> {
         None => (None, None),
     };
     let (scale, scale_y) = (scale.unwrap_or(1.0), scale_y.unwrap_or(1.0));
+    let size = number_at(style, "width").zip(number_at(style, "height"));
     Some(Widget {
+        id: text_of(entry, "id").unwrap_or_default(),
+        item_type: item_type.to_owned(),
+        size,
         kind,
         source,
         text: text_of(style, "text").unwrap_or_default(),
@@ -156,7 +172,11 @@ fn widget(entry: &Value) -> Option<Widget> {
 }
 
 fn number(value: &Value, key: &str, default: f64) -> f64 {
-    value.get(key).and_then(Value::as_f64).unwrap_or(default)
+    number_at(value, key).unwrap_or(default)
+}
+
+fn number_at(value: &Value, key: &str) -> Option<f64> {
+    value.get(key).and_then(Value::as_f64)
 }
 
 /// The Vendor App draws a `progress` widget as a box in `trailColor` holding
