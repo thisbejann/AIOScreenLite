@@ -54,7 +54,7 @@ fn face(file: &mut File, offset: u64, index: u32) -> io::Result<FaceInfo> {
     let pick = |id: u16| names.iter().filter(|n| n.id == id).min_by_key(|n| n.rank);
     let display = pick(16).or_else(|| pick(1)).map(|n| n.text.clone());
     let mut families: Vec<String> = Vec::new();
-    for n in names.into_iter().filter(|n| n.id == 1 || n.id == 16) {
+    for n in names {
         if !families.contains(&n.text) {
             families.push(n.text);
         }
@@ -82,6 +82,7 @@ struct Name {
     text: String,
 }
 
+/// The family names (name IDs 1 and 16) a name table holds.
 fn names(table: &[u8]) -> Vec<Name> {
     if table.len() < 6 {
         return Vec::new();
@@ -93,6 +94,9 @@ fn names(table: &[u8]) -> Vec<Name> {
             let r = table.get(6 + i * 12..6 + i * 12 + 12)?;
             let (platform, encoding, language, id) =
                 (be16(r, 0), be16(r, 2), be16(r, 4), be16(r, 6));
+            if id != 1 && id != 16 {
+                return None;
+            }
             let start = strings + usize::from(be16(r, 10));
             let bytes = table.get(start..start + usize::from(be16(r, 8)))?;
             let (text, rank) = match (platform, encoding) {

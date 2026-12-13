@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use ab_glyph::{FontArc, FontVec, VariableFont};
 
@@ -7,11 +9,12 @@ mod sfnt;
 
 /// Finds the fonts Themes name, by family name. A Theme gives a CSS
 /// font-family list; the first family installed in one of the folders wins,
-/// else a plain system font stands in. The folders are scanned once, on first
-/// use.
+/// else a plain system font stands in. The folders are scanned once, on a
+/// thread started with the book, so the scan overlaps loading the Background.
 pub struct FontBook {
-    dirs: Vec<PathBuf>,
-    index: Option<Index>,
+    /// The scan, until its result moves into `index`.
+    scan: Option<JoinHandle<Index>>,
+    index: Index,
     loaded: HashMap<Choice, Option<FontArc>>,
 }
 
@@ -19,6 +22,7 @@ pub struct FontBook {
 const FALLBACKS: [&str; 5] = ["Segoe UI", "Consolas", "Arial", "Tahoma", "Cascadia Mono"];
 
 /// The installed faces, by family key.
+#[derive(Default)]
 struct Index {
     faces: HashMap<String, Vec<Face>>,
     /// Family names to show, sorted, one per family.
@@ -27,7 +31,7 @@ struct Index {
 
 #[derive(Clone)]
 struct Face {
-    path: PathBuf,
+    path: Arc<Path>,
     index: u32,
     weight: u16,
     italic: bool,
@@ -37,7 +41,7 @@ struct Face {
 /// A face, at a weight when it is variable.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Choice {
-    path: PathBuf,
+    path: Arc<Path>,
     index: u32,
     weight: Option<u16>,
 }
@@ -45,8 +49,8 @@ struct Choice {
 impl FontBook {
     pub fn new(dirs: Vec<PathBuf>) -> Self {
         Self {
-            dirs,
-            index: None,
+            scan: Some(std::thread::spawn(move || Index::scan(&dirs))),
+            index: Index::default(),
             loaded: HashMap::new(),
         }
     }
@@ -85,7 +89,10 @@ impl FontBook {
     }
 
     fn index(&mut self) -> &Index {
-        self.index.get_or_insert_with(|| Index::scan(&self.dirs))
+        if let Some(scan) = self.scan.take() {
+            self.index = scan.join().unwrap_or_default();
+        }
+        &self.index
     }
 
     fn load(&mut self, choice: Choice) -> Option<FontArc> {
@@ -117,9 +124,11 @@ impl Index {
                 path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
                     ["ttf", "otf", "ttc", "otc"].contains(&e.to_ascii_lowercase().as_str())
                 })
-            });
-        for path in files {
-            for info in sfnt::faces(&path).unwrap_or_default() {
+            })
+            .collect::<Vec<_>>();
+        for (path, infos) in read_headers(files) {
+            let path: Arc<Path> = path.into();
+            for info in infos {
                 let face = Face {
                     path: path.clone(),
                     index: info.index,
@@ -162,6 +171,30 @@ impl Face {
             None => self.weight,
         }
     }
+}
+
+/// The faces of each file, in file order. Opening a thousand files is most of
+/// the scan's time, so the files are shared out over a few threads.
+fn read_headers(files: Vec<PathBuf>) -> Vec<(PathBuf, Vec<sfnt::FaceInfo>)> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let chunk = files.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = files
+            .chunks(chunk)
+            .map(|paths| {
+                scope.spawn(move || {
+                    paths
+                        .iter()
+                        .map(|path| (path.clone(), sfnt::faces(path).unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 /// Family names match ignoring case, spaces and punctuation.
