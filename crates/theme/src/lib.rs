@@ -192,6 +192,9 @@ pub struct Widget {
     /// Editor scale. The Vendor App applies it to the whole element, so it
     /// scales the font.
     pub scale: f64,
+    /// The editor's vertical scale. Text is drawn at [`Widget::scale`];
+    /// bars use both, as `keepRatio: false` lets them differ.
+    pub scale_y: f64,
     pub align: Align,
     /// CSS font-family list, quotes removed.
     pub font_families: Vec<String>,

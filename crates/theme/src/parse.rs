@@ -100,12 +100,15 @@ fn widget(entry: &Value) -> Option<Widget> {
         "progress" => bar(style).map_or(WidgetKind::Other, WidgetKind::Progress),
         _ => WidgetKind::Other,
     };
-    let scale = match entry.get("scale") {
-        Some(Value::Array(list)) => list.first().and_then(Value::as_f64),
-        Some(other) => other.as_f64(),
-        None => None,
-    }
-    .unwrap_or(1.0);
+    let (scale, scale_y) = match entry.get("scale") {
+        Some(Value::Array(list)) => {
+            let x = list.first().and_then(Value::as_f64);
+            (x, list.get(1).and_then(Value::as_f64).or(x))
+        }
+        Some(other) => (other.as_f64(), other.as_f64()),
+        None => (None, None),
+    };
+    let (scale, scale_y) = (scale.unwrap_or(1.0), scale_y.unwrap_or(1.0));
     Some(Widget {
         kind,
         source,
@@ -113,6 +116,7 @@ fn widget(entry: &Value) -> Option<Widget> {
         x: number(style, "x", 0.0) + number(entry, "tx", 0.0),
         y: number(style, "y", 0.0) + number(entry, "ty", 0.0),
         scale,
+        scale_y,
         align: match style.get("align").and_then(Value::as_str) {
             Some("right") => Align::Right,
             Some("center") => Align::Center,

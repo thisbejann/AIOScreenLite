@@ -199,17 +199,23 @@ impl Renderer {
     /// editor scale.
     fn draw_bar(&self, frame: &mut RgbImage, w: &Widget, bar: &Bar, share: f64) {
         let k = self.ratio * w.scale;
-        let (width, height) = (bar.width * k, bar.height * k);
+        let ky = self.ratio * w.scale_y;
+        let (width, height) = (bar.width * k, bar.height * ky);
         let left = (w.x + bar.width / 2.0) * self.ratio - width / 2.0;
         let top = (w.y + bar.height / 2.0) * self.ratio - height / 2.0;
-        let outer = RoundRect::new(left, top, width, height, bar.radius * k);
-        let inset = bar.border.map_or(0.0, |b| b.width * k);
+        // A non-uniform scale makes CSS corners elliptical; the smaller
+        // axis keeps them inside the box.
+        let radius = bar.radius * k.min(ky);
+        let outer = RoundRect::new(left, top, width, height, radius);
+        let (inset_x, inset_y) = bar
+            .border
+            .map_or((0.0, 0.0), |b| (b.width * k, b.width * ky));
         let inner = RoundRect::new(
-            left + inset,
-            top + inset,
-            width - 2.0 * inset,
-            height - 2.0 * inset,
-            bar.radius * k - inset,
+            left + inset_x,
+            top + inset_y,
+            width - 2.0 * inset_x,
+            height - 2.0 * inset_y,
+            radius - inset_x.max(inset_y),
         );
         let fill_right = inner.left + inner.width * share;
         let x0 = left.floor().max(0.0) as u32;

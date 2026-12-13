@@ -209,3 +209,25 @@ fn a_cut_bar_lights_whole_steps_and_leaves_gaps_between_them() {
     assert_eq!(rgb(&cut, 185, 50), [128, 128, 128], "fifth cell, unlit");
     assert_eq!(rgb(&cut, 285, 50), [128, 128, 128], "last cell, unlit");
 }
+
+#[test]
+fn a_bar_scaled_unevenly_keeps_both_scale_axes() {
+    // scale [0.5, 2]: the 200×20 bar becomes 100×40 about its centre
+    // (200, 50), so it spans x 150..250 and y 30..70.
+    use aioscreen_player::{FontBook, Renderer};
+    let json = r#"{"id":"t","deviceWidth":400,"deviceHeight":100,"children":[
+        {"type":"progress","scale":[0.5,2],"children":{"dataSource":"m",
+          "x":100,"y":40,"width":200,"height":20,"dataRange":[0,100],
+          "trailColor":"255,255,255,1","borderBgType":"single","borderBgColor":["255,0,0,1"]}}]}"#;
+    let theme = aioscreen_theme::parse_theme(json).unwrap();
+    let renderer = Renderer::new(&theme, 400, &mut FontBook::new(vec![]));
+    let frame = renderer.draw(
+        &RgbImage::new(400, 100),
+        &renderer.samples(&afternoon(), &mut NoSensors),
+    );
+    assert_eq!(rgb(&frame, 200, 31), [255, 255, 255]);
+    assert_eq!(rgb(&frame, 200, 68), [255, 255, 255]);
+    assert_eq!(rgb(&frame, 200, 28), [0, 0, 0]);
+    assert_eq!(rgb(&frame, 151, 50), [255, 255, 255]);
+    assert_eq!(rgb(&frame, 148, 50), [0, 0, 0]);
+}
