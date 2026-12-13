@@ -120,7 +120,9 @@ fn weight_axis(fvar: &[u8]) -> Option<(f32, f32)> {
     (0..count).find_map(|i| {
         let axis = fvar.get(axes + i * size..axes + i * size + 16)?;
         let fixed = |at| be32(axis, at) as i32 as f32 / 65536.0;
-        (&axis[..4] == b"wght").then(|| (fixed(4), fixed(12)))
+        let (min, max) = (fixed(4), fixed(12));
+        // A malformed range counts as no axis: the face draws at its default.
+        (&axis[..4] == b"wght" && min <= max).then_some((min, max))
     })
 }
 
