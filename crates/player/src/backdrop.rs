@@ -6,7 +6,9 @@ use aioscreen_theme::{Library, MediaKind, Placement, Theme};
 use image::imageops::{self, FilterType};
 use image::RgbImage;
 
-use crate::frame_cache::{find_ffmpeg, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS};
+use crate::frame_cache::{
+    find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS,
+};
 use crate::PlayerError;
 
 /// What the player draws widgets over. A static picture is one frame; the
@@ -195,6 +197,18 @@ pub fn load_backdrop(
     max_frame_bytes: usize,
     video: &VideoOptions,
 ) -> Result<Box<dyn Backdrop>, PlayerError> {
+    load_backdrop_reporting(theme, library, frame_size, max_frame_bytes, video, None)
+}
+
+/// [`load_backdrop`], telling `progress` how far the Frame Cache build gets.
+pub fn load_backdrop_reporting(
+    theme: &Theme,
+    library: &Library,
+    frame_size: (u32, u32),
+    max_frame_bytes: usize,
+    video: &VideoOptions,
+    progress: Option<&BuildProgress>,
+) -> Result<Box<dyn Backdrop>, PlayerError> {
     let Some(media) = theme.background.media.as_ref().filter(|m| m.kind.moves()) else {
         return Ok(Box::new(load_scene(theme, library, frame_size)?));
     };
@@ -207,7 +221,7 @@ pub fn load_backdrop(
     }
     let (x, y, w, h) = crop_window(&theme.background.placement, frame_size);
     let store = FrameCacheStore::new(&video.cache_root, video.cache_limit_bytes);
-    let built = store.ensure(
+    let built = store.ensure_reporting(
         || find_ffmpeg(video.ffmpeg.as_deref()),
         &CacheRequest {
             theme_id: &theme.id,
@@ -217,6 +231,7 @@ pub fn load_backdrop(
             fps: video.fps.clamp(1, MAX_FPS),
             max_frame_bytes,
         },
+        progress,
     );
     let cache = match built {
         Ok(cache) => cache,

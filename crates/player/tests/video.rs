@@ -586,3 +586,109 @@ fn a_gif_without_ffmpeg_shows_its_first_frame_instead_of_failing() {
     assert_eq!(backdrop.frame(Duration::ZERO).0, &still);
     assert_eq!(backdrop.next_change(Duration::ZERO), None);
 }
+
+#[test]
+fn a_build_reports_how_far_it_has_got() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    let request = CacheRequest {
+        theme_id: "1780640224000_ONCE",
+        video: &video,
+        frame_size: SIZE,
+        area: (0, 0, SIZE.0, SIZE.1),
+        fps: 10,
+        max_frame_bytes: LIMIT,
+    };
+    let progress = aioscreen_player::BuildProgress::new();
+    assert_eq!(progress.fraction(), None, "nothing is known before a build");
+    let store = FrameCacheStore::new(scratch.path("cache"), 1 << 30);
+    let cache = store
+        .ensure_reporting(|| Ok(ffmpeg()), &request, Some(&progress))
+        .unwrap();
+    // The clip is 2 s at 10 fps.
+    assert_eq!(cache.len(), 20);
+    assert_eq!(progress.frames_done(), 20);
+    assert_eq!(progress.fraction(), Some(1.0));
+}
+
+/// Issue #30: a previewed video Background builds its Frame Cache on a
+/// thread of its own, the previous frame keeps going meanwhile, and the
+/// preview switches when it is ready.
+#[test]
+fn a_previewed_video_builds_its_cache_aside_and_switches_when_it_is_ready() {
+    use aioscreen_player::{PreviewHost, PreviewPhase, Settings};
+    use aioscreen_theme::ThemeDocument;
+
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let document = ThemeDocument::open(
+        library
+            .theme_file("1780640224000_ONCE")
+            .expect("the video Theme"),
+    )
+    .unwrap();
+    let before = theme("Space");
+    let lcd = connected_lcd();
+    let backdrop = load_scene(&before, &common::library(), lcd.info().canvas_size()).unwrap();
+    let settings = Settings {
+        fps: 10,
+        ..Settings::default()
+    };
+    let mut player = Player::new(
+        lcd,
+        renderer(&before),
+        Box::new(backdrop),
+        NoSensors,
+        clock(),
+    )
+    .with_settings(settings)
+    .with_preview_host(PreviewHost {
+        library,
+        ffmpeg: Some(ffmpeg()),
+        cache_root: scratch.path("cache"),
+        font_dirs: Some(vec![manifest("tests/fixtures/fonts")]),
+    });
+    player.tick().unwrap();
+    player.preview(document.theme().clone());
+    let mut steps = 0;
+
+    let mut building = 0;
+    let mut slowest = Duration::ZERO;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let began = std::time::Instant::now();
+        player.step().unwrap();
+        steps += 1;
+        slowest = slowest.max(began.elapsed());
+        match player.preview_status().expect("previewing").phase {
+            PreviewPhase::Building(_) => building += 1,
+            PreviewPhase::Showing => break,
+            PreviewPhase::Failed(why) => panic!("the preview failed: {why}"),
+            PreviewPhase::Pending => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the build never ended"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(building > 0, "the build was reported while it ran");
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a tick waited {slowest:?} for the build"
+    );
+    // Every tick of the build sent the LCD something, and the video plays after.
+    player.step().unwrap();
+    assert_eq!(
+        player.playback_state(),
+        aioscreen_player::PlaybackState::Playing
+    );
+    let (lcd, _) = player.into_parts();
+    let sent = sent(&lcd.into_transport());
+    assert!(
+        frames(&sent) > steps,
+        "{} frames for {steps} ticks",
+        frames(&sent)
+    );
+}

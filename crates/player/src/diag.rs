@@ -23,6 +23,7 @@ struct Live {
     widgets: Vec<String>,
     pc: String,
     settings: String,
+    preview: String,
 }
 
 /// Shared between the player (writes, once per tick) and the pipe thread
@@ -76,6 +77,11 @@ impl DiagHub {
         pc.clone_into(&mut self.live.lock().unwrap().pc);
     }
 
+    /// What the Edit Preview is doing, in a line; `off` when there is none.
+    pub(crate) fn set_preview(&self, note: &str) {
+        note.clone_into(&mut self.live.lock().unwrap().preview);
+    }
+
     pub(crate) fn set_settings(&self, note: &str) {
         note.clone_into(&mut self.live.lock().unwrap().settings);
     }
@@ -109,6 +115,12 @@ impl DiagHub {
         line(&mut out, "reason", &live.reason);
         line(&mut out, "pc", &live.pc);
         line(&mut out, "settings", &live.settings);
+        let preview = if live.preview.is_empty() {
+            "off"
+        } else {
+            &live.preview
+        };
+        line(&mut out, "preview", &preview);
         line(&mut out, "theme", &live.theme);
         line(&mut out, "lcd", &live.lcd);
         line(&mut out, "frames_sent", &frames);

@@ -11,8 +11,8 @@ use std::time::Duration;
 use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
-    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Scene, Settings, SettingsFile,
-    SystemClock, TriggerAction, VideoOptions,
+    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, PreviewHost, PreviewStatus,
+    Scene, Settings, SettingsFile, SystemClock, TriggerAction, VideoOptions,
 };
 use aioscreen_theme::{Library, Theme};
 
@@ -24,6 +24,12 @@ pub enum Command {
     Hold(bool),
     /// The settings file was just saved: read it now.
     SettingsSaved,
+    /// Edit Preview: play this Theme document, which is not saved anywhere,
+    /// in place of the settings' Theme. Sent again with each change to it;
+    /// the player applies a few a second and shows the newest.
+    Preview(Box<Theme>),
+    /// End the Edit Preview: the settings' Theme and the Triggers come back.
+    EndPreview,
     /// Turn the LCD off and end.
     Quit,
 }
@@ -51,6 +57,8 @@ pub struct Status {
     /// Something the user should know: waiting for the LCD, building a
     /// Frame Cache, a Theme that would not load.
     pub note: Option<String>,
+    /// The Edit Preview in progress, if any, and how far it has got.
+    pub preview: Option<PreviewStatus>,
 }
 
 pub struct Options {
@@ -62,6 +70,9 @@ pub struct Options {
     pub diag_pipe: Option<String>,
     /// Lets `testwin --post-display` fake a sleeping display (verification).
     pub test_signals: bool,
+    /// A Theme file the player previews while it exists (verification: an
+    /// Edit Preview without the Theme Editor window).
+    pub preview_file: Option<PathBuf>,
 }
 
 pub struct Engine {
@@ -121,6 +132,17 @@ impl Engine {
 
     pub fn status(&self) -> Status {
         self.status.lock().unwrap().clone()
+    }
+
+    /// Starts or updates the Edit Preview with `theme`, the document as it
+    /// is now.
+    pub fn preview(&self, theme: Theme) {
+        self.send(Command::Preview(Box::new(theme)));
+    }
+
+    /// Ends the Edit Preview.
+    pub fn end_preview(&self) {
+        self.send(Command::EndPreview);
     }
 
     /// Turns the LCD off and waits for the player to end (at most a few
@@ -369,7 +391,16 @@ where
     )
     .with_loader(scene.loader)
     .with_reconnect(Box::new(reconnect))
-    .with_settings_file(SettingsFile::new(&options.settings_path));
+    .with_settings_file(SettingsFile::new(&options.settings_path))
+    .with_preview_host(PreviewHost {
+        library: options.library.clone(),
+        ffmpeg: options.ffmpeg.clone(),
+        cache_root: options.cache_root.clone(),
+        font_dirs: None,
+    });
+    if let Some(file) = &options.preview_file {
+        player = player.with_preview_file(file);
+    }
     #[cfg(windows)]
     match aioscreen_player::WatchedSignals::start(options.test_signals) {
         Ok(signals) => {
@@ -406,6 +437,8 @@ where
             match command {
                 Command::Hold(_) => {}
                 Command::SettingsSaved => player.reload_settings_soon(),
+                Command::Preview(theme) => player.preview(*theme),
+                Command::EndPreview => player.end_preview(),
                 Command::Quit => break 'run,
             }
         }
@@ -417,9 +450,11 @@ where
         // as soon as the LCD does, not a wait (up to a second) later.
         let stepped = player.step_then(|player| {
             let (state, reason) = (player.playback_state(), player.reason().to_owned());
+            let preview = player.preview_status();
             shared.update(|s| {
                 s.state = Some(state);
                 s.reason = reason;
+                s.preview = preview;
             });
         });
         if let Err(why) = stepped {

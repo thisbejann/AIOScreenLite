@@ -4,12 +4,15 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, LcdError, Transport};
 use image::RgbImage;
 
-use crate::policy::{decide, program_key, Debounce, Decision};
+pub mod preview;
+
+use crate::policy::{decide, decide_preview, program_key, Debounce, Decision};
 use crate::settings::{Reload, RuleWhen, Settings, SettingsFile, TriggerAction};
 use crate::{
     encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, Needs, NoSignals, PlaybackState,
     PlayerError, Renderer, Sample, SensorSource, Signals,
 };
+use preview::{HostState, Preview, PreviewFile};
 
 /// Widgets are checked this often, and the LCD is told Live Mode is still on
 /// (it must hear something at least every 1.5 s).
@@ -40,6 +43,14 @@ impl Backdrop for Snapshot {
     fn frame(&mut self, _elapsed: Duration) -> (&RgbImage, u64) {
         (&self.image, self.id)
     }
+}
+
+/// The Theme the settings name, set aside while an Edit Preview plays.
+struct Saved {
+    renderer: Renderer,
+    backdrop: Box<dyn Backdrop>,
+    loader: Option<Loader>,
+    unloaded: bool,
 }
 
 /// Plays one Theme on the LCD.
@@ -90,6 +101,10 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     urgent: bool,
     /// Whether this LCD has been given the settings' brightness yet.
     backlight_set: bool,
+    /// An Edit Preview in progress: it plays in place of the settings' Theme.
+    preview: Option<Preview>,
+    preview_host: Option<HostState>,
+    preview_file: Option<PreviewFile>,
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
@@ -131,6 +146,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             hold: None,
             urgent: false,
             backlight_set: false,
+            preview: None,
+            preview_host: None,
+            preview_file: None,
         }
     }
 
@@ -208,6 +226,17 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         loader: Option<Loader>,
     ) {
         let now = self.since_start();
+        // Under a preview the new Theme waits behind it, to come back when
+        // the preview ends.
+        if let Some(saved) = self.preview.as_mut().and_then(|p| p.saved.as_mut()) {
+            *saved = Saved {
+                renderer,
+                backdrop,
+                loader,
+                unloaded: false,
+            };
+            return;
+        }
         self.renderer = renderer;
         self.backdrop = backdrop;
         self.loader = loader;
@@ -434,9 +463,17 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             self.backlight_set = true;
         }
 
+        let preview_wait = self.step_preview(now);
         let pc = self.signals.state();
-        let mut decision = decide(&self.settings, &pc);
-        if let Some(hold) = self.hold.filter(|hold| *hold > decision.action) {
+        let mut decision = if self.preview.is_some() {
+            decide_preview(&self.settings, &pc)
+        } else {
+            decide(&self.settings, &pc)
+        };
+        if let Some(hold) = self
+            .hold
+            .filter(|hold| *hold > decision.action && self.preview.is_none())
+        {
             decision = Decision {
                 action: hold,
                 reason: format!("tray -> {}", hold.name()),
@@ -465,7 +502,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             if let Some(diag) = &self.diag {
                 diag.idle(self.mode, &self.reason);
             }
-            return Ok(pending.map_or(REFRESH, |p| p.min(REFRESH)));
+            return Ok(soonest([pending, preview_wait], REFRESH));
         }
 
         let due = self
@@ -541,7 +578,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 .map_or(REFRESH, |change| change.min(REFRESH)),
             _ => REFRESH,
         };
-        Ok(pending.map_or(next, |p| p.min(next)))
+        Ok(soonest([pending, preview_wait], next))
     }
 
     /// Ticks and waits until `keep_going` says stop. It is asked before every
@@ -591,4 +628,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     pub fn into_parts(self) -> (Lcd<T>, C) {
         (self.lcd.expect("the LCD is connected"), self.clock)
     }
+}
+
+/// The shortest of `limit` and the waits that are set.
+fn soonest(waits: [Option<Duration>; 2], limit: Duration) -> Duration {
+    waits.into_iter().flatten().fold(limit, Duration::min)
 }

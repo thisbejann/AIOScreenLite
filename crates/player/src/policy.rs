@@ -119,6 +119,22 @@ pub fn decide(settings: &Settings, pc: &PcState) -> Decision {
     }
 }
 
+/// The policy during an Edit Preview: Triggers and App Rules are ignored,
+/// except the display sleeping, which still does what the settings say.
+pub fn decide_preview(settings: &Settings, pc: &PcState) -> Decision {
+    if pc.display_asleep {
+        let action = settings.triggers.display_asleep;
+        return Decision {
+            action,
+            reason: format!("display asleep -> {} (Edit Preview)", action.name()),
+        };
+    }
+    Decision {
+        action: TriggerAction::Keep,
+        reason: "Edit Preview".to_owned(),
+    }
+}
+
 /// Holds the Playback State until a different one has been wanted without
 /// a break for the debounce time, so an alt-tab flicker changes nothing.
 pub struct Debounce {
