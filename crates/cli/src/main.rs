@@ -4,13 +4,14 @@ mod theme_cmd;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use aioscreen_lcd::{null, Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
-    default_cache_root, Clock, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player,
-    Reconnect, Scene, Settings, SettingsFile, SystemClock, VideoOptions, MAX_FPS,
+    default_cache_root, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player, Preparing,
+    Reconnect, Scene, Settings, SettingsFile, SystemClock, ThemeWatch, VideoOptions, MAX_FPS,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -272,6 +273,21 @@ fn play<T: Transport + 'static>(
 ) -> Result<(), String> {
     let err = |e: aioscreen_player::PlayerError| e.to_string();
     let library = library(options.library.as_ref())?;
+    // Watched before the Theme is read, so no save is missed; the player's
+    // wake is filled in once it exists.
+    let wake: Arc<OnceLock<Wake>> = Arc::new(OnceLock::new());
+    let woken = Arc::clone(&wake);
+    let watch = match ThemeWatch::start(&library, move || {
+        if let Some(wake) = woken.get() {
+            wake();
+        }
+    }) {
+        Ok(watch) => Some(watch),
+        Err(why) => {
+            eprintln!("aioscreen: Themes saved on disk need a restart: {why}");
+            None
+        }
+    };
     let (w, h) = lcd.info().content_size();
     let themes = library.themes_for(w, h).map_err(|e| e.to_string())?;
     let theme = aioscreen_theme::find(&themes, name).map_err(|e| e.to_string())?;
@@ -296,26 +312,16 @@ fn play<T: Transport + 'static>(
             .map_or(saved.cache_limit_bytes(), |mb| mb * 1024 * 1024),
         fps: options.fps.unwrap_or(saved.fps),
     };
-    if theme
-        .background
-        .media
-        .as_ref()
-        .is_some_and(|m| m.kind.moves())
-    {
-        println!(
-            "preparing the Frame Cache for \"{}\" (built once per Background)",
-            theme.label
-        );
-    }
-    let scene =
-        Scene::open(theme, &library, lcd.info(), &video, &mut FontBook::system()).map_err(err)?;
-    println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
+    preparing(theme);
+    let mut fonts = FontBook::system();
+    let info = lcd.info().clone();
+    let scene = Scene::open(theme, &library, &info, &video, &mut fonts).map_err(err)?;
     let hub = options
         .diag_pipe
         .as_deref()
         .map(|pipe| {
             let hub = DiagHub::new(&theme.label, lcd.info());
-            diag::serve(std::sync::Arc::clone(&hub), pipe)
+            diag::serve(Arc::clone(&hub), pipe)
                 .map_err(|e| format!("cannot serve Diag on pipe {pipe}: {e}"))?;
             Ok::<_, String>(hub)
         })
@@ -331,47 +337,116 @@ fn play<T: Transport + 'static>(
     if let Some(reconnect) = reconnect {
         player = player.with_reconnect(reconnect);
     }
-    player = follow_the_pc(player, options)?;
+    let (mut player, player_wake) = follow_the_pc(player, options)?;
+    let _ = wake.set(player_wake);
     if let Some(dir) = &options.tap {
         let keep = options.tap_keep.unwrap_or(FrameTap::DEFAULT_KEEP);
         let tap = FrameTap::create(dir, keep)
             .map_err(|e| format!("cannot write Frame Tap to {}: {e}", dir.display()))?;
         player = player.with_tap(tap);
     }
-    if let Some(hub) = hub {
-        player = player.with_diag(hub);
+    if let Some(hub) = &hub {
+        player = player.with_diag(Arc::clone(hub));
     }
+    println!("playing \"{}\"; press Ctrl+C to stop", theme.label);
+    // The Theme last saved, and its Frame Cache while that builds: the old
+    // Scene plays on meanwhile.
+    let mut playing = theme.clone();
+    let mut pending: Option<Preparing> = None;
     let limit = seconds.map(Duration::from_secs);
+    let started = std::time::Instant::now();
     interrupt::install();
-    player
-        .run(|clock: &SystemClock| {
-            !interrupt::requested() && limit.is_none_or(|limit| clock.monotonic() < limit)
-        })
-        .map_err(err)?;
+    while !interrupt::requested() && limit.is_none_or(|limit| started.elapsed() < limit) {
+        if watch.as_ref().is_some_and(ThemeWatch::take) {
+            // A save that does not parse (or a deleted file) keeps the Theme
+            // playing; a failed load too, until the next save.
+            let saved = library
+                .themes_for(w, h)
+                .ok()
+                .and_then(|themes| themes.into_iter().find(|t| t.id == playing.id));
+            if let Some(saved) = saved.filter(|saved| *saved != playing) {
+                preparing(&saved);
+                let woken = Arc::clone(&wake);
+                pending = Some(Scene::prepare_off_thread(
+                    &saved,
+                    &library,
+                    &info,
+                    video.clone(),
+                    move || {
+                        if let Some(wake) = woken.get() {
+                            wake();
+                        }
+                    },
+                ));
+                playing = saved;
+            }
+        }
+        if let Some(built) = pending.as_ref().and_then(Preparing::result) {
+            pending = None;
+            let opened = built.and_then(|()| {
+                Scene::open(&playing, &library, &info, &video, &mut fonts).map_err(err)
+            });
+            match opened {
+                Ok(scene) => {
+                    player.set_scene(scene.renderer, scene.backdrop, Some(scene.loader));
+                    if let Some(hub) = &hub {
+                        hub.set_theme(&playing.label);
+                    }
+                    println!("reloaded \"{}\"", playing.label);
+                }
+                Err(why) => eprintln!("aioscreen: \"{}\" would not load: {why}", playing.label),
+            }
+        }
+        player.step().map_err(err)?;
+    }
     player.lcd_off().map_err(err)
 }
 
-/// Settings from the file (the default one unless `--settings`), and the
-/// PC's signals, unless `--no-signals`.
+/// The player with the settings file (the default one unless `--settings`)
+/// and the PC's signals (unless `--no-signals`), and what wakes it from its
+/// wait: nothing when it does not wait on signals, so a reload waits for the
+/// next tick, at most a second.
 fn follow_the_pc<T: Transport, S: aioscreen_player::SensorSource>(
     player: Player<T, S, SystemClock>,
     options: &PlayOptions,
-) -> Result<Player<T, S, SystemClock>, String> {
+) -> Result<(Player<T, S, SystemClock>, Wake), String> {
     let player = match options.settings.clone().or_else(Settings::default_path) {
         Some(path) => player.with_settings_file(SettingsFile::new(path)),
         None => player,
     };
+    let no_wake: Wake = Box::new(|| {});
     if options.no_signals {
-        return Ok(player.with_signals(NoSignals));
+        return Ok((player.with_signals(NoSignals), no_wake));
     }
     #[cfg(windows)]
     {
         match aioscreen_player::WatchedSignals::start(options.test_signals) {
-            Ok(signals) => return Ok(player.with_signals(signals)),
+            Ok(signals) => {
+                let waker = signals.waker();
+                return Ok((player.with_signals(signals), Box::new(move || waker.wake())));
+            }
             Err(why) => eprintln!("aioscreen: cannot watch the PC, staying Playing: {why}"),
         }
     }
-    Ok(player)
+    Ok((player, no_wake))
+}
+
+type Wake = Box<dyn Fn() + Send + Sync>;
+
+/// Says a video Background's Frame Cache is being built, which can take a
+/// while the first time.
+fn preparing(theme: &aioscreen_theme::Theme) {
+    if theme
+        .background
+        .media
+        .as_ref()
+        .is_some_and(|m| m.kind.moves())
+    {
+        println!(
+            "preparing the Frame Cache for \"{}\" (built once per Background)",
+            theme.label
+        );
+    }
 }
 
 fn parse(raw: Vec<String>) -> Result<Args, String> {

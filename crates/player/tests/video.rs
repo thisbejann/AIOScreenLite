@@ -285,6 +285,47 @@ fn building_a_frame_cache_is_deterministic_and_reused() {
 }
 
 #[test]
+fn two_builds_of_one_cache_at_once_run_ffmpeg_once() {
+    let scratch = Scratch::new();
+    let library = video_library(&scratch);
+    let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    let request = CacheRequest {
+        theme_id: "1780640224000_ONCE",
+        video: &video,
+        frame_size: SIZE,
+        area: (0, 0, SIZE.0, SIZE.1),
+        fps: 10,
+        max_frame_bytes: LIMIT,
+    };
+    let store = FrameCacheStore::new(scratch.path("cache"), 1 << 30);
+    let runs = AtomicU32::new(0);
+    // As a Theme saved twice during its first build asks for it twice.
+    std::thread::scope(|scope| {
+        let builds: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    store.ensure(
+                        || {
+                            runs.fetch_add(1, Ordering::SeqCst);
+                            Ok(ffmpeg())
+                        },
+                        &request,
+                    )
+                })
+            })
+            .collect();
+        for build in builds {
+            assert_eq!(build.join().unwrap().unwrap().len(), 20);
+        }
+    });
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "the second build reused the first"
+    );
+}
+
+#[test]
 fn eviction_drops_the_least_recently_used_caches_past_the_cap() {
     let scratch = Scratch::new();
     let root = scratch.path("cache");

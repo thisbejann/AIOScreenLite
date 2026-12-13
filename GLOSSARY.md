@@ -75,6 +75,9 @@ _Avoid_: blank, sleep
 **Frame Cache**:
 A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution, so playback doesn't decode the video again.
 
+**Theme watcher**:
+The player's watch on the **Vendor App**'s `themes` folder. A **Theme** saved, added or removed there plays or shows in the Theme list within about a second, without a restart; temporary files never count.
+
 **Frame Tap**:
 A developer option that writes every frame sent to the **LCD** into a folder, stamped with the **Playback State**. It is the screenshot of the **LCD**.
 

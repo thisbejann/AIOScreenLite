@@ -11,7 +11,7 @@ The first spec (issue #1) left Theme editing to the Vendor App. That keeps a 520
 - **One editing module, two front ends.** The window and `aioscreen theme show|move|set|add|remove` call the same edit operations, so an agent can make and check any edit through the Frame Tap without driving the window.
 - **The canvas is the player's renderer.** The window shows the frame our renderer produces and draws only selection boxes, handles and guides on top. What you see is what the LCD gets.
 - **The LCD previews unsaved edits.** While the editor is open, the player plays the edited Theme at a few updates a second, ignoring Triggers and App Rules except display asleep, and returns to normal on close. Cancel reverts.
-- **Writes are atomic.** Each save writes a temporary file in the same folder and replaces the Theme with it in one step. The Theme watcher skips temporary files and recognises our own writes by content hash, so saving does not look like an outside change.
+- **Writes are atomic.** Each save writes a temporary file in the same folder and replaces the Theme with it in one step. The Theme watcher skips temporary files, and a Theme reloads only when what it parses to differs from what is playing, so a save that matches the LCD changes nothing.
 - **Saving renders the preview picture.** Save writes `media\image\<id>.jpg` from our renderer and points `preView` at it.
 - **Fonts are found by family name.** The renderer and the font picker share one font database built from the Windows font folders, replacing the `<family>.ttf` file-name guess.
 
