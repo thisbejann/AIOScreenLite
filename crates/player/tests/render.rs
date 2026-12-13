@@ -38,7 +38,7 @@ fn render(label: &str, sensors: &mut dyn SensorSource, time: LocalTime) -> RgbIm
     let theme = theme(label);
     let renderer = renderer(&theme);
     let backdrop = load_scene(&theme, &library(), SIZE).unwrap();
-    renderer.draw(&backdrop.0, &renderer.texts(&time, sensors))
+    renderer.draw(&backdrop.0, &renderer.samples(&time, sensors))
 }
 
 fn afternoon() -> LocalTime {
@@ -83,7 +83,7 @@ fn scaled_widgets_keep_their_editor_scale() {
     let black = StaticBackdrop(RgbImage::new(SIZE.0, SIZE.1));
     let mut sensors = FakeSensors::with("cpuLayout_temperature", 48.0);
     sensors.0.insert("graphics_temperature".into(), 55.0);
-    let texts = renderer.texts(&afternoon(), &mut sensors);
+    let texts = renderer.samples(&afternoon(), &mut sensors);
     assert_golden("yamamoto_widgets", &renderer.draw(&black.0, &texts));
 }
 
@@ -130,7 +130,104 @@ fn a_video_frame_from_the_cache_has_the_widgets_composited_on_it() {
     let _ = std::fs::remove_dir_all(&dir);
     let theme = theme("WatchingUniverse");
     let renderer = renderer(&theme);
-    let texts = renderer.texts(&afternoon(), &mut NoSensors);
+    let texts = renderer.samples(&afternoon(), &mut NoSensors);
     let (picture, _) = aioscreen_player::Backdrop::frame(&mut backdrop, Duration::ZERO);
     assert_golden("video_frame_widgets", &renderer.draw(picture, &texts));
+}
+
+/// A 400×100 Theme holding one 200×20 bar at (100, 40), drawn at its own
+/// size over black: the bar's pixels are known exactly.
+fn bar_frame(extra: &str, reading: Option<f64>) -> RgbImage {
+    use aioscreen_player::{FontBook, Renderer};
+    let json = format!(
+        r#"{{"id":"t","deviceWidth":400,"deviceHeight":100,"children":[
+            {{"type":"progress","children":{{"dataSource":"memLayout_utilization",
+              "x":100,"y":40,"width":200,"height":20,"borderRadius":10,"dataRange":[0,100],
+              "trailColor":"255,255,255,0.5","borderBgColor":["255,0,0,1","0,0,255,1"],
+              "borderBgType":"normal"
+              {extra}}}}}]}}"#
+    );
+    let theme = aioscreen_theme::parse_theme(&json).unwrap();
+    let renderer = Renderer::new(&theme, 400, &mut FontBook::new(vec![]));
+    let mut sensors = FakeSensors::default();
+    if let Some(value) = reading {
+        sensors.0.insert("memLayout_utilization".into(), value);
+    }
+    let samples = renderer.samples(&afternoon(), &mut sensors);
+    renderer.draw(&RgbImage::new(400, 100), &samples)
+}
+
+fn rgb(frame: &RgbImage, x: u32, y: u32) -> [u8; 3] {
+    frame.get_pixel(x, y).0
+}
+
+#[test]
+fn a_bar_fills_its_share_with_the_gradient_over_its_trail() {
+    let half = bar_frame("", Some(50.0));
+    // The gradient runs over the whole bar: near the left end it is red,
+    // at the middle (where a half-full fill ends) half red, half blue.
+    assert_eq!(rgb(&half, 110, 50), [242, 0, 13]);
+    assert_eq!(rgb(&half, 198, 50), [129, 0, 126]);
+    // Past the fill: the trail, white at half opacity over black.
+    assert_eq!(rgb(&half, 250, 50), [128, 128, 128]);
+    // Rounded corners and the outside stay as they were.
+    assert_eq!(rgb(&half, 100, 40), [0, 0, 0]);
+    assert_eq!(rgb(&half, 90, 50), [0, 0, 0]);
+    assert_eq!(rgb(&half, 200, 61), [0, 0, 0]);
+
+    let over = bar_frame("", Some(150.0));
+    assert_eq!(rgb(&over, 289, 50), [13, 0, 242], "clamped to full");
+}
+
+#[test]
+fn a_bar_with_no_reading_shows_its_trail_only() {
+    let empty = bar_frame("", None);
+    assert_eq!(rgb(&empty, 110, 50), [128, 128, 128]);
+    assert_eq!(rgb(&empty, 250, 50), [128, 128, 128]);
+}
+
+#[test]
+fn a_bar_border_is_drawn_inside_its_box() {
+    let framed = bar_frame(r#","borderWidth":2,"borderColor":"0,255,0,1""#, Some(50.0));
+    assert_eq!(rgb(&framed, 200, 40), [0, 255, 0]);
+    assert_eq!(rgb(&framed, 200, 59), [0, 255, 0]);
+    assert_eq!(rgb(&framed, 250, 50), [128, 128, 128]);
+}
+
+#[test]
+fn a_cut_bar_lights_whole_steps_and_leaves_gaps_between_them() {
+    // Cells are (200 - 20) / 10 = 18 px wide, 2 px apart, from x = 100.
+    // 44 % lights round(4.4) = 4 cells.
+    let cut = bar_frame(r#","borderBgType":"cut","borderRadius":0"#, Some(44.0));
+    assert_eq!(rgb(&cut, 105, 50), [255, 0, 0], "first cell, opaque red");
+    assert_eq!(rgb(&cut, 165, 50), [179, 0, 0], "fourth cell, red at 0.7");
+    assert_eq!(
+        rgb(&cut, 118, 50),
+        [0, 0, 0],
+        "gap: no trail behind the cells"
+    );
+    assert_eq!(rgb(&cut, 185, 50), [128, 128, 128], "fifth cell, unlit");
+    assert_eq!(rgb(&cut, 285, 50), [128, 128, 128], "last cell, unlit");
+}
+
+#[test]
+fn a_bar_scaled_unevenly_keeps_both_scale_axes() {
+    // scale [0.5, 2]: the 200×20 bar becomes 100×40 about its centre
+    // (200, 50), so it spans x 150..250 and y 30..70.
+    use aioscreen_player::{FontBook, Renderer};
+    let json = r#"{"id":"t","deviceWidth":400,"deviceHeight":100,"children":[
+        {"type":"progress","scale":[0.5,2],"children":{"dataSource":"m",
+          "x":100,"y":40,"width":200,"height":20,"dataRange":[0,100],
+          "trailColor":"255,255,255,1","borderBgType":"single","borderBgColor":["255,0,0,1"]}}]}"#;
+    let theme = aioscreen_theme::parse_theme(json).unwrap();
+    let renderer = Renderer::new(&theme, 400, &mut FontBook::new(vec![]));
+    let frame = renderer.draw(
+        &RgbImage::new(400, 100),
+        &renderer.samples(&afternoon(), &mut NoSensors),
+    );
+    assert_eq!(rgb(&frame, 200, 31), [255, 255, 255]);
+    assert_eq!(rgb(&frame, 200, 68), [255, 255, 255]);
+    assert_eq!(rgb(&frame, 200, 28), [0, 0, 0]);
+    assert_eq!(rgb(&frame, 151, 50), [255, 255, 255]);
+    assert_eq!(rgb(&frame, 148, 50), [0, 0, 0]);
 }

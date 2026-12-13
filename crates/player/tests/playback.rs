@@ -129,14 +129,15 @@ fn widgets_without_a_data_source_yet_show_dashes() {
     let theme = theme("WatchingUniverse");
     let renderer = renderer(&theme);
     let time = LocalTime::new(2026, 12, 11, 15, 7, 9);
-    let texts = renderer.texts(&time, &mut NoSensors);
+    let texts = texts_of(renderer.samples(&time, &mut NoSensors));
     assert!(texts.contains(&"--".to_owned()));
     assert!(texts.contains(&"3:07".to_owned()));
     assert!(texts.contains(&"PM".to_owned()));
     // Labels stay as written.
     assert!(texts.contains(&"CPU".to_owned()));
 
-    let texts = renderer.texts(&time, &mut FakeSensors::with("cpuLayout_temperature", 61.4));
+    let texts =
+        texts_of(renderer.samples(&time, &mut FakeSensors::with("cpuLayout_temperature", 61.4)));
     assert!(texts.contains(&"61°C".to_owned()));
     assert!(
         texts.contains(&"--".to_owned()),
@@ -160,4 +161,48 @@ fn quitting_turns_the_lcd_off() {
     let (lcd, _) = player.into_parts();
     let sent = sent(&lcd.into_transport());
     assert_eq!(sent.last(), Some(&Sent::Command(0x14)));
+}
+
+#[test]
+fn a_progress_bar_follows_its_reading_and_shows_its_trail_without_one() {
+    let theme = theme("WatchingUniverse");
+    let renderer = renderer(&theme);
+    let time = LocalTime::new(2026, 12, 11, 15, 7, 9);
+    let ram = |sensors: &mut dyn aioscreen_player::SensorSource| {
+        texts_of(renderer.samples(&time, sensors))
+            .into_iter()
+            .filter(|t| t.starts_with("bar "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ram(&mut NoSensors), ["bar --"]);
+    assert_eq!(
+        ram(&mut FakeSensors::with("memLayout_utilization", 42.0)),
+        ["bar 42%"]
+    );
+    assert_eq!(
+        ram(&mut FakeSensors::with("memLayout_utilization", 77.0)),
+        ["bar 77%"]
+    );
+}
+
+#[test]
+fn a_bar_reading_that_moves_less_than_a_pixel_is_the_same_sample() {
+    // The RAM bar is 150 px wide at this frame size: 0.2 % is a third of a
+    // pixel, so a static Theme sends no new frame for it.
+    let theme = theme("WatchingUniverse");
+    let renderer = renderer(&theme);
+    let time = LocalTime::new(2026, 12, 11, 15, 7, 9);
+    let bar = renderer
+        .widgets()
+        .position(|w| matches!(w.kind, aioscreen_theme::WidgetKind::Progress(_)))
+        .expect("the RAM bar");
+    let at = |value: f64| {
+        renderer.samples(
+            &time,
+            &mut FakeSensors::with("memLayout_utilization", value),
+        )[bar]
+            .clone()
+    };
+    assert_eq!(at(40.1), at(40.3));
+    assert_ne!(at(40.0), at(42.0));
 }

@@ -84,14 +84,64 @@ pub struct Background {
     pub placement: Placement,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WidgetKind {
     /// Live value text (a `data` widget).
     Data,
     /// Fixed text.
     Text,
-    /// Bars, arcs, pictures, groups, line charts: parsed, not drawn yet.
+    /// A bar filled by the share of a reading (a `progress` widget).
+    Progress(Bar),
+    /// Arcs, pictures, groups, line charts, rotated bars: parsed, not drawn yet.
     Other,
+}
+
+/// A `progress` widget's box and colours. Its top-left corner is the
+/// widget's `x`, `y`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+    /// The readings an empty and a full bar stand for.
+    pub range: (f64, f64),
+    /// The unfilled part: under a gradient fill, or the unlit steps.
+    pub trail: Rgba,
+    pub fill: BarFill,
+    /// Drawn inside the box, over the trail.
+    pub border: Option<Border>,
+}
+
+/// How a bar's filled part is painted (`borderBgType`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BarFill {
+    /// Stops at the bar's left and right ends. The fill reveals the part of
+    /// the gradient it covers; the gradient is not squeezed into it.
+    Gradient(Rgba, Rgba),
+    /// `cut`: [`STEPS`] cells, lit left to right, each in its own colour.
+    Steps([Rgba; STEPS]),
+}
+
+/// Cells in a `cut` bar.
+pub const STEPS: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+    pub width: f64,
+    pub color: Rgba,
+}
+
+impl Bar {
+    /// The share of the bar a reading fills, 0 to 1.
+    pub fn fill_of(&self, value: f64) -> f64 {
+        let (min, max) = self.range;
+        let share = (value - min) / (max - min);
+        if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +159,15 @@ pub struct Rgba {
     pub b: u8,
     /// 0 to 255.
     pub a: u8,
+}
+
+impl Rgba {
+    pub const TRANSPARENT: Self = Self {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +192,9 @@ pub struct Widget {
     /// Editor scale. The Vendor App applies it to the whole element, so it
     /// scales the font.
     pub scale: f64,
+    /// The editor's vertical scale. Text is drawn at [`Widget::scale`];
+    /// bars use both, as `keepRatio: false` lets them differ.
+    pub scale_y: f64,
     pub align: Align,
     /// CSS font-family list, quotes removed.
     pub font_families: Vec<String>,

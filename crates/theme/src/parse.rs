@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use crate::{
-    Align, Background, Media, MediaKind, Placement, Rgba, TextShadow, Theme, ThemeError, Widget,
-    WidgetKind,
+    Align, Background, Bar, BarFill, Border, Media, MediaKind, Placement, Rgba, TextShadow, Theme,
+    ThemeError, Widget, WidgetKind, STEPS,
 };
 
 /// Parses the text of one Vendor App Theme file.
@@ -97,17 +97,18 @@ fn widget(entry: &Value) -> Option<Widget> {
     let kind = match entry.get("type").and_then(Value::as_str)? {
         "data" => WidgetKind::Data,
         "text" => WidgetKind::Text,
+        "progress" => bar(style).map_or(WidgetKind::Other, WidgetKind::Progress),
         _ => WidgetKind::Other,
     };
-    let number = |value: &Value, key: &str, default: f64| {
-        value.get(key).and_then(Value::as_f64).unwrap_or(default)
+    let (scale, scale_y) = match entry.get("scale") {
+        Some(Value::Array(list)) => {
+            let x = list.first().and_then(Value::as_f64);
+            (x, list.get(1).and_then(Value::as_f64).or(x))
+        }
+        Some(other) => (other.as_f64(), other.as_f64()),
+        None => (None, None),
     };
-    let scale = match entry.get("scale") {
-        Some(Value::Array(list)) => list.first().and_then(Value::as_f64),
-        Some(other) => other.as_f64(),
-        None => None,
-    }
-    .unwrap_or(1.0);
+    let (scale, scale_y) = (scale.unwrap_or(1.0), scale_y.unwrap_or(1.0));
     Some(Widget {
         kind,
         source,
@@ -115,6 +116,7 @@ fn widget(entry: &Value) -> Option<Widget> {
         x: number(style, "x", 0.0) + number(entry, "tx", 0.0),
         y: number(style, "y", 0.0) + number(entry, "ty", 0.0),
         scale,
+        scale_y,
         align: match style.get("align").and_then(Value::as_str) {
             Some("right") => Align::Right,
             Some("center") => Align::Center,
@@ -153,11 +155,70 @@ fn widget(entry: &Value) -> Option<Widget> {
     })
 }
 
+fn number(value: &Value, key: &str, default: f64) -> f64 {
+    value.get(key).and_then(Value::as_f64).unwrap_or(default)
+}
+
+/// The Vendor App draws a `progress` widget as a box in `trailColor` holding
+/// a window, as wide as the reading's share, onto a left-to-right gradient,
+/// or as a row of steps (`6857.async.js` in its UI bundle). A rotated bar is
+/// not drawn yet.
+fn bar(style: &Value) -> Option<Bar> {
+    if number(style, "rotate", 0.0) != 0.0 {
+        return None;
+    }
+    let color_at = |key: &str| style.get(key).and_then(Value::as_str).and_then(color);
+    let stops: Vec<Rgba> = style
+        .get("borderBgColor")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|c| color(c.as_str()?)).collect())
+        .unwrap_or_default();
+    let first = stops.first().copied().unwrap_or(Rgba::TRANSPARENT);
+    let second = stops.get(1).copied().unwrap_or(first);
+    // The Vendor App's default is `single`: the first colour alone.
+    let fill = match style.get("borderBgType").and_then(Value::as_str) {
+        Some("normal") => BarFill::Gradient(first, second),
+        // An antd bar of 10 steps: the first colour fading from opaque to
+        // 0.6, then the second rising from 0.5 to 0.9 (`fe` in the bundle).
+        Some("cut") => BarFill::Steps(std::array::from_fn(|i| {
+            let (rgb, alpha) = if i < STEPS / 2 {
+                (first, 1.0 - i as f64 * 0.1)
+            } else {
+                (second, i as f64 * 0.1)
+            };
+            Rgba {
+                a: (alpha * 255.0).round() as u8,
+                ..rgb
+            }
+        })),
+        _ => BarFill::Gradient(first, first),
+    };
+    let range = style.get("dataRange").and_then(Value::as_array);
+    let bound = |i: usize, default: f64| {
+        range
+            .and_then(|r| r.get(i))
+            .and_then(Value::as_f64)
+            .unwrap_or(default)
+    };
+    let border_width = number(style, "borderWidth", 0.0);
+    Some(Bar {
+        width: number(style, "width", 100.0).max(0.0),
+        height: number(style, "height", 100.0).max(0.0),
+        radius: number(style, "borderRadius", 0.0).max(0.0),
+        range: (bound(0, 0.0), bound(1, 100.0)),
+        trail: color_at("trailColor").unwrap_or(Rgba::TRANSPARENT),
+        fill,
+        border: (border_width > 0.0).then(|| Border {
+            width: border_width,
+            color: color_at("borderColor").unwrap_or(Rgba::TRANSPARENT),
+        }),
+    })
+}
+
 fn shadow(value: &Value) -> Option<TextShadow> {
-    let number = |key: &str| value.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     Some(TextShadow {
-        offset_x: number("offsetX"),
-        offset_y: number("offsetY"),
+        offset_x: number(value, "offsetX", 0.0),
+        offset_y: number(value, "offsetY", 0.0),
         color: color(value.get("color")?.as_str()?)?,
     })
 }

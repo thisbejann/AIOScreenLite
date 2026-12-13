@@ -8,7 +8,7 @@ use crate::policy::{decide, program_key, Debounce, Decision};
 use crate::settings::{Reload, RuleWhen, Settings, SettingsFile, TriggerAction};
 use crate::{
     encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, Needs, NoSignals, PlaybackState,
-    PlayerError, Renderer, SensorSource, Signals,
+    PlayerError, Renderer, Sample, SensorSource, Signals,
 };
 
 /// Widgets are checked this often, and the LCD is told Live Mode is still on
@@ -62,13 +62,13 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     sensors: S,
     clock: C,
     start: Duration,
-    shown: Option<(u64, Vec<String>)>,
+    shown: Option<(u64, Vec<Sample>)>,
     /// The JPEG last sent. The 6.67" LCD goes dark on keep-alives alone, so
     /// an unchanged frame is sent again each tick (issue #16).
     last_jpeg: Option<Vec<u8>>,
-    /// Widget texts and when they were read; sensors are sampled about once
-    /// a second however fast the Background changes.
-    texts: Option<(Duration, Vec<String>)>,
+    /// Widget samples and when they were taken; sensors are sampled about
+    /// once a second however fast the Background changes.
+    samples: Option<(Duration, Vec<Sample>)>,
     quality: u8,
     tap: Option<FrameTap>,
     diag: Option<Arc<DiagHub>>,
@@ -115,7 +115,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             start,
             shown: None,
             last_jpeg: None,
-            texts: None,
+            samples: None,
             quality: 95,
             tap: None,
             diag: None,
@@ -213,7 +213,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         self.loader = loader;
         self.unloaded = false;
         self.shown = None;
-        self.texts = None;
+        self.samples = None;
         if self.mode == PlaybackState::Stopped {
             self.unload(now);
         }
@@ -469,24 +469,24 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         }
 
         let due = self
-            .texts
+            .samples
             .as_ref()
             .is_none_or(|(at, _)| now.saturating_sub(*at) >= SAMPLE_EVERY);
         if due {
             self.sensors.refresh();
-            let texts = self
+            let samples = self
                 .renderer
-                .texts(&self.clock.local_time(), &mut self.sensors);
-            self.texts = Some((now, texts));
+                .samples(&self.clock.local_time(), &mut self.sensors);
+            self.samples = Some((now, samples));
         }
-        let texts = self
-            .texts
+        let samples = self
+            .samples
             .as_ref()
-            .map(|(_, t)| t.clone())
+            .map(|(_, s)| s.clone())
             .unwrap_or_default();
         let media = self.media_time(now);
         let (picture, id) = self.backdrop.frame(media);
-        let wanted = (id, texts);
+        let wanted = (id, samples);
         if self.lcd.is_none() {
             if let Some(diag) = &self.diag {
                 diag.idle(self.mode, &self.reason);

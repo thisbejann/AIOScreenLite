@@ -1,11 +1,46 @@
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
-use aioscreen_theme::{Align, Rgba, Theme, Widget, WidgetKind};
+use std::fmt;
+
+use aioscreen_theme::{Align, Bar, BarFill, Rgba, Theme, Widget, WidgetKind, STEPS};
 use image::{Rgb, RgbImage};
 
 use crate::timefmt::format_time;
 use crate::{FontBook, LocalTime, SensorSource};
 
-/// What a widget shows right now. Readings the source cannot give show "--".
+/// What one widget shows at a moment.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sample {
+    Text(String),
+    /// The share of a bar filled, 0 to 1, or `None` with no reading: the
+    /// bar then shows its trail alone.
+    Fill(Option<f64>),
+}
+
+impl fmt::Display for Sample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => f.write_str(text),
+            Self::Fill(Some(share)) => write!(f, "bar {:.0}%", share * 100.0),
+            Self::Fill(None) => f.write_str("bar --"),
+        }
+    }
+}
+
+/// What a widget shows right now.
+pub fn sample(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> Sample {
+    match &widget.kind {
+        WidgetKind::Progress(bar) => Sample::Fill(
+            widget
+                .source
+                .as_deref()
+                .and_then(|source| sensors.read(source))
+                .map(|value| bar.fill_of(value)),
+        ),
+        _ => Sample::Text(widget_text(widget, time, sensors)),
+    }
+}
+
+/// The text a widget shows right now. Readings the source cannot give show "--".
 pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> String {
     match widget.kind {
         WidgetKind::Text => widget.text.clone(),
@@ -33,7 +68,7 @@ pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSo
                 },
             }
         }
-        WidgetKind::Other => String::new(),
+        WidgetKind::Progress(_) | WidgetKind::Other => String::new(),
     }
 }
 
@@ -68,7 +103,10 @@ impl Renderer {
             .iter()
             .filter(|w| w.kind != WidgetKind::Other)
             .map(|widget| Drawn {
-                font: fonts.resolve(&widget.font_families),
+                font: match widget.kind {
+                    WidgetKind::Progress(_) => None,
+                    _ => fonts.resolve(&widget.font_families),
+                },
                 widget: widget.clone(),
             })
             .collect();
@@ -83,19 +121,39 @@ impl Renderer {
         self.drawn.iter().map(|d| &d.widget)
     }
 
-    /// The texts of all drawn widgets for this moment.
-    pub fn texts(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<String> {
+    /// What every drawn widget shows at this moment.
+    pub fn samples(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<Sample> {
         self.widgets()
-            .map(|w| widget_text(w, time, sensors))
+            .map(|w| match (sample(w, time, sensors), &w.kind) {
+                // Snap the fill to what can be seen, whole pixels or whole
+                // steps: a static Theme sends a frame only when a sample
+                // changes, so a reading that moves less costs nothing.
+                (Sample::Fill(Some(share)), WidgetKind::Progress(bar)) => {
+                    let units = match bar.fill {
+                        BarFill::Gradient(..) => self.fill_width(w, bar).max(1.0),
+                        BarFill::Steps(_) => STEPS as f64,
+                    };
+                    Sample::Fill(Some((share * units).round() / units))
+                }
+                (other, _) => other,
+            })
             .collect()
     }
 
-    /// A copy of `background` with every widget's text drawn on it.
-    pub fn draw(&self, background: &RgbImage, texts: &[String]) -> RgbImage {
+    /// A copy of `background` with every widget drawn on it.
+    pub fn draw(&self, background: &RgbImage, samples: &[Sample]) -> RgbImage {
         let mut frame = background.clone();
-        for (drawn, text) in self.drawn.iter().zip(texts) {
-            let Some(font) = &drawn.font else { continue };
+        for (drawn, sample) in self.drawn.iter().zip(samples) {
             let w = &drawn.widget;
+            let text = match (&w.kind, sample) {
+                (WidgetKind::Progress(bar), Sample::Fill(share)) => {
+                    self.draw_bar(&mut frame, w, bar, share.unwrap_or(0.0));
+                    continue;
+                }
+                (_, Sample::Text(text)) => text,
+                _ => continue,
+            };
+            let Some(font) = &drawn.font else { continue };
             let (x, y) = (w.x * self.ratio, w.y * self.ratio);
             let base = (w.font_size * self.ratio) as f32;
             // The Vendor App scales the whole element about its centre, so a
@@ -128,6 +186,139 @@ impl Renderer {
         }
         frame
     }
+
+    /// How many frame pixels wide a bar's fill is when full: the box less
+    /// its border on both sides.
+    fn fill_width(&self, w: &Widget, bar: &Bar) -> f64 {
+        let border = bar.border.map_or(0.0, |b| b.width);
+        (bar.width - 2.0 * border).max(0.0) * self.ratio * w.scale
+    }
+
+    /// Trail and gradient, or steps, then border, each clipped to the
+    /// rounded box. Like text, the box is scaled about its centre by the
+    /// editor scale.
+    fn draw_bar(&self, frame: &mut RgbImage, w: &Widget, bar: &Bar, share: f64) {
+        let k = self.ratio * w.scale;
+        let ky = self.ratio * w.scale_y;
+        let (width, height) = (bar.width * k, bar.height * ky);
+        let left = (w.x + bar.width / 2.0) * self.ratio - width / 2.0;
+        let top = (w.y + bar.height / 2.0) * self.ratio - height / 2.0;
+        // A non-uniform scale makes CSS corners elliptical; the smaller
+        // axis keeps them inside the box.
+        let radius = bar.radius * k.min(ky);
+        let outer = RoundRect::new(left, top, width, height, radius);
+        let (inset_x, inset_y) = bar
+            .border
+            .map_or((0.0, 0.0), |b| (b.width * k, b.width * ky));
+        let inner = RoundRect::new(
+            left + inset_x,
+            top + inset_y,
+            width - 2.0 * inset_x,
+            height - 2.0 * inset_y,
+            radius - inset_x.max(inset_y),
+        );
+        let fill_right = inner.left + inner.width * share;
+        let x0 = left.floor().max(0.0) as u32;
+        let y0 = top.floor().max(0.0) as u32;
+        let x1 = ((left + width).ceil().max(0.0) as u32).min(frame.width());
+        let y1 = ((top + height).ceil().max(0.0) as u32).min(frame.height());
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let (cx, cy) = (f64::from(px) + 0.5, f64::from(py) + 0.5);
+                let in_outer = outer.coverage(cx, cy);
+                if in_outer <= 0.0 {
+                    continue;
+                }
+                let in_inner = inner.coverage(cx, cy);
+                let pixel = frame.get_pixel_mut(px, py);
+                match bar.fill {
+                    BarFill::Gradient(from, to) => {
+                        blend(pixel, bar.trail, in_outer);
+                        let filled = in_inner * (fill_right - cx + 0.5).clamp(0.0, 1.0);
+                        if filled > 0.0 && inner.width > 0.0 {
+                            let t = ((cx - inner.left) / inner.width).clamp(0.0, 1.0);
+                            blend(pixel, lerp(from, to, t), filled);
+                        }
+                    }
+                    BarFill::Steps(colors) => {
+                        // antd's steps bar: cells (width - 20) / 10 wide, 2 px
+                        // apart, the first round(10 × share) lit; the box
+                        // itself has no trail.
+                        let cell = (bar.width - 20.0).max(0.0) / STEPS as f64 * k;
+                        let pitch = cell + 2.0 * k;
+                        let lit = (share * STEPS as f64).round() as usize;
+                        let i = ((cx - inner.left) / pitch).floor();
+                        if (0.0..STEPS as f64).contains(&i) {
+                            let start = inner.left + i * pitch;
+                            let overlap =
+                                (start + cell).min(f64::from(px) + 1.0) - start.max(f64::from(px));
+                            let i = i as usize;
+                            let color = if i < lit { colors[i] } else { bar.trail };
+                            blend(pixel, color, in_inner * overlap.clamp(0.0, 1.0));
+                        }
+                    }
+                }
+                if let Some(border) = bar.border {
+                    blend(pixel, border.color, (in_outer - in_inner).max(0.0));
+                }
+            }
+        }
+    }
+}
+
+/// A rectangle with rounded corners, for anti-aliased coverage tests.
+struct RoundRect {
+    left: f64,
+    width: f64,
+    centre: (f64, f64),
+    half: (f64, f64),
+    radius: f64,
+}
+
+impl RoundRect {
+    fn new(left: f64, top: f64, width: f64, height: f64, radius: f64) -> Self {
+        let (width, height) = (width.max(0.0), height.max(0.0));
+        Self {
+            left,
+            width,
+            centre: (left + width / 2.0, top + height / 2.0),
+            half: (width / 2.0, height / 2.0),
+            radius: radius.clamp(0.0, width.min(height) / 2.0),
+        }
+    }
+
+    /// How much of the pixel centred at `(x, y)` lies inside, 0 to 1.
+    fn coverage(&self, x: f64, y: f64) -> f64 {
+        // Signed distance to a rounded box, negative inside.
+        let qx = (x - self.centre.0).abs() - (self.half.0 - self.radius);
+        let qy = (y - self.centre.1).abs() - (self.half.1 - self.radius);
+        let outside = qx.max(0.0).hypot(qy.max(0.0));
+        let distance = outside + qx.max(qy).min(0.0) - self.radius;
+        (0.5 - distance).clamp(0.0, 1.0)
+    }
+}
+
+fn lerp(from: Rgba, to: Rgba, t: f64) -> Rgba {
+    let mix = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+}
+
+/// Paints `color` over `pixel` on `coverage` of its area.
+fn blend(pixel: &mut Rgb<u8>, color: Rgba, coverage: f64) {
+    let alpha = coverage * f64::from(color.a) / 255.0;
+    if alpha <= 0.0 {
+        return;
+    }
+    let mix = |back: u8, front: u8| {
+        (f64::from(back) + (f64::from(front) - f64::from(back)) * alpha).round() as u8
+    };
+    let Rgb([r, g, b]) = *pixel;
+    *pixel = Rgb([mix(r, color.r), mix(g, color.g), mix(b, color.b)]);
 }
 
 /// Width and line height of `text` at `size` pixels.
