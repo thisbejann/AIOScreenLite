@@ -67,19 +67,23 @@ fn no_font_folders_means_no_font() {
 }
 
 /// Windows families whose file names are nothing like their names:
-/// SegUIVar.ttf, bahnschrift.ttf. Skipped where they are not installed.
+/// SegUIVar.ttf and bahnschrift.ttf set a weight axis for bold; Segoe UI and
+/// Arial keep bold in a file of its own (segoeuib.ttf, arialbd.ttf). Skipped
+/// where they are not installed.
 #[test]
 fn windows_families_resolve_by_name_bold_included() {
     let mut book = FontBook::system();
     let fallback = ink(&resolve(&mut book, "Segoe UI", false));
-    for family in ["Segoe UI Variable", "Bahnschrift"] {
+    for family in ["Segoe UI Variable", "Bahnschrift", "Segoe UI", "Arial"] {
         if !book.families().iter().any(|f| f == family) {
             eprintln!("{family} is not installed; skipped");
             continue;
         }
         let regular = ink(&resolve(&mut book, family, false));
         let bold = ink(&resolve(&mut book, family, true));
-        assert_ne!(regular, fallback, "{family} fell back");
+        if family != "Segoe UI" {
+            assert_ne!(regular, fallback, "{family} fell back");
+        }
         assert!(
             bold > regular * 1.1,
             "{family}: bold {bold}, regular {regular}"

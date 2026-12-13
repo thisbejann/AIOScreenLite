@@ -22,7 +22,7 @@ What the player reads from `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL\` and how it d
 | `progress` | A bar filled by the share of a reading (below) |
 | `arc`, `block`, `media`, `group`, … | Parsed, not drawn yet |
 
-Position is `children.x`/`y` plus the element's `tx`/`ty`. `scale` scales the whole element about its centre, so it scales the font. `align` anchors the text at `x` (left edge, centre or right edge). `fontFamily` is a CSS list; fonts are looked up as `<family>.ttf` in the Windows font folders, then a plain system font stands in. `textShadow` is drawn at its offset without the blur.
+Position is `children.x`/`y` plus the element's `tx`/`ty`. `scale` scales the whole element about its centre, so it scales the font. `align` anchors the text at `x` (left edge, centre or right edge). `fontFamily` is a CSS list; the first family installed in the Windows font folders (system and per-user) wins, found by its family name ignoring case, spaces and punctuation, whatever its file is called; else a plain system font stands in. Bold (`fontStyle` holding `bold`) takes the family's face nearest weight 700, or sets a variable font's weight axis to 700; a family with no bold face draws in its regular one. `textShadow` is drawn at its offset without the blur.
 
 ### Progress bars
 

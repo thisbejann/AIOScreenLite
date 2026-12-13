@@ -101,7 +101,8 @@ fn names(table: &[u8]) -> Vec<Name> {
             let bytes = table.get(start..start + usize::from(be16(r, 8)))?;
             let (text, rank) = match (platform, encoding) {
                 (0, _) | (3, 0 | 1 | 10) => (utf16(bytes), if language == 0x409 { 0 } else { 2 }),
-                (1, 0) => (
+                // Mac Roman, read only where it agrees with ASCII.
+                (1, 0) if bytes.is_ascii() => (
                     bytes.iter().map(|&b| char::from(b)).collect(),
                     if language == 0 { 1 } else { 2 },
                 ),

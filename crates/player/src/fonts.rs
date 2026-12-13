@@ -145,7 +145,7 @@ impl Index {
                 names.extend(info.display);
             }
         }
-        names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+        names.sort_by_cached_key(|name| (key(name), name.clone()));
         names.dedup_by(|a, b| key(a) == key(b));
         Self { faces, names }
     }
