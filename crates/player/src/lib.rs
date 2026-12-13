@@ -46,7 +46,7 @@ pub use frame_cache::{
 pub use panel::to_panel;
 pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, program_key, Debounce, Decision, PcState};
-pub use render::{widget_text, Renderer};
+pub use render::{sample, widget_text, Renderer, Sample};
 pub use scene::Scene;
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,

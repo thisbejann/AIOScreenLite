@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use crate::{
-    Align, Background, Media, MediaKind, Placement, Rgba, TextShadow, Theme, ThemeError, Widget,
-    WidgetKind,
+    Align, Background, Bar, Border, Media, MediaKind, Placement, Rgba, TextShadow, Theme,
+    ThemeError, Widget, WidgetKind,
 };
 
 /// Parses the text of one Vendor App Theme file.
@@ -97,10 +97,8 @@ fn widget(entry: &Value) -> Option<Widget> {
     let kind = match entry.get("type").and_then(Value::as_str)? {
         "data" => WidgetKind::Data,
         "text" => WidgetKind::Text,
+        "progress" => bar(style).map_or(WidgetKind::Other, WidgetKind::Progress),
         _ => WidgetKind::Other,
-    };
-    let number = |value: &Value, key: &str, default: f64| {
-        value.get(key).and_then(Value::as_f64).unwrap_or(default)
     };
     let scale = match entry.get("scale") {
         Some(Value::Array(list)) => list.first().and_then(Value::as_f64),
@@ -150,6 +148,52 @@ fn widget(entry: &Value) -> Option<Widget> {
             .get("hideUnit")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+    })
+}
+
+fn number(value: &Value, key: &str, default: f64) -> f64 {
+    value.get(key).and_then(Value::as_f64).unwrap_or(default)
+}
+
+/// The Vendor App draws a `progress` widget as a box in `trailColor` holding
+/// a window, as wide as the reading's share, onto a left-to-right gradient
+/// (`6857.async.js` in its UI bundle). A rotated bar is not drawn yet.
+fn bar(style: &Value) -> Option<Bar> {
+    if number(style, "rotate", 0.0) != 0.0 {
+        return None;
+    }
+    let color_at = |key: &str| style.get(key).and_then(Value::as_str).and_then(color);
+    let stops: Vec<Rgba> = style
+        .get("borderBgColor")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|c| color(c.as_str()?)).collect())
+        .unwrap_or_default();
+    let first = stops.first().copied().unwrap_or(Rgba::TRANSPARENT);
+    // `single` paints the first colour only; `normal` (and `cut`, a stepped
+    // bar this player draws plain) run from the first colour to the second.
+    let last = match style.get("borderBgType").and_then(Value::as_str) {
+        Some("single") => first,
+        _ => stops.get(1).copied().unwrap_or(first),
+    };
+    let range = style.get("dataRange").and_then(Value::as_array);
+    let bound = |i: usize, default: f64| {
+        range
+            .and_then(|r| r.get(i))
+            .and_then(Value::as_f64)
+            .unwrap_or(default)
+    };
+    let border_width = number(style, "borderWidth", 0.0);
+    Some(Bar {
+        width: number(style, "width", 100.0).max(0.0),
+        height: number(style, "height", 100.0).max(0.0),
+        radius: number(style, "borderRadius", 0.0).max(0.0),
+        range: (bound(0, 0.0), bound(1, 100.0)),
+        trail: color_at("trailColor").unwrap_or(Rgba::TRANSPARENT),
+        fill: (first, last),
+        border: (border_width > 0.0).then(|| Border {
+            width: border_width,
+            color: color_at("borderColor").unwrap_or(Rgba::TRANSPARENT),
+        }),
     })
 }
 

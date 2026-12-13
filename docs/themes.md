@@ -19,9 +19,23 @@ What the player reads from `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL\` and how it d
 | --- | --- |
 | `data` | Text of a reading: `time_current` (day.js `format`, default `YYYY/MM/DD HH:mm:ss`), `time_current_12h`, or a sensor such as `cpuLayout_temperature` |
 | `text` | The fixed `text`. The editor also stores a default `dataSource` on these; it is ignored |
-| `progress`, `arc`, `block`, `media`, `group`, … | Parsed, not drawn yet |
+| `progress` | A bar filled by the share of a reading (below) |
+| `arc`, `block`, `media`, `group`, … | Parsed, not drawn yet |
 
 Position is `children.x`/`y` plus the element's `tx`/`ty`. `scale` scales the whole element about its centre, so it scales the font. `align` anchors the text at `x` (left edge, centre or right edge). `fontFamily` is a CSS list; fonts are looked up as `<family>.ttf` in the Windows font folders, then a plain system font stands in. `textShadow` is drawn at its offset without the blur.
+
+### Progress bars
+
+Written from the Vendor App's progress component (`6857.async.js`). A `progress` widget is a `width` × `height` box with its top-left corner at `x`/`y` (plus `tx`/`ty`), scaled about its centre by `scale` like the other widgets:
+
+- The box is painted in `trailColor`, with corners rounded by `borderRadius`.
+- The fill covers the reading's share of `dataRange` (default `[0, 100]`), clamped to 0..1, from the left edge. It is a window onto a left-to-right gradient that spans the whole bar, so a half-full bar shows the first half of the gradient.
+- `borderBgColor` holds the gradient's stops. `borderBgType` `normal` runs from the first to the second; `single` paints the first only. `cut` is a bar of 10 steps in the Vendor App; this player draws it like `normal`.
+- With `borderWidth` above 0, a border in `borderColor` is drawn inside the box, and the fill sits inside the border. `borderStyle` `dashed` is drawn solid.
+- With no reading the bar shows its trail alone, as the Vendor App does (it reads a missing value as 0).
+- A bar with `rotate` other than 0 is not drawn yet. `keepRatio` is an editor setting (it locks the aspect while resizing) and changes nothing on screen.
+
+`aioscreen diag` reports a bar's widget line as `bar 42%`, or `bar --` with no reading.
 
 A reading with no reader yet shows `--`. Units follow the source name: `_temperature` `°C`, `_utilization` `%`, `_powerDraw` `W`, `_fanSpeed` `RPM`, none for `hideUnit`.
 

@@ -1,11 +1,46 @@
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
-use aioscreen_theme::{Align, Rgba, Theme, Widget, WidgetKind};
+use std::fmt;
+
+use aioscreen_theme::{Align, Bar, Rgba, Theme, Widget, WidgetKind};
 use image::{Rgb, RgbImage};
 
 use crate::timefmt::format_time;
 use crate::{FontBook, LocalTime, SensorSource};
 
-/// What a widget shows right now. Readings the source cannot give show "--".
+/// What one widget shows at a moment.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sample {
+    Text(String),
+    /// The share of a bar filled, 0 to 1, or `None` with no reading: the
+    /// bar then shows its trail alone.
+    Fill(Option<f64>),
+}
+
+impl fmt::Display for Sample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => f.write_str(text),
+            Self::Fill(Some(share)) => write!(f, "bar {:.0}%", share * 100.0),
+            Self::Fill(None) => f.write_str("bar --"),
+        }
+    }
+}
+
+/// What a widget shows right now.
+pub fn sample(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> Sample {
+    match &widget.kind {
+        WidgetKind::Progress(bar) => Sample::Fill(
+            widget
+                .source
+                .as_deref()
+                .and_then(|source| sensors.read(source))
+                .map(|value| bar.fill_of(value)),
+        ),
+        _ => Sample::Text(widget_text(widget, time, sensors)),
+    }
+}
+
+/// The text a widget shows right now. Readings the source cannot give show "--".
 pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> String {
     match widget.kind {
         WidgetKind::Text => widget.text.clone(),
@@ -33,7 +68,7 @@ pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSo
                 },
             }
         }
-        WidgetKind::Other => String::new(),
+        WidgetKind::Progress(_) | WidgetKind::Other => String::new(),
     }
 }
 
@@ -68,7 +103,10 @@ impl Renderer {
             .iter()
             .filter(|w| w.kind != WidgetKind::Other)
             .map(|widget| Drawn {
-                font: fonts.resolve(&widget.font_families),
+                font: match widget.kind {
+                    WidgetKind::Progress(_) => None,
+                    _ => fonts.resolve(&widget.font_families),
+                },
                 widget: widget.clone(),
             })
             .collect();
@@ -83,19 +121,25 @@ impl Renderer {
         self.drawn.iter().map(|d| &d.widget)
     }
 
-    /// The texts of all drawn widgets for this moment.
-    pub fn texts(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<String> {
-        self.widgets()
-            .map(|w| widget_text(w, time, sensors))
-            .collect()
+    /// What every drawn widget shows at this moment.
+    pub fn samples(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<Sample> {
+        self.widgets().map(|w| sample(w, time, sensors)).collect()
     }
 
-    /// A copy of `background` with every widget's text drawn on it.
-    pub fn draw(&self, background: &RgbImage, texts: &[String]) -> RgbImage {
+    /// A copy of `background` with every widget drawn on it.
+    pub fn draw(&self, background: &RgbImage, samples: &[Sample]) -> RgbImage {
         let mut frame = background.clone();
-        for (drawn, text) in self.drawn.iter().zip(texts) {
-            let Some(font) = &drawn.font else { continue };
+        for (drawn, sample) in self.drawn.iter().zip(samples) {
             let w = &drawn.widget;
+            let text = match (&w.kind, sample) {
+                (WidgetKind::Progress(bar), Sample::Fill(share)) => {
+                    self.draw_bar(&mut frame, w, bar, share.unwrap_or(0.0));
+                    continue;
+                }
+                (_, Sample::Text(text)) => text,
+                _ => continue,
+            };
+            let Some(font) = &drawn.font else { continue };
             let (x, y) = (w.x * self.ratio, w.y * self.ratio);
             let base = (w.font_size * self.ratio) as f32;
             // The Vendor App scales the whole element about its centre, so a
@@ -128,6 +172,104 @@ impl Renderer {
         }
         frame
     }
+
+    /// Trail, then fill, then border, each clipped to the rounded box. Like
+    /// text, the box is scaled about its centre by the editor scale.
+    fn draw_bar(&self, frame: &mut RgbImage, w: &Widget, bar: &Bar, share: f64) {
+        let k = self.ratio * w.scale;
+        let (width, height) = (bar.width * k, bar.height * k);
+        let left = (w.x + bar.width / 2.0) * self.ratio - width / 2.0;
+        let top = (w.y + bar.height / 2.0) * self.ratio - height / 2.0;
+        let outer = RoundRect::new(left, top, width, height, bar.radius * k);
+        let inset = bar.border.map_or(0.0, |b| b.width * k);
+        let inner = RoundRect::new(
+            left + inset,
+            top + inset,
+            width - 2.0 * inset,
+            height - 2.0 * inset,
+            bar.radius * k - inset,
+        );
+        let fill_right = inner.left + inner.width * share;
+        let x0 = left.floor().max(0.0) as u32;
+        let y0 = top.floor().max(0.0) as u32;
+        let x1 = ((left + width).ceil().max(0.0) as u32).min(frame.width());
+        let y1 = ((top + height).ceil().max(0.0) as u32).min(frame.height());
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let (cx, cy) = (f64::from(px) + 0.5, f64::from(py) + 0.5);
+                let in_outer = outer.coverage(cx, cy);
+                if in_outer <= 0.0 {
+                    continue;
+                }
+                let in_inner = inner.coverage(cx, cy);
+                let pixel = frame.get_pixel_mut(px, py);
+                blend(pixel, bar.trail, in_outer);
+                let filled = in_inner * (fill_right - cx + 0.5).clamp(0.0, 1.0);
+                if filled > 0.0 {
+                    let t = ((cx - inner.left) / inner.width).clamp(0.0, 1.0);
+                    blend(pixel, lerp(bar.fill.0, bar.fill.1, t), filled);
+                }
+                if let Some(border) = bar.border {
+                    blend(pixel, border.color, (in_outer - in_inner).max(0.0));
+                }
+            }
+        }
+    }
+}
+
+/// A rectangle with rounded corners, for anti-aliased coverage tests.
+struct RoundRect {
+    left: f64,
+    width: f64,
+    centre: (f64, f64),
+    half: (f64, f64),
+    radius: f64,
+}
+
+impl RoundRect {
+    fn new(left: f64, top: f64, width: f64, height: f64, radius: f64) -> Self {
+        let (width, height) = (width.max(0.0), height.max(0.0));
+        Self {
+            left,
+            width,
+            centre: (left + width / 2.0, top + height / 2.0),
+            half: (width / 2.0, height / 2.0),
+            radius: radius.clamp(0.0, width.min(height) / 2.0),
+        }
+    }
+
+    /// How much of the pixel centred at `(x, y)` lies inside, 0 to 1.
+    fn coverage(&self, x: f64, y: f64) -> f64 {
+        // Signed distance to a rounded box, negative inside.
+        let qx = (x - self.centre.0).abs() - (self.half.0 - self.radius);
+        let qy = (y - self.centre.1).abs() - (self.half.1 - self.radius);
+        let outside = qx.max(0.0).hypot(qy.max(0.0));
+        let distance = outside + qx.max(qy).min(0.0) - self.radius;
+        (0.5 - distance).clamp(0.0, 1.0)
+    }
+}
+
+fn lerp(from: Rgba, to: Rgba, t: f64) -> Rgba {
+    let mix = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+}
+
+/// Paints `color` over `pixel` on `coverage` of its area.
+fn blend(pixel: &mut Rgb<u8>, color: Rgba, coverage: f64) {
+    let alpha = coverage * f64::from(color.a) / 255.0;
+    if alpha <= 0.0 {
+        return;
+    }
+    let mix = |back: u8, front: u8| {
+        (f64::from(back) + (f64::from(front) - f64::from(back)) * alpha).round() as u8
+    };
+    let Rgb([r, g, b]) = *pixel;
+    *pixel = Rgb([mix(r, color.r), mix(g, color.g), mix(b, color.b)]);
 }
 
 /// Width and line height of `text` at `size` pixels.

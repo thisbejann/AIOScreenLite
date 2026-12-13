@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use aioscreen_lcd::fake::{Event, FakeTransport};
 use aioscreen_lcd::protocol::{encode_command, Command, MAGIC};
 use aioscreen_lcd::Lcd;
-use aioscreen_player::{FontBook, Renderer};
+use aioscreen_player::{FontBook, Renderer, Sample};
 use aioscreen_theme::{find, Library, Theme};
 
 pub fn manifest(path: &str) -> PathBuf {
@@ -28,6 +28,11 @@ pub fn fonts() -> FontBook {
 
 pub fn renderer(theme: &Theme) -> Renderer {
     Renderer::new(theme, 1200, &mut fonts())
+}
+
+/// Samples as the diag pipe reports them.
+pub fn texts_of(samples: Vec<Sample>) -> Vec<String> {
+    samples.iter().map(Sample::to_string).collect()
 }
 
 /// The device-info reply of the user's 6.67" LCD (firmware 4.0).

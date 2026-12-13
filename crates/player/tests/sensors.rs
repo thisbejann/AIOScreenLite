@@ -142,7 +142,7 @@ fn run_for(player: &mut Player<FakeTransport, impl SensorSource, FakeClock>, sec
 fn texts(sensors: &mut LiveSensors) -> Vec<String> {
     let theme = theme("WatchingUniverse");
     sensors.refresh();
-    renderer(&theme).texts(&LocalTime::new(2026, 12, 11, 10, 58, 30), sensors)
+    texts_of(renderer(&theme).samples(&LocalTime::new(2026, 12, 11, 10, 58, 30), sensors))
 }
 
 #[test]

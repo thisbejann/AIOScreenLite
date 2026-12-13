@@ -150,3 +150,61 @@ fn a_huge_background_zoom_is_bounded_not_an_out_of_memory_abort() {
     );
     assert_eq!(p.x, -MAX_PLACEMENT_PERCENT);
 }
+
+#[test]
+fn progress_bars_parse_with_their_geometry_colours_source_and_range() {
+    use aioscreen_theme::{Bar, Rgba};
+    let themes = library().themes().unwrap();
+    let theme = find(&themes, "WatchingUniverse").unwrap();
+    let ram = theme
+        .widgets
+        .iter()
+        .find(|w| matches!(w.kind, WidgetKind::Progress(_)))
+        .expect("the RAM bar");
+    assert_eq!(ram.source.as_deref(), Some("memLayout_utilization"));
+    assert_eq!((ram.x, ram.y, ram.scale), (1599.0, 962.0, 1.0));
+    let rgba = |r, g, b, a| Rgba { r, g, b, a };
+    assert_eq!(
+        ram.kind,
+        WidgetKind::Progress(Bar {
+            width: 300.0,
+            height: 12.0,
+            radius: 6.0,
+            range: (0.0, 100.0),
+            trail: rgba(255, 255, 255, 46),
+            fill: (rgba(191, 233, 255, 255), rgba(63, 182, 255, 255)),
+            border: None,
+        })
+    );
+}
+
+fn one_bar(style: &str) -> WidgetKind {
+    let json = format!(
+        r#"{{"id":"t","deviceWidth":400,"deviceHeight":100,"children":[
+            {{"type":"progress","children":{{"dataSource":"memLayout_utilization",{style}}}}}]}}"#
+    );
+    aioscreen_theme::parse_theme(&json).unwrap().widgets[0].kind
+}
+
+#[test]
+fn a_single_colour_bar_fills_with_its_first_colour_and_a_border_is_kept() {
+    let WidgetKind::Progress(bar) = one_bar(
+        r#""borderBgType":"single","borderBgColor":["255,0,0,1","0,0,255,1"],
+           "borderWidth":2,"borderColor":"0,255,0,1","dataRange":[20,60]"#,
+    ) else {
+        panic!("not a bar")
+    };
+    assert_eq!(bar.fill.0, bar.fill.1);
+    assert_eq!(bar.fill.0.r, 255);
+    let border = bar.border.expect("border");
+    assert_eq!((border.width, border.color.g), (2.0, 255));
+    assert_eq!(bar.range, (20.0, 60.0));
+    assert_eq!(bar.fill_of(40.0), 0.5);
+    assert_eq!(bar.fill_of(0.0), 0.0);
+    assert_eq!(bar.fill_of(99.0), 1.0);
+}
+
+#[test]
+fn a_rotated_bar_is_not_drawn_yet() {
+    assert_eq!(one_bar(r#""rotate":90,"width":300"#), WidgetKind::Other);
+}

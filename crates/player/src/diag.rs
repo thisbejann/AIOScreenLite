@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use aioscreen_lcd::DeviceInfo;
 
-use crate::PlaybackState;
+use crate::{PlaybackState, Sample};
 
 /// The pipe `aioscreen play --diag` serves and `aioscreen diag` reads.
 pub const DEFAULT_PIPE: &str = "aioscreenlite-diag";
@@ -52,12 +52,12 @@ impl DiagHub {
         })
     }
 
-    pub(crate) fn frame_sent(&self, state: PlaybackState, reason: &str, widgets: &[String]) {
+    pub(crate) fn frame_sent(&self, state: PlaybackState, reason: &str, widgets: &[Sample]) {
         self.frames.fetch_add(1, Ordering::Relaxed);
         let mut live = self.live.lock().unwrap();
         live.state = Some(state);
         reason.clone_into(&mut live.reason);
-        live.widgets = widgets.to_vec();
+        live.widgets = widgets.iter().map(Sample::to_string).collect();
     }
 
     /// The Playback State when nothing was sent (LCD Off, or no LCD).
