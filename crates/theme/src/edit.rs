@@ -158,6 +158,10 @@ impl ThemeDocument {
                     .find(|item| item.get("id").and_then(Value::as_str) == Some(&id))
             })
             .ok_or_else(|| EditError::NoSuchItem(id.clone()))?;
+        // A group's position is its members'; its own `children` is `{}`.
+        if entry.get("type").and_then(Value::as_str) == Some("group") {
+            return Err(EditError::NotMovable(id));
+        }
         let offset = |key: &str| entry.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let (tx, ty) = (offset("tx"), offset("ty"));
         let style = entry

@@ -124,5 +124,15 @@ fn a_missing_theme_or_item_is_an_error_not_a_write() {
     let ambiguous = library.aioscreen(&["theme", "move", "WatchingUniverse", "1", "1", "2"]);
     assert!(!ambiguous.status.success());
     assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("ambiguous"));
+    let dry = library.aioscreen(&[
+        "theme",
+        "move",
+        "WatchingUniverse",
+        "st02",
+        "1",
+        "2",
+        "--dry-run",
+    ]);
+    assert!(!dry.status.success(), "--dry-run would still have written");
     assert_eq!(library.files(), [FIXTURE], "nothing was written");
 }

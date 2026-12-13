@@ -173,6 +173,17 @@ fn a_move_is_in_canvas_coordinates_so_the_item_offset_is_subtracted() {
 }
 
 #[test]
+fn a_vendor_group_is_listed_but_cannot_be_moved() {
+    let groups = "23_480_340_small_theme_groups.json";
+    let sandbox = Sandbox::with(&[groups]);
+    let mut doc = ThemeDocument::open(sandbox.file(groups)).unwrap();
+    assert_eq!(doc.item("tnUh").unwrap().item_type, "group");
+    let err = doc.move_item("tnUh", 10.0, 10.0).unwrap_err();
+    assert!(matches!(err, EditError::NotMovable(id) if id == "1749213387000_tnUh"));
+    assert!(!doc.undo(), "a refused move is not an edit");
+}
+
+#[test]
 fn an_item_without_a_style_object_cannot_be_moved() {
     let sandbox = Sandbox::with(&[]);
     let path = sandbox.file("1_100_100_x_a.json");

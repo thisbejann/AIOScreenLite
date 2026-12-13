@@ -100,8 +100,8 @@ fn widget(entry: &Value) -> Option<Widget> {
         .get("type")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    // A group keeps its members in an array; it still is an Item to list and
-    // move, with nothing to draw.
+    // Entries without a style object (`children` as an array or missing) are
+    // still Items to list, with nothing to draw.
     let empty = Value::Null;
     let style = entry.get("children").filter(|c| c.is_object());
     let drawable = style.is_some();

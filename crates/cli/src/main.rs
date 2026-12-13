@@ -445,6 +445,11 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     if pipe_flag.is_some() && command != "play" && command != "diag" {
         return Err("--diag only applies to play and diag".into());
     }
+    if command == "theme" && (dry_run || port.is_some()) {
+        return Err(
+            "theme edits files and never talks to the LCD: drop --dry-run and --port".into(),
+        );
+    }
     options.diag_pipe = pipe_flag;
     let action = match command.as_str() {
         "show" => Action::Show {
