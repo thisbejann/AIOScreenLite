@@ -484,9 +484,13 @@ fn builds_of_keys_that_differ_after_a_dot_never_share_a_folder() {
     assert_ne!(a, b);
     let pid = std::process::id().to_string();
     assert!(
-        a.to_string_lossy().ends_with(&format!(".tmp-{pid}")),
+        a.to_string_lossy().contains(&format!(".tmp-{pid}-")),
         "{a:?}"
     );
+    // Two builds of the very same cache (a settings save and an Edit Preview
+    // wanting one Background) get folders of their own.
+    let key = root.join("t-0123-1200x540-at0.0.1200.540-30fps-120k-v1");
+    assert_ne!(build_dir(&key), build_dir(&key));
 }
 
 #[test]

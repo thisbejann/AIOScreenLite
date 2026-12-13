@@ -256,11 +256,17 @@ impl FrameCacheStore {
 }
 
 /// Where the cache `dir` is built: its whole name (keys hold dots, so no
-/// extension is swapped) plus this process's id, so two processes building
-/// at once never share or delete each other's half-written frames.
+/// extension is swapped) plus this process's id and a number for this build,
+/// so no two builds, in this process or another, ever share or delete each
+/// other's half-written frames, even of the same cache.
 pub fn build_dir(dir: &Path) -> PathBuf {
+    static BUILDS: AtomicU64 = AtomicU64::new(0);
     let mut name = dir.file_name().unwrap_or_default().to_owned();
-    name.push(format!(".tmp-{}", std::process::id()));
+    name.push(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        BUILDS.fetch_add(1, Ordering::Relaxed)
+    ));
     dir.with_file_name(name)
 }
 
