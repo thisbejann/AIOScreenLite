@@ -1,5 +1,6 @@
 mod frame;
 mod interrupt;
+mod theme_cmd;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,6 +14,7 @@ use aioscreen_player::{
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
+use theme_cmd::ThemeCommand;
 
 const USAGE: &str = "\
 Usage: aioscreen <command> [--port COMn]
@@ -48,6 +50,13 @@ Commands:
                         when saved); --no-signals ignores the PC.
                         --test-signals lets `testwin --post-display` fake a
                         display sleeping, for verification.
+  theme show <theme> [--library DIR]
+                        List a Theme's Items: id, type, what it shows, canvas
+                        position and scale. Needs no LCD.
+  theme move <theme> <item> <x> <y> [--library DIR]
+                        Move an Item (its id, or the end of it, such as st02)
+                        to canvas position x,y. A Vendor Theme is copied to an
+                        Edited Copy first; the original is never written.
   diag                  Print the running player's state: Playback State,
                         frames, fps, widget texts, CPU and memory.
 
@@ -78,6 +87,8 @@ enum Action {
         seconds: Option<u64>,
     },
     Diag,
+    /// `theme show|move`: edits a Theme file, so it never talks to the LCD.
+    Theme(ThemeCommand),
 }
 
 #[derive(Default)]
@@ -127,6 +138,10 @@ fn run(args: Args) -> Result<(), String> {
         })?;
         print!("{report}");
         return Ok(());
+    }
+    if let Action::Theme(command) = args.action {
+        let library = library(args.options.library.as_ref())?;
+        return theme_cmd::run(command, &library);
     }
     let options = args.options;
     if args.dry_run {
@@ -193,7 +208,7 @@ fn act<T: Transport + 'static>(
             }
         }
         Action::Play { theme, seconds } => play(lcd, &theme, seconds, options, reconnect)?,
-        Action::Diag => unreachable!("handled before connecting"),
+        Action::Diag | Action::Theme(_) => unreachable!("handled before connecting"),
         Action::Show {
             image,
             rotation,
@@ -421,8 +436,8 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--settings", options.settings.is_some(), "play")?;
     only_for("--no-signals", options.no_signals, "play")?;
     only_for("--test-signals", options.test_signals, "play")?;
-    if options.library.is_some() && command != "play" && command != "themes" {
-        return Err("--library only applies to play and themes".into());
+    if options.library.is_some() && !["play", "themes", "theme"].contains(&command.as_str()) {
+        return Err("--library only applies to play, themes and theme".into());
     }
     if options.tap_keep.is_some() && options.tap.is_none() {
         return Err("--tap-keep needs --tap".into());
@@ -453,6 +468,20 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             seconds: seconds.map(u64::from),
         },
         "diag" => Action::Diag,
+        "theme" => Action::Theme(
+            match operand().ok_or("theme needs show or move")?.as_str() {
+                "show" => ThemeCommand::Show {
+                    theme: operand().ok_or("theme show needs a Theme name")?,
+                },
+                "move" => ThemeCommand::Move {
+                    theme: operand().ok_or("theme move needs a Theme name")?,
+                    item: operand().ok_or("theme move needs an Item")?,
+                    x: coordinate(&operand().ok_or("theme move needs x and y")?)?,
+                    y: coordinate(&operand().ok_or("theme move needs x and y")?)?,
+                },
+                other => return Err(format!("unknown theme command {other}")),
+            },
+        ),
         other => return Err(format!("unknown command {other}")),
     };
     if let Some(extra) = operand() {
@@ -469,6 +498,13 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
 fn number(text: &str, what: &str) -> Result<u32, String> {
     text.parse()
         .map_err(|_| format!("{what} takes a number, not {text}"))
+}
+
+fn coordinate(text: &str) -> Result<f64, String> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("a position is a number, not {text}"))
 }
 
 fn percent(text: &str) -> Result<u8, String> {

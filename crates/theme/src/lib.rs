@@ -271,13 +271,11 @@ impl Library {
     /// The file of the Theme with this id or label (ignoring case), found as
     /// [`find`] does.
     pub fn theme_file(&self, name: &str) -> Result<PathBuf, ThemeError> {
-        let files = self.theme_files()?;
-        let themes: Vec<&Theme> = files.iter().map(|(_, t)| t).collect();
-        let position = themes
-            .iter()
-            .position(|t| matches_name(t, name))
-            .ok_or_else(|| ThemeError::NotFound(name.to_owned()))?;
-        Ok(files[position].0.clone())
+        self.theme_files()?
+            .into_iter()
+            .find(|(_, theme)| matches_name(theme, name))
+            .map(|(path, _)| path)
+            .ok_or_else(|| ThemeError::NotFound(name.to_owned()))
     }
 
     fn theme_files(&self) -> Result<Vec<(PathBuf, Theme)>, ThemeError> {
