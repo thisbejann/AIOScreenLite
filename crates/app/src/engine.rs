@@ -408,13 +408,17 @@ where
     }
 
     let waker = Arc::clone(&shared.waker);
-    let watch = ThemeWatch::start(&options.library, move || {
+    let watch = match ThemeWatch::start(&options.library, move || {
         if let Some(waker) = waker.lock().unwrap().as_ref() {
             waker.wake();
         }
-    })
-    .map_err(|why| shared.note(Some(format!("Themes saved on disk need a restart: {why}"))))
-    .ok();
+    }) {
+        Ok(watch) => Some(watch),
+        Err(why) => {
+            shared.note(Some(format!("Themes saved on disk need a restart: {why}")));
+            None
+        }
+    };
 
     let mut building: Option<Build> = None;
     'run: loop {
@@ -479,7 +483,19 @@ where
                 building = None;
                 continue;
             }
-            if !building.as_ref().is_some_and(|b| b.wanted == wanted) {
+            // A build for what is no longer wanted is dropped, except one
+            // writing the very Frame Cache the new one needs (same Background
+            // and frame rate): two builds of one cache share its build folder.
+            if let Some(stale) = building.as_ref().filter(|b| b.wanted != wanted) {
+                let same_cache = stale.wanted.theme.background == wanted.theme.background
+                    && stale.wanted.fps == wanted.fps;
+                if built(&stale.done).is_some() || !same_cache {
+                    building = None;
+                } else {
+                    continue;
+                }
+            }
+            if building.is_none() {
                 preparing(theme);
                 let waker = shared.waker.lock().unwrap().clone();
                 building = Some(Build {

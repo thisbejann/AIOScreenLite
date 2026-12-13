@@ -222,7 +222,6 @@ fn move_on_the_playing_theme_reloads_it_within_a_second() {
         .expect("the player started");
     std::thread::sleep(Duration::from_millis(500));
 
-    let moved = Instant::now();
     stdout(&library.aioscreen(&[
         "theme",
         "move",
@@ -231,6 +230,8 @@ fn move_on_the_playing_theme_reloads_it_within_a_second() {
         "300",
         "40",
     ]));
+    // Timed from the save, not from starting the command.
+    let moved = Instant::now();
     let reloaded = player.line("reloaded", Duration::from_secs(3));
     assert_eq!(
         reloaded.as_deref(),

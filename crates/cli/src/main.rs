@@ -330,9 +330,13 @@ fn play<T: Transport + 'static>(
     if let Some(hub) = &hub {
         player = player.with_diag(std::sync::Arc::clone(hub));
     }
-    let watch = ThemeWatch::start(&library, wake)
-        .map_err(|why| eprintln!("aioscreen: Themes saved on disk need a restart: {why}"))
-        .ok();
+    let watch = match ThemeWatch::start(&library, wake) {
+        Ok(watch) => Some(watch),
+        Err(why) => {
+            eprintln!("aioscreen: Themes saved on disk need a restart: {why}");
+            None
+        }
+    };
     let mut playing = theme.clone();
     let limit = seconds.map(Duration::from_secs);
     let started = std::time::Instant::now();
@@ -364,10 +368,10 @@ fn play<T: Transport + 'static>(
     player.lcd_off().map_err(err)
 }
 
-/// Settings from the file (the default one unless `--settings`), and the
-/// PC's signals, unless `--no-signals`.
-/// The player with the settings file and the PC's signals, and what wakes
-/// it from its wait (nothing, when it does not wait on signals).
+/// The player with the settings file (the default one unless `--settings`)
+/// and the PC's signals (unless `--no-signals`), and what wakes it from its
+/// wait: nothing when it does not wait on signals, so a reload waits for the
+/// next tick, at most a second.
 fn follow_the_pc<T: Transport, S: aioscreen_player::SensorSource>(
     player: Player<T, S, SystemClock>,
     options: &PlayOptions,
@@ -376,9 +380,9 @@ fn follow_the_pc<T: Transport, S: aioscreen_player::SensorSource>(
         Some(path) => player.with_settings_file(SettingsFile::new(path)),
         None => player,
     };
-    let nothing: Wake = Box::new(|| {});
+    let no_wake: Wake = Box::new(|| {});
     if options.no_signals {
-        return Ok((player.with_signals(NoSignals), nothing));
+        return Ok((player.with_signals(NoSignals), no_wake));
     }
     #[cfg(windows)]
     {
@@ -390,7 +394,7 @@ fn follow_the_pc<T: Transport, S: aioscreen_player::SensorSource>(
             Err(why) => eprintln!("aioscreen: cannot watch the PC, staying Playing: {why}"),
         }
     }
-    Ok((player, nothing))
+    Ok((player, no_wake))
 }
 
 type Wake = Box<dyn Fn() + Send>;
