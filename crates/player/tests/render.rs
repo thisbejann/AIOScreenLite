@@ -231,3 +231,27 @@ fn a_bar_scaled_unevenly_keeps_both_scale_axes() {
     assert_eq!(rgb(&frame, 151, 50), [255, 255, 255]);
     assert_eq!(rgb(&frame, 148, 50), [0, 0, 0]);
 }
+
+#[test]
+/// Issue #28: fonts are found by family name. The fixture's Source Code Pro
+/// lives in SourceCodePro-VariableFont_wght.ttf, and bold sets its weight axis.
+fn a_family_found_only_by_name_is_drawn_in_its_own_face_and_weight() {
+    let item = |y: u32, text: &str, style: &str| {
+        format!(
+            r#"{{"type":"text","children":{{"x":20,"y":{y},"text":"{text}","fontSize":40,
+              "fontFamily":"\"Source Code Pro\"","color":"255,255,255,1","fontStyle":[{style}]}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"id":"t","deviceWidth":600,"deviceHeight":140,"children":[{},{}]}}"#,
+        item(10, "Source Code Pro 0123", ""),
+        item(70, "Source Code Pro bold", r#""bold""#),
+    );
+    let theme = aioscreen_theme::parse_theme(&json).unwrap();
+    let renderer = aioscreen_player::Renderer::new(&theme, 600, &mut fonts());
+    let samples = renderer.samples(&afternoon(), &mut NoSensors);
+    assert_golden(
+        "font_by_family_name",
+        &renderer.draw(&RgbImage::new(600, 140), &samples),
+    );
+}
