@@ -1,23 +1,52 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ab_glyph::FontArc;
+use ab_glyph::{FontArc, FontVec, VariableFont};
 
-/// Finds the fonts Themes name. A Theme gives a CSS font-family list; the
-/// first family with a font file in one of the folders wins, else a plain
-/// system font stands in.
+mod sfnt;
+
+/// Finds the fonts Themes name, by family name. A Theme gives a CSS
+/// font-family list; the first family installed in one of the folders wins,
+/// else a plain system font stands in. The folders are scanned once, on first
+/// use.
 pub struct FontBook {
     dirs: Vec<PathBuf>,
-    loaded: HashMap<String, Option<FontArc>>,
+    index: Option<Index>,
+    loaded: HashMap<Choice, Option<FontArc>>,
 }
 
 /// Used when none of a widget's own fonts is installed.
-const FALLBACKS: [&str; 5] = ["segoeui", "consola", "arial", "tahoma", "cascadiamono"];
+const FALLBACKS: [&str; 5] = ["Segoe UI", "Consolas", "Arial", "Tahoma", "Cascadia Mono"];
+
+/// The installed faces, by family key.
+struct Index {
+    faces: HashMap<String, Vec<Face>>,
+    /// Family names to show, sorted, one per family.
+    names: Vec<String>,
+}
+
+#[derive(Clone)]
+struct Face {
+    path: PathBuf,
+    index: u32,
+    weight: u16,
+    italic: bool,
+    weight_axis: Option<(f32, f32)>,
+}
+
+/// A face, at a weight when it is variable.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Choice {
+    path: PathBuf,
+    index: u32,
+    weight: Option<u16>,
+}
 
 impl FontBook {
     pub fn new(dirs: Vec<PathBuf>) -> Self {
         Self {
             dirs,
+            index: None,
             loaded: HashMap::new(),
         }
     }
@@ -34,33 +63,112 @@ impl FontBook {
         Self::new(dirs)
     }
 
-    /// The font for a family list, or `None` when not even a fallback exists.
-    pub fn resolve(&mut self, families: &[String]) -> Option<FontArc> {
+    /// The font for a family list, its bold face when `bold` and the family
+    /// has one, or `None` when not even a fallback exists.
+    pub fn resolve(&mut self, families: &[String], bold: bool) -> Option<FontArc> {
+        let weight = if bold { 700 } else { 400 };
         let wanted = families.iter().map(String::as_str).chain(FALLBACKS);
         for family in wanted {
-            if let Some(font) = self.load(family) {
+            let Some(choice) = self.index().choose(family, weight) else {
+                continue;
+            };
+            if let Some(font) = self.load(choice) {
                 return Some(font);
             }
         }
         None
     }
 
-    fn load(&mut self, family: &str) -> Option<FontArc> {
-        let key: String = family
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_ascii_lowercase();
-        if let Some(cached) = self.loaded.get(&key) {
+    /// The installed family names, sorted, without duplicates.
+    pub fn families(&mut self) -> &[String] {
+        &self.index().names
+    }
+
+    fn index(&mut self) -> &Index {
+        self.index.get_or_insert_with(|| Index::scan(&self.dirs))
+    }
+
+    fn load(&mut self, choice: Choice) -> Option<FontArc> {
+        if let Some(cached) = self.loaded.get(&choice) {
             return cached.clone();
         }
-        let font = self.dirs.iter().find_map(|dir| {
-            ["ttf", "otf"].iter().find_map(|ext| {
-                let bytes = std::fs::read(dir.join(format!("{key}.{ext}"))).ok()?;
-                FontArc::try_from_vec(bytes).ok()
-            })
+        let font = std::fs::read(&choice.path).ok().and_then(|bytes| {
+            let mut font = FontVec::try_from_vec_and_index(bytes, choice.index).ok()?;
+            if let Some(weight) = choice.weight {
+                font.set_variation(b"wght", f32::from(weight));
+            }
+            Some(FontArc::new(font))
         });
-        self.loaded.insert(key, font.clone());
+        self.loaded.insert(choice, font.clone());
         font
     }
+}
+
+impl Index {
+    fn scan(dirs: &[PathBuf]) -> Self {
+        let mut faces: HashMap<String, Vec<Face>> = HashMap::new();
+        let mut names = Vec::new();
+        let files = dirs
+            .iter()
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| {
+                path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    ["ttf", "otf", "ttc", "otc"].contains(&e.to_ascii_lowercase().as_str())
+                })
+            });
+        for path in files {
+            for info in sfnt::faces(&path).unwrap_or_default() {
+                let face = Face {
+                    path: path.clone(),
+                    index: info.index,
+                    weight: info.weight,
+                    italic: info.italic,
+                    weight_axis: info.weight_axis,
+                };
+                let mut keys: Vec<String> = info.families.iter().map(|f| key(f)).collect();
+                keys.sort();
+                keys.dedup();
+                for k in keys {
+                    faces.entry(k).or_default().push(face.clone());
+                }
+                names.extend(info.display);
+            }
+        }
+        names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+        names.dedup_by(|a, b| key(a) == key(b));
+        Self { faces, names }
+    }
+
+    /// The upright face nearest the weight; a variable face set to it.
+    fn choose(&self, family: &str, weight: u16) -> Option<Choice> {
+        let face = self.faces.get(&key(family))?.iter().min_by_key(|face| {
+            let nearest = face.nearest(weight);
+            (face.italic, nearest.abs_diff(weight), nearest < weight)
+        })?;
+        Some(Choice {
+            path: face.path.clone(),
+            index: face.index,
+            weight: face.weight_axis.map(|_| face.nearest(weight)),
+        })
+    }
+}
+
+impl Face {
+    fn nearest(&self, weight: u16) -> u16 {
+        match self.weight_axis {
+            Some((min, max)) => f32::from(weight).clamp(min, max) as u16,
+            None => self.weight,
+        }
+    }
+}
+
+/// Family names match ignoring case, spaces and punctuation.
+fn key(family: &str) -> String {
+    family
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }

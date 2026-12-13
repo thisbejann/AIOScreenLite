@@ -105,7 +105,7 @@ impl Renderer {
             .map(|widget| Drawn {
                 font: match widget.kind {
                     WidgetKind::Progress(_) => None,
-                    _ => fonts.resolve(&widget.font_families),
+                    _ => fonts.resolve(&widget.font_families, widget.bold),
                 },
                 widget: widget.clone(),
             })
