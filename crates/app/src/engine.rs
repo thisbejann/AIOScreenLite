@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aioscreen_lcd::{Lcd, LcdError, Transport};
+use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Preparing, PreviewHost,
@@ -43,7 +43,15 @@ pub struct ThemeEntry {
     /// The Vendor App's picture of the Theme, when it saved one.
     pub preview: Option<PathBuf>,
     pub video: bool,
+    /// When the preview picture was last written: a Theme saved in place
+    /// keeps its picture's name, so this is what tells the gallery to reload it.
+    pub preview_stamp: Option<std::time::SystemTime>,
+    /// The Theme Editor opens it: it is drawn for the 2400x1080 canvas.
+    pub editable: bool,
 }
+
+/// The canvas size the Theme Editor edits.
+pub const EDITABLE_SIZE: (u32, u32) = (2400, 1080);
 
 /// What the player is doing, for the tray.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,6 +68,9 @@ pub struct Status {
     pub note: Option<String>,
     /// The Edit Preview in progress, if any, and how far it has got.
     pub preview: Option<PreviewStatus>,
+    /// The LCD, once the player has found it: the Theme Editor draws its
+    /// canvas at this LCD's frame size.
+    pub device: Option<DeviceInfo>,
 }
 
 pub struct Options {
@@ -267,6 +278,7 @@ where
     };
     shared.note(None);
     let info = lcd.info().clone();
+    shared.update(|s| s.device = Some(info.clone()));
     let (w, h) = info.content_size();
     // Watched from the start, so a Theme saved while the first one loads (or
     // while none can play) is not missed.
@@ -558,6 +570,12 @@ fn entries(themes: &[Theme], library: &Library) -> Vec<ThemeEntry> {
                 .map(|p| library.media_path(p))
                 .filter(|p| p.is_file()),
             video: t.background.media.as_ref().is_some_and(|m| m.kind.moves()),
+            preview_stamp: t
+                .preview
+                .as_deref()
+                .and_then(|p| std::fs::metadata(library.media_path(p)).ok())
+                .and_then(|m| m.modified().ok()),
+            editable: (t.width, t.height) == EDITABLE_SIZE,
         })
         .collect()
 }

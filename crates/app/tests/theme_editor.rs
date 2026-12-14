@@ -1,0 +1,278 @@
+//! The Theme Editor's logic through the seams its window uses: the session
+//! (selection, drag, undo, save, the file changing under it) and the canvas
+//! (the player's renderer drawing the document). A scratch copy of the
+//! fixture library stands in for the Vendor App's folder; no window opens.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use aioscreen_lcd::fake::FakeTransport;
+use aioscreen_lcd::protocol::{encode_command, Command};
+use aioscreen_lcd::{DeviceInfo, Lcd};
+use aioscreen_player::{
+    load_scene, Clock, FontBook, NoSensors, Renderer, SystemClock, VideoOptions,
+};
+use aioscreen_theme::{Library, ThemeDocument};
+use aioscreenlite::canvas::{Canvas, CanvasEnv};
+use aioscreenlite::editor::{DiskChange, ItemBox, Session};
+
+mod common;
+use common::Scratch;
+
+const UNIVERSE: &str = "46_2400_1080_WatchingUniverse.json";
+const ST01: &str = "1796861900001_st01";
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures/library")
+}
+
+/// A scratch copy of the fixture library, with the Theme's GIF swapped for a
+/// JPEG so no ffmpeg is needed.
+fn library(name: &str) -> (Scratch, Library) {
+    let dir = Scratch::new(&format!("aioscreenlite-editor-{name}"));
+    copy_dir(&fixtures(), &dir);
+    let theme = dir.join("themes").join(UNIVERSE);
+    let text = std::fs::read_to_string(&theme).unwrap().replace(
+        "ht_3818ce9b1b9402e219e3fbeb7b5c562a.gif",
+        "ht_853f8598cc171e48a3b658696a67815d.jpg",
+    );
+    std::fs::write(&theme, text).unwrap();
+    let library = Library::new(dir.to_path_buf());
+    (dir, library)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn universe(dir: &Path) -> PathBuf {
+    dir.join("themes").join(UNIVERSE)
+}
+
+fn position(session: &Session, id: &str) -> (f64, f64) {
+    let w = session
+        .theme()
+        .widgets
+        .iter()
+        .find(|w| w.id.ends_with(id))
+        .unwrap();
+    (w.x, w.y)
+}
+
+/// `CPU` is drawn at (67, 802).
+fn boxes() -> Vec<ItemBox> {
+    vec![ItemBox {
+        id: ST01.into(),
+        label: "Text \"CPU\" (st01)".into(),
+        left: 67.0,
+        top: 802.0,
+        width: 100.0,
+        height: 50.0,
+        placeholder: false,
+    }]
+}
+
+fn device() -> DeviceInfo {
+    let json = r#"{"data":{"uid":"TEST","width":1080,"height":2400,"angle":90,"model":"D215-NOR-JD9365-6.67inch-hor","version":"4.0"}}"#;
+    let reply = encode_command(Command::GetDeviceInfo, json.as_bytes());
+    Lcd::connect(FakeTransport::replying([reply]))
+        .unwrap()
+        .info()
+        .clone()
+}
+
+#[test]
+fn dragging_an_item_moves_it_and_undoes_as_one_step() {
+    let (dir, _) = library("drag");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    assert!(!session.dirty());
+
+    session.press(&boxes(), 80.0, 810.0);
+    assert_eq!(session.selected(), Some(ST01));
+    for step in 1..=5 {
+        let at = f64::from(step) * 10.0;
+        assert!(session.drag_to(80.0 + at, 810.0 + at / 2.0));
+    }
+    session.release();
+
+    assert_eq!(position(&session, "st01"), (117.0, 827.0));
+    assert!(session.dirty());
+    assert!(session.undo());
+    assert_eq!(position(&session, "st01"), (67.0, 802.0));
+    assert!(!session.dirty());
+    assert!(!session.can_undo(), "the drag was one undo step");
+    assert!(session.redo());
+    assert_eq!(position(&session, "st01"), (117.0, 827.0));
+}
+
+#[test]
+fn a_click_on_nothing_selects_nothing() {
+    let (dir, _) = library("click");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.select(Some(ST01.into()));
+    session.press(&boxes(), 1000.0, 100.0);
+    session.release();
+    assert_eq!(session.selected(), None);
+    assert!(!session.dirty());
+}
+
+#[test]
+fn arrow_keys_nudge_one_pixel_and_shift_ten() {
+    let (dir, _) = library("nudge");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    assert!(!session.nudge(1, 0), "nothing is selected");
+    session.select(Some(ST01.into()));
+    assert!(session.nudge(1, 0));
+    assert!(session.nudge(0, 10));
+    assert_eq!(position(&session, "st01"), (68.0, 812.0));
+    session.undo();
+    assert_eq!(position(&session, "st01"), (68.0, 802.0));
+}
+
+#[test]
+fn the_first_save_makes_an_edited_copy_with_a_picture_and_later_saves_replace_it() {
+    let (dir, library) = library("save");
+    let original = std::fs::read(universe(&dir)).unwrap();
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.select(Some(ST01.into()));
+    session.nudge(5, 0);
+
+    let jpeg = b"\xff\xd8not really a picture";
+    let first = session.save(library.root(), jpeg).unwrap();
+    assert!(first.copied);
+    assert_eq!(first.label, "WatchingUniverse (edited)");
+    assert_eq!(std::fs::read(universe(&dir)).unwrap(), original);
+    assert!(!session.dirty());
+    assert_eq!(session.path(), first.path);
+    let picture = session.theme().preview.clone().unwrap();
+    assert_eq!(std::fs::read(library.media_path(&picture)).unwrap(), jpeg);
+    assert!(picture.contains(&session.theme().id));
+
+    session.nudge(5, 0);
+    let second = session.save(library.root(), jpeg).unwrap();
+    assert!(!second.copied);
+    assert_eq!(second.path, first.path);
+    let reopened = Session::open(&second.path).unwrap();
+    assert_eq!(position(&reopened, "st01"), (77.0, 802.0));
+}
+
+#[test]
+fn our_own_save_is_not_a_change_on_disk_but_an_outside_one_is() {
+    let (dir, library) = library("disk");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.select(Some(ST01.into()));
+    session.nudge(1, 0);
+    session.save(library.root(), b"x").unwrap();
+    assert_eq!(session.disk_changed(), DiskChange::None, "our own save");
+
+    // `aioscreen theme move`, from outside.
+    let mut other = ThemeDocument::open(session.path()).unwrap();
+    other.move_item("st01", 300.0, 400.0).unwrap();
+    other.save().unwrap();
+    assert_eq!(session.disk_changed(), DiskChange::Reloaded);
+    assert_eq!(position(&session, "st01"), (300.0, 400.0));
+    assert!(!session.dirty());
+}
+
+#[test]
+fn an_outside_change_with_unsaved_edits_waits_for_an_answer() {
+    let (dir, library) = library("conflict");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.select(Some(ST01.into()));
+    session.nudge(1, 0);
+    session.save(library.root(), b"x").unwrap();
+    session.nudge(0, 1);
+    assert!(session.dirty());
+
+    let mut other = ThemeDocument::open(session.path()).unwrap();
+    other.move_item("st01", 300.0, 400.0).unwrap();
+    other.save().unwrap();
+    assert_eq!(session.disk_changed(), DiskChange::Conflict);
+    assert!(session.conflict());
+    assert_eq!(position(&session, "st01"), (68.0, 803.0), "mine stays");
+
+    session.keep_mine();
+    assert!(!session.conflict());
+    assert_eq!(session.disk_changed(), DiskChange::None, "asked once");
+    assert!(session.dirty());
+
+    // The other answer: take the file's.
+    other.move_item("st01", 10.0, 20.0).unwrap();
+    other.save().unwrap();
+    assert_eq!(session.disk_changed(), DiskChange::Conflict);
+    session.reload().unwrap();
+    assert_eq!(position(&session, "st01"), (10.0, 20.0));
+    assert!(!session.dirty() && !session.conflict());
+}
+
+#[test]
+fn cancel_goes_back_to_the_last_save() {
+    let (dir, library) = library("cancel");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.select(Some(ST01.into()));
+    session.nudge(10, 0);
+    session.cancel().unwrap();
+    assert_eq!(position(&session, "st01"), (67.0, 802.0));
+    assert!(!session.dirty());
+
+    session.nudge(10, 0);
+    session.save(library.root(), b"x").unwrap();
+    session.nudge(10, 0);
+    session.cancel().unwrap();
+    assert_eq!(position(&session, "st01"), (77.0, 802.0));
+}
+
+#[test]
+fn the_canvas_is_the_players_render_of_the_document() {
+    let (dir, library) = library("canvas");
+    let mut doc = ThemeDocument::open(universe(&dir)).unwrap();
+    // The clock moves between two renders; the readings are "--" in the
+    // canvas's first frame, as with no sensors.
+    doc.remove("st21").unwrap();
+    doc.remove("st22").unwrap();
+    let theme = doc.theme().clone();
+
+    let device = device();
+    let env = CanvasEnv {
+        library: library.clone(),
+        device: device.clone(),
+        video: VideoOptions {
+            ffmpeg: None,
+            cache_root: dir.join("cache"),
+            cache_limit_bytes: 1 << 30,
+            fps: 30,
+        },
+    };
+    let (tx, rx) = mpsc::channel();
+    let canvas = Canvas::start(env, move |frame| {
+        let _ = tx.send(frame);
+    });
+    canvas.draw(theme.clone());
+    let frame = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+
+    let size = device.canvas_size();
+    let backdrop = load_scene(&theme, &library, size).unwrap();
+    let renderer = Renderer::new(&theme, size.0, &mut FontBook::system());
+    let samples = renderer.samples(&SystemClock::new().local_time(), &mut NoSensors);
+    let expected = renderer.draw(&backdrop.0, &samples);
+    assert_eq!(frame.pixels.as_bytes(), expected.as_raw().as_slice());
+
+    // The boxes are in the Theme's pixels: "CPU" is drawn at (67, 802).
+    let cpu = frame.boxes.iter().find(|b| b.id == ST01).unwrap();
+    assert!((cpu.left - 67.0).abs() < 1.0 && (cpu.top - 802.0).abs() < 1.0);
+    assert!(cpu.width > 20.0 && cpu.height > 20.0);
+    assert!(frame.boxes.iter().any(|b| b.id.ends_with("st02")));
+
+    // The card's picture is the same frame, as a JPEG.
+    let picture = canvas.picture(theme).unwrap();
+    assert_eq!(&picture[..2], b"\xff\xd8");
+}

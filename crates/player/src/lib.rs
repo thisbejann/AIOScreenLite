@@ -48,7 +48,7 @@ pub use panel::to_panel;
 pub use player::preview::{PreviewHost, PreviewPhase, PreviewStatus, PREVIEW_EVERY};
 pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, decide_preview, program_key, Debounce, Decision, PcState};
-pub use render::{sample, widget_text, Renderer, Sample};
+pub use render::{sample, widget_text, Bounds, Renderer, Sample};
 pub use scene::{Preparing, Scene};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,

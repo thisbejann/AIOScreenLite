@@ -1,0 +1,345 @@
+// The Theme Editor window: a toolbar, the layer list, the canvas and an
+// empty inspector column. The canvas is a picture the player's own renderer
+// drew; this window draws only the selection boxes over it. Same type scale
+// and palette as the settings window (look.slint).
+
+import { Button, Palette, ScrollView } from "std-widgets.slint";
+import { Look } from "look.slint";
+
+// A box on the canvas, in the Theme's own pixels.
+export struct EditorBox {
+    id: string,
+    label: string,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    selected: bool,
+    // An Item the player cannot draw: the canvas shows a labelled box.
+    placeholder: bool,
+}
+
+export struct EditorLayer {
+    id: string,
+    label: string,
+    selected: bool,
+    placeholder: bool,
+}
+
+component LayerRow inherits Rectangle {
+    in property <EditorLayer> layer;
+    callback chosen;
+    height: 32px;
+    border-radius: 4px;
+    background: root.layer.selected ? Palette.accent-background.transparentize(0.75) : touch.has-hover ? Look.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.layer.label;
+    accessible-checkable: true;
+    accessible-checked: root.layer.selected;
+    accessible-action-default => { root.chosen(); }
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.layer.label;
+        overflow: elide;
+        vertical-alignment: center;
+        font-size: Look.body;
+        font-weight: root.layer.selected ? 600 : 400;
+        color: root.layer.placeholder ? Look.secondary : Palette.foreground;
+    }
+    touch := TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+export component EditorWindow inherits Window {
+    in property <string> theme-label;
+    title: "AIOScreenLite Theme Editor · " + root.theme-label;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 1100px;
+    min-height: 640px;
+    background: Look.base;
+    default-font-size: Look.body;
+
+    // 0 follows the system, 1 light, 2 dark (for screenshots).
+    in property <int> scheme;
+    in property <image> canvas;
+    // The Theme's canvas size, which the boxes are measured in.
+    in property <float> canvas-w: 2400;
+    in property <float> canvas-h: 1080;
+    in property <[EditorBox]> boxes;
+    in property <[EditorLayer]> layers;
+    in property <bool> dirty;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <string> status;
+    in property <string> problem;
+    // Another program changed the file while there are unsaved edits.
+    in property <bool> disk-changed;
+    // Closing with unsaved edits asks first.
+    in-out property <bool> prompt;
+
+    callback save();
+    callback cancel();
+    callback undo();
+    callback redo();
+    callback select-layer(string);
+    callback canvas-press(float, float);
+    callback canvas-drag(float, float);
+    callback canvas-release();
+    callback nudge(int, int);
+    callback reload();
+    callback keep-mine();
+    callback prompt-save();
+    callback prompt-discard();
+
+    icon: @image-url("icon.png");
+
+    changed scheme => {
+        if root.scheme == 1 { Palette.color-scheme = ColorScheme.light; }
+        if root.scheme == 2 { Palette.color-scheme = ColorScheme.dark; }
+    }
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.modifiers.control {
+                if event.text == "z" || event.text == "\u{1a}" {
+                    if event.modifiers.shift { root.redo(); } else { root.undo(); }
+                    return accept;
+                }
+                if event.text == "y" || event.text == "\u{19}" { root.redo(); return accept; }
+                if event.text == "s" || event.text == "\u{13}" { root.save(); return accept; }
+                return reject;
+            }
+            if root.prompt { return reject; }
+            let step = event.modifiers.shift ? 10 : 1;
+            if event.text == Key.LeftArrow { root.nudge(-step, 0); return accept; }
+            if event.text == Key.RightArrow { root.nudge(step, 0); return accept; }
+            if event.text == Key.UpArrow { root.nudge(0, -step); return accept; }
+            if event.text == Key.DownArrow { root.nudge(0, step); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+
+            // Toolbar
+            HorizontalLayout {
+                spacing: 8px;
+                height: 32px;
+                Button {
+                    text: "Save";
+                    primary: true;
+                    enabled: root.dirty;
+                    clicked => { root.save(); }
+                }
+                Button {
+                    text: "Cancel";
+                    enabled: root.dirty;
+                    clicked => { root.cancel(); }
+                }
+                Rectangle { width: 8px; }
+                Button {
+                    text: "Undo";
+                    enabled: root.can-undo;
+                    clicked => { root.undo(); }
+                }
+                Button {
+                    text: "Redo";
+                    enabled: root.can-redo;
+                    clicked => { root.redo(); }
+                }
+                Text {
+                    text: root.problem != "" ? root.problem : root.status;
+                    color: root.problem != "" ? Look.critical : Look.secondary;
+                    font-size: Look.caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            if root.disk-changed: Rectangle {
+                height: 40px;
+                border-radius: 4px;
+                background: Palette.accent-background.transparentize(0.8);
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 8px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 8px;
+                    Text {
+                        text: "Changed on disk";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Reload";
+                        clicked => { root.reload(); }
+                    }
+                    Button {
+                        text: "Keep mine";
+                        clicked => { root.keep-mine(); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                // Layers: the top of the Theme first, as the LCD stacks them.
+                Rectangle {
+                    width: 240px;
+                    border-radius: 8px;
+                    background: Look.card;
+                    border-width: 1px;
+                    border-color: Look.card-border;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        Text {
+                            text: "Layers";
+                            font-weight: 600;
+                            height: 24px;
+                            accessible-role: text;
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                                spacing: 2px;
+                                for layer in root.layers: LayerRow {
+                                    layer: layer;
+                                    chosen => { root.select-layer(layer.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Canvas
+                area := Rectangle {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    // Screen pixels per Theme pixel, fitted to this space.
+                    property <float> fit: max(0.0001, min(self.width / 1px / root.canvas-w, self.height / 1px / root.canvas-h));
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: root.canvas-w * area.fit * 1px;
+                        height: root.canvas-h * area.fit * 1px;
+                        background: #000000;
+                        accessible-role: image;
+                        accessible-label: "Canvas";
+                        Image {
+                            source: root.canvas;
+                            width: parent.width;
+                            height: parent.height;
+                            image-fit: fill;
+                        }
+                        for box in root.boxes: Rectangle {
+                            x: box.x * area.fit * 1px;
+                            y: box.y * area.fit * 1px;
+                            width: box.w * area.fit * 1px;
+                            height: box.h * area.fit * 1px;
+                            background: box.placeholder ? #ffffff26 : transparent;
+                            border-width: box.selected ? 2px : box.placeholder ? 1px : 0px;
+                            border-color: box.selected ? Palette.accent-background : #ffffffb3;
+                            if box.placeholder: Text {
+                                text: box.label;
+                                color: #ffffff;
+                                font-size: Look.caption;
+                                overflow: elide;
+                                width: parent.width;
+                                vertical-alignment: center;
+                                horizontal-alignment: center;
+                            }
+                        }
+                        TouchArea {
+                            pointer-event(event) => {
+                                if event.button == PointerEventButton.left {
+                                    if event.kind == PointerEventKind.down {
+                                        keys.focus();
+                                        root.canvas-press(self.mouse-x / 1px / area.fit, self.mouse-y / 1px / area.fit);
+                                    } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                                        root.canvas-release();
+                                    }
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    root.canvas-drag(self.mouse-x / 1px / area.fit, self.mouse-y / 1px / area.fit);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inspector: empty until Items have properties to show.
+                Rectangle {
+                    width: 280px;
+                    border-radius: 8px;
+                    background: Look.card;
+                    border-width: 1px;
+                    border-color: Look.card-border;
+                    Text {
+                        x: 8px;
+                        y: 8px;
+                        text: "Inspector";
+                        font-weight: 600;
+                        accessible-role: text;
+                    }
+                }
+            }
+        }
+
+        // Closing with unsaved edits.
+        if root.prompt: Rectangle {
+            background: #00000066;
+            TouchArea { }
+            Rectangle {
+                width: min(parent.width - 32px, 420px);
+                height: 148px;
+                border-radius: 8px;
+                background: Palette.alternate-background;
+                border-width: 1px;
+                border-color: Look.card-border;
+                accessible-role: groupbox;
+                accessible-label: "Unsaved changes";
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    Text {
+                        text: "Save your changes to \"" + root.theme-label + "\" before closing?";
+                        wrap: word-wrap;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Without saving, they are lost.";
+                        color: Look.secondary;
+                        font-size: Look.caption;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button {
+                            text: "Keep editing";
+                            clicked => { root.prompt = false; keys.focus(); }
+                        }
+                        Button {
+                            text: "Discard";
+                            clicked => { root.prompt-discard(); }
+                        }
+                        Button {
+                            text: "Save";
+                            primary: true;
+                            clicked => { root.prompt-save(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

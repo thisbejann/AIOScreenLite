@@ -5,6 +5,8 @@
 //! edits), [`vendor`] (finding the Vendor App), and [`engine`] (the player
 //! thread). The window itself is `ui/settings.slint`.
 
+pub mod canvas;
+pub mod editor;
 pub mod engine;
 pub mod model;
 pub mod programs;
