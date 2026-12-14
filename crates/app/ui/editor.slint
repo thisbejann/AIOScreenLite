@@ -432,7 +432,7 @@ export component EditorWindow inherits Window {
         }
 
         if root.dialog == EditorDialog.rename: Modal {
-            name: "Rename";
+            name: "Rename dialog";
             Text {
                 text: "Rename \"" + root.theme-label + "\"";
                 wrap: word-wrap;
@@ -469,7 +469,7 @@ export component EditorWindow inherits Window {
         }
 
         if root.dialog == EditorDialog.delete: Modal {
-            name: "Delete";
+            name: "Delete dialog";
             Text {
                 text: "Delete \"" + root.theme-label + "\"?";
                 wrap: word-wrap;

@@ -598,3 +598,88 @@ fn the_theme_editor_follows_changes_on_disk() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+/// The file of the Theme named `label`, if the library has one.
+fn theme_file(app: &App, label: &str) -> Option<PathBuf> {
+    let part = format!("_{label}_");
+    std::fs::read_dir(app.dir.join("library/themes"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().contains(&part))
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "never saw {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_new_theme_is_renamed_used_and_deleted() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let app = editor_app("manage");
+    let made = app
+        .window(SETTINGS_WINDOW)
+        .and_then(|()| ui(&["invoke", SETTINGS_WINDOW, "New Theme"]))
+        .and_then(|_| app.window(&format!("{EDITOR_WINDOW} · New Theme")));
+    if let Err(why) = made {
+        return skip(&format!("New Theme cannot be pressed here: {why}"));
+    }
+    let blank = theme_file(&app, "New Theme").expect("New Theme wrote a file");
+    let id = aioscreen_theme::ThemeDocument::open(&blank)
+        .unwrap()
+        .theme()
+        .id
+        .clone();
+
+    // Rename, then Save: the file name and the picker's card follow.
+    ui(&["invoke", EDITOR_WINDOW, "Rename…"]).unwrap();
+    ui(&["set", EDITOR_WINDOW, "Theme name", "Night Clock"]).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, "Rename"]).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, "Save"]).unwrap();
+    wait_until("the renamed file", || {
+        theme_file(&app, "Night Clock").is_some() && !blank.exists()
+    });
+    let renamed = theme_file(&app, "Night Clock").unwrap();
+    assert!(shows(SETTINGS_WINDOW, "Edit Night Clock"), "the card");
+    if let Err(why) = tray(&["Theme"]) {
+        return skip(&format!("the tray menu cannot be driven here: {why}"));
+    }
+    let menu = ui(&["menu"]).unwrap();
+    ui(&["menu-close"]).unwrap();
+    assert!(menu.contains("\"Night Clock\""), "the tray submenu: {menu}");
+
+    // Use this Theme: saved at once, and on the LCD after the editor closes.
+    ui(&["invoke", EDITOR_WINDOW, "Use this Theme"]).unwrap();
+    wait_until("the choice in the settings", || {
+        app.settings().contains(&id)
+    });
+    assert!(shows(EDITOR_WINDOW, "In use"));
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    window_gone(EDITOR_WINDOW);
+    app.wait_for("the new Theme on the LCD", |r| {
+        r["theme"] == "Night Clock" && r.get("preview").is_some_and(|p| p == "off")
+    });
+
+    // Delete asks, then sends the file to the Recycle Bin: only on CI, so a
+    // developer's Recycle Bin is not filled.
+    ui(&["invoke", SETTINGS_WINDOW, "Edit Night Clock"]).unwrap();
+    app.window(&format!("{EDITOR_WINDOW} · Night Clock"))
+        .unwrap();
+    ui(&["invoke", EDITOR_WINDOW, "Delete Theme…"]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Recycle Bin"), "asked first");
+    assert!(renamed.exists());
+    if std::env::var_os("CI").is_none() {
+        return skip("deleting to the Recycle Bin runs only on CI");
+    }
+    ui(&["invoke", EDITOR_WINDOW, "Delete"]).unwrap();
+    window_gone(EDITOR_WINDOW);
+    wait_until("the file gone", || !renamed.exists());
+    app.wait_for("another Theme on the LCD", |r| r["theme"] != "Night Clock");
+    wait_until("the card gone", || {
+        !names(SETTINGS_WINDOW).contains("Night Clock")
+    });
+}
