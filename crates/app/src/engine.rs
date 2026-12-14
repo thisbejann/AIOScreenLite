@@ -286,9 +286,10 @@ impl OnLcd {
     }
 
     /// Whether the Theme was deleted: `themes` no longer lists it and its
-    /// file is gone. A renamed Theme is still listed, under its id.
+    /// file is gone, or was already when it was opened. A renamed Theme is
+    /// still listed, under its id.
     fn deleted(&self, themes: &[Theme]) -> bool {
-        !themes.iter().any(|t| t.id == self.id) && self.file.as_deref().is_some_and(|f| !f.exists())
+        !themes.iter().any(|t| t.id == self.id) && self.file.as_deref().is_none_or(|f| !f.exists())
     }
 }
 

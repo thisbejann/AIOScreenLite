@@ -112,6 +112,8 @@ component LayerRow inherits Rectangle {
 
 export component EditorWindow inherits Window {
     in property <string> theme-label;
+    // The name the file has, which an unsaved rename does not change.
+    in property <string> file-label;
     title: "AIOScreenLite Theme Editor · " + root.theme-label;
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -471,7 +473,7 @@ export component EditorWindow inherits Window {
         if root.dialog == EditorDialog.delete: Modal {
             name: "Delete dialog";
             Text {
-                text: "Delete \"" + root.theme-label + "\"?";
+                text: "Delete \"" + root.file-label + "\"?";
                 wrap: word-wrap;
                 font-weight: 600;
             }

@@ -486,6 +486,48 @@ fn a_rename_moves_the_file_and_keeps_the_number_and_id() {
 }
 
 #[test]
+fn undoing_a_rename_never_replaces_another_file_of_the_same_id() {
+    let sandbox = Sandbox::with(&[]);
+    let library = Library::new(&sandbox.root);
+    let first = library.create_theme(2400, 1080).unwrap();
+    let id = ThemeDocument::open(&first).unwrap().theme().id.clone();
+    // A backup made in Explorer: same number, name and id.
+    let name = first.file_name().unwrap().to_string_lossy().into_owned();
+    let copy = sandbox.file(&name.replace(".json", " - Copy.json"));
+    fs::copy(&first, &copy).unwrap();
+    let bytes = fs::read(&first).unwrap();
+
+    let mut doc = ThemeDocument::open(&copy).unwrap();
+    doc.rename("Test").unwrap();
+    doc.save().unwrap();
+    assert!(doc.undo());
+    let saved = doc.save().unwrap();
+
+    assert_eq!(fs::read(&first).unwrap(), bytes, "the other file is kept");
+    assert_eq!(
+        saved.path,
+        sandbox.file(&format!("2_2400_1080_New Theme_{id}.json"))
+    );
+    assert_eq!(sandbox.names().len(), 2);
+}
+
+#[test]
+fn a_renamed_theme_whose_file_is_gone_is_written_again() {
+    let sandbox = Sandbox::with(&[]);
+    let path = Library::new(&sandbox.root)
+        .create_theme(2400, 1080)
+        .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    doc.rename("Back").unwrap();
+    assert_eq!(doc.saved_label(), "New Theme");
+    fs::remove_file(&path).unwrap();
+    let saved = doc.save().unwrap();
+    assert_eq!(doc.saved_label(), "Back");
+    assert_eq!(read_json(&saved.path)["label"], "Back");
+    assert_eq!(sandbox.names().len(), 1);
+}
+
+#[test]
 fn a_name_another_theme_has_is_refused_and_so_is_an_empty_one() {
     let sandbox = Sandbox::with(&[WATCHING_UNIVERSE, "41_2400_1080_Space.json"]);
     let library = Library::new(&sandbox.root);
@@ -496,6 +538,8 @@ fn a_name_another_theme_has_is_refused_and_so_is_an_empty_one() {
     assert!(err.to_string().contains("already a Theme"), "{err}");
     assert!(doc.rename("   ").is_err());
     assert!(doc.rename(&"x".repeat(101)).is_err());
+    // Two UTF-16 units each.
+    assert!(doc.rename(&"\u{1f600}".repeat(51)).is_err());
     assert_eq!(doc.theme().label, "New Theme");
     assert!(!doc.can_undo(), "a refused name is not an edit");
     doc.rename("New Theme").unwrap();

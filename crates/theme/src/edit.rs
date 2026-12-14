@@ -152,6 +152,11 @@ impl ThemeDocument {
         &self.theme
     }
 
+    /// The name the file has, which a rename not yet saved does not change.
+    pub fn saved_label(&self) -> &str {
+        &self.disk_label
+    }
+
     pub fn json(&self) -> &Value {
         &self.json
     }
@@ -180,7 +185,8 @@ impl ThemeDocument {
         if label.is_empty() {
             return Err(EditError::BadValue("a Theme needs a name".into()));
         }
-        if label.chars().count() > MAX_LABEL {
+        // UTF-16 units, as Windows counts a path.
+        if label.encode_utf16().count() > MAX_LABEL {
             return Err(EditError::BadValue(format!(
                 "a Theme's name is at most {MAX_LABEL} characters"
             )));
@@ -360,17 +366,28 @@ impl ThemeDocument {
     fn save_in_place(&mut self, preview: Option<(&Path, &[u8])>) -> Result<Saved, EditError> {
         let old = self.path.clone();
         let mut new = old.clone();
+        let mut moved = false;
         if self.theme.label != self.disk_label {
             let number = match file_number(&old) {
                 u32::MAX => Folder::scan(self.folder(), None)?.highest_number + 1,
                 n => n,
             };
             new.set_file_name(file_name(number, &self.theme));
-            fs::rename(&old, &new).map_err(|err| EditError::Io(old.clone(), err))?;
+            // A move replaces a file in its way: one of the same id, say a
+            // copy made in Explorer, once undo brings its name back.
+            if new.is_file() && !same_file_name(&new, &old) {
+                let free = Folder::scan(self.folder(), None)?.highest_number + 1;
+                new.set_file_name(file_name(free, &self.theme));
+            }
+            // A file gone meanwhile is written again, as without a rename.
+            if old.exists() {
+                fs::rename(&old, &new).map_err(|err| EditError::Io(old.clone(), err))?;
+                moved = true;
+            }
         }
         let written = self.write_to(&new, preview);
         if let Err(why) = written {
-            if new != old {
+            if moved {
                 let _ = fs::rename(&new, &old);
             }
             return Err(why);
@@ -523,6 +540,13 @@ fn file_name(number: u32, theme: &Theme) -> String {
         file_safe(&theme.label),
         file_safe(&theme.id)
     )
+}
+
+/// Whether two paths of one folder name the same file, as Windows compares
+/// names: ignoring case.
+fn same_file_name(a: &Path, b: &Path) -> bool {
+    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    lower(a) == lower(b)
 }
 
 /// The Vendor App splits a file name at "_" and reads a part that begins

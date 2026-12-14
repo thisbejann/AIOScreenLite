@@ -88,6 +88,7 @@ impl Editor {
         let session = &self.session;
         let theme = session.theme();
         ui.set_theme_label(theme.label.clone().into());
+        ui.set_file_label(session.saved_label().into());
         ui.set_in_use(self.chosen.as_deref() == Some(theme.id.as_str()));
         ui.set_dirty(session.dirty());
         ui.set_can_undo(session.can_undo());
@@ -470,7 +471,17 @@ fn delete() {
     // Not inside the app's borrow: Windows may show a box of its own.
     let result = recycle(&path);
     with_app(|app| match result {
-        Ok(()) => app.close_editor(),
+        // Windows' box has no owner window, so another Theme may have been
+        // opened behind it: that editor stays.
+        Ok(()) => {
+            if app
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.session.path() == path)
+            {
+                app.close_editor();
+            }
+        }
         Err(why) => {
             if let Some(editor) = &mut app.editor {
                 editor.problem = format!("Not deleted: {why}");
