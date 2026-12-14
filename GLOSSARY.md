@@ -37,7 +37,7 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player and the window (open, select, move, undo, save) exist; the inspector, adding, deleting and the Background come next.
+Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player and the window (open, select, move, undo, save, the inspector, adding readings and texts) exist; deleting and the Background come next.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.

@@ -499,14 +499,14 @@ export component InspectorPanel inherits Rectangle {
             }
         }
         if InspectorState.fields.shown && InspectorState.picker == InspectorPicker.none: fields-view := ScrollView {
-            viewport-height: all-fields.preferred-height;
+            content-height: all-fields.preferred-height;
             all-fields := Fields {
                 width: fields-view.visible-width;
                 open(picker) => { root.open(picker); }
             }
         }
         if InspectorState.picker == InspectorPicker.source: source-view := ScrollView {
-            viewport-height: source-rows.preferred-height;
+            content-height: source-rows.preferred-height;
             source-rows := VerticalLayout {
                 width: source-view.visible-width;
                 padding: 8px;
@@ -536,7 +536,7 @@ export component InspectorPanel inherits Rectangle {
             }
         }
         if InspectorState.picker == InspectorPicker.format: format-view := ScrollView {
-            viewport-height: format-rows.preferred-height;
+            content-height: format-rows.preferred-height;
             format-rows := VerticalLayout {
                 width: format-view.visible-width;
                 padding: 8px;

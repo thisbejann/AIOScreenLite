@@ -6,7 +6,7 @@ the process named -ProcessName (default aioscreenlite), never the taskbar or oth
   ui.ps1 dump <title>                         every element of the app's window whose title contains <title>
   ui.ps1 invoke <title> <name>                press the element called <name> (button, tab, Theme tile, toggle)
   ui.ps1 select <title> <combo> <item>        open the ComboBox named <combo> and pick <item>
-  ui.ps1 set <title> <name> <number>          set a slider or spin box
+  ui.ps1 set <title> <name> <value>           set a slider or spin box (a number), or a text field
   ui.ps1 value <title> <name>                 print an element's value (or, for a ComboBox, its choice)
   ui.ps1 key <title> <keys>                   send keys to the window, e.g. "Right", "Shift+Down", "Ctrl+S" (several: "Right Right")
   ui.ps1 drag <title> <name> <x1> <y1> <x2> <y2>
@@ -165,9 +165,9 @@ switch ($Command) {
     }
     'set' {
         $el = Find-Named (Find-Window $Arg1) $Arg2
-        $p = Try-Pattern $el ([System.Windows.Automation.RangeValuePattern]::Pattern)
-        if (-not $p) { throw "'$Arg2' is not a slider or spin box" }
-        $p.SetValue([double]$Arg3)
+        if ($p = Try-Pattern $el ([System.Windows.Automation.RangeValuePattern]::Pattern)) { $p.SetValue([double]$Arg3) }
+        elseif ($p = Try-Pattern $el ([System.Windows.Automation.ValuePattern]::Pattern)) { $p.SetValue($Arg3) }
+        else { throw "'$Arg2' takes no value" }
         "set $Arg2 to $Arg3"
     }
     'value' {
