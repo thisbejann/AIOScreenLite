@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub use edit::{
-    content_hash, EditError, NewItem, Property, Saved, ThemeDocument, Toward, READABLE_SOURCES,
+    content_hash, EditError, NewItem, Property, Saved, SourceGroup, ThemeDocument, Toward, SOURCES,
 };
 pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
