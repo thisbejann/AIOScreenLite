@@ -26,6 +26,31 @@ export struct EditorLayer {
     placeholder: bool,
 }
 
+// A rectangle over the canvas, in the Theme's own pixels.
+export struct EditorRect {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
+// A line the dragged Items are snapped to: at x = at, or y = at.
+export struct EditorGuide {
+    vertical: bool,
+    at: float,
+}
+
+// What the LCD hides of the canvas when "Hide the camera hole" is on.
+export struct EditorPanel {
+    shown: bool,
+    // The strip of the canvas the panel does not show.
+    cut: EditorRect,
+    // The black margin it shows instead, beside the canvas.
+    margin: EditorRect,
+    hole-x: float,
+    hole-y: float,
+}
+
 // The one dialog open over the window.
 export enum EditorDialog { none, unsaved, rename, delete }
 
@@ -84,9 +109,22 @@ component Dashes inherits Rectangle {
     }
 }
 
+component Handle inherits Rectangle {
+    width: 10px;
+    height: 10px;
+    background: #ffffff;
+    border-width: 2px;
+    border-color: Palette.accent-background;
+}
+
 component LayerRow inherits Rectangle {
     in property <EditorLayer> layer;
-    callback chosen;
+    // Where a dragged row would land: -1 above this one, 1 below it.
+    in property <int> mark;
+    // With Ctrl, the row is added to or taken out of the selection.
+    callback chosen(bool);
+    // Rows the pointer has dragged this one, and whether it was let go.
+    callback dragged(int, bool);
     height: 28px;
     border-radius: 4px;
     background: root.layer.selected ? Palette.accent-background.transparentize(0.75) : touch.has-hover ? Look.hover : transparent;
@@ -94,7 +132,7 @@ component LayerRow inherits Rectangle {
     accessible-label: root.layer.label;
     accessible-checkable: true;
     accessible-checked: root.layer.selected;
-    accessible-action-default => { root.chosen(); }
+    accessible-action-default => { root.chosen(false); }
     Text {
         x: 8px;
         width: parent.width - 16px;
@@ -105,8 +143,37 @@ component LayerRow inherits Rectangle {
         font-weight: root.layer.selected ? 600 : 400;
         color: root.layer.placeholder ? Look.secondary : Palette.foreground;
     }
+    if root.mark != 0: Rectangle {
+        y: root.mark < 0 ? 0px : parent.height - 2px;
+        height: 2px;
+        background: Palette.accent-background;
+    }
     touch := TouchArea {
-        clicked => { root.chosen(); }
+        property <bool> dragging;
+        // A row and the space below it.
+        property <int> rows: Math.round((self.mouse-y - self.pressed-y) / 32px);
+        moved => {
+            if self.pressed && (self.dragging || abs(self.mouse-y - self.pressed-y) > 8px) {
+                self.dragging = true;
+                root.dragged(self.rows, false);
+            }
+        }
+        pointer-event(event) => {
+            if event.button != PointerEventButton.left { return; }
+            if event.kind == PointerEventKind.down {
+                self.dragging = false;
+            } else if event.kind == PointerEventKind.up {
+                if self.dragging {
+                    root.dragged(self.rows, true);
+                } else if self.has-hover {
+                    root.chosen(event.modifiers.control);
+                }
+                self.dragging = false;
+            } else if event.kind == PointerEventKind.cancel {
+                self.dragging = false;
+                root.dragged(0, true);
+            }
+        }
     }
 }
 
@@ -150,10 +217,35 @@ export component EditorWindow inherits Window {
     callback cancel();
     callback undo();
     callback redo();
-    callback select-layer(string);
-    callback canvas-press(float, float);
-    callback canvas-drag(float, float);
+    // Selected Items: how many, for the buttons and the scale handles.
+    in property <int> selected-count;
+    in property <[EditorGuide]> guides;
+    in property <EditorRect> marquee;
+    in property <EditorPanel> panel;
+
+    // The view of the canvas: times the fitted size, and moved from centre.
+    property <float> zoom: 1;
+    property <length> pan-x;
+    property <length> pan-y;
+    // The layer list's drag: the row taken and the row it is over.
+    property <int> drag-row: -1;
+    property <int> drop-row: -1;
+
+    callback select-layer(string, bool);
+    // A position, whether Ctrl is held, and how near a corner takes a handle.
+    callback canvas-press(float, float, bool, float);
+    // A position, and how near a line a dragged Item snaps to it.
+    callback canvas-drag(float, float, float);
     callback canvas-release();
+    callback deselect();
+    callback duplicate();
+    callback copy();
+    callback paste();
+    callback remove-items();
+    callback bring-forward();
+    callback send-back();
+    // An Item dropped on a row of the layer list.
+    callback move-layer(string, int);
     callback nudge(int, int);
     callback reload();
     callback keep-mine();
@@ -189,6 +281,10 @@ export component EditorWindow inherits Window {
             if event.modifiers.control {
                 // Upper case with Shift or Caps Lock.
                 let letter = event.text.to-lowercase();
+                if letter == "d" || letter == "\u{4}" { root.duplicate(); return accept; }
+                if letter == "c" || letter == "\u{3}" { root.copy(); return accept; }
+                if letter == "v" || letter == "\u{16}" { root.paste(); return accept; }
+                if letter == "0" { root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; return accept; }
                 if letter == "z" || letter == "\u{1a}" {
                     if event.modifiers.shift { root.redo(); } else { root.undo(); }
                     return accept;
@@ -197,6 +293,8 @@ export component EditorWindow inherits Window {
                 if letter == "s" || letter == "\u{13}" { root.save(); return accept; }
                 return reject;
             }
+            if event.text == Key.Delete { root.remove-items(); return accept; }
+            if event.text == Key.Escape { root.deselect(); return accept; }
             let step = event.modifiers.shift ? 10 : 1;
             if event.text == Key.LeftArrow { root.nudge(-step, 0); return accept; }
             if event.text == Key.RightArrow { root.nudge(step, 0); return accept; }
@@ -309,10 +407,45 @@ export component EditorWindow inherits Window {
                         ScrollView {
                             VerticalLayout {
                                 spacing: 4px;
-                                for layer in root.layers: LayerRow {
+                                alignment: start;
+                                for layer[row] in root.layers: LayerRow {
                                     layer: layer;
-                                    chosen => { root.select-layer(layer.id); }
+                                    mark: row != root.drop-row || row == root.drag-row ? 0 : root.drop-row < root.drag-row ? -1 : 1;
+                                    chosen(ctrl) => { keys.focus(); root.select-layer(layer.id, ctrl); }
+                                    dragged(rows, dropped) => {
+                                        keys.focus();
+                                        let over = max(0, min(root.layers.length - 1, row + rows));
+                                        root.drag-row = dropped ? -1 : row;
+                                        root.drop-row = dropped ? -1 : over;
+                                        if dropped && over != row { root.move-layer(layer.id, over); }
+                                    }
                                 }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Button {
+                                text: "Bring forward";
+                                enabled: root.selected-count > 0;
+                                clicked => { keys.focus(); root.bring-forward(); }
+                            }
+                            Button {
+                                text: "Send back";
+                                enabled: root.selected-count > 0;
+                                clicked => { keys.focus(); root.send-back(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Button {
+                                text: "Duplicate";
+                                enabled: root.selected-count > 0;
+                                clicked => { keys.focus(); root.duplicate(); }
+                            }
+                            Button {
+                                text: "Remove";
+                                enabled: root.selected-count > 0;
+                                clicked => { keys.focus(); root.remove-items(); }
                             }
                         }
                     }
@@ -321,13 +454,23 @@ export component EditorWindow inherits Window {
                 area := Rectangle {
                     horizontal-stretch: 1;
                     clip: true;
-                    // Screen pixels per Theme pixel, fitted to this space.
-                    property <float> fit: max(0.0001, min(self.width / 1px / root.canvas-w, self.height / 1px / root.canvas-h));
+                    // What is fitted: the canvas and, beside it, the margin.
+                    property <float> view-x: root.panel.shown ? min(0, root.panel.margin.x) : 0;
+                    property <float> view-y: root.panel.shown ? min(0, root.panel.margin.y) : 0;
+                    property <float> view-w: (root.panel.shown ? max(root.canvas-w, root.panel.margin.x + root.panel.margin.w) : root.canvas-w) - self.view-x;
+                    property <float> view-h: (root.panel.shown ? max(root.canvas-h, root.panel.margin.y + root.panel.margin.h) : root.canvas-h) - self.view-y;
+                    property <float> fit: max(0.0001, min(self.width / 1px / self.view-w, self.height / 1px / self.view-h));
+                    // Screen pixels per Theme pixel, and where the Theme's
+                    // corner is.
+                    property <float> scale: self.fit * root.zoom;
+                    property <length> origin-x: (self.width - self.view-w * self.scale * 1px) / 2 - self.view-x * self.scale * 1px + root.pan-x;
+                    property <length> origin-y: (self.height - self.view-h * self.scale * 1px) / 2 - self.view-y * self.scale * 1px + root.pan-y;
+
                     Rectangle {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: root.canvas-w * area.fit * 1px;
-                        height: root.canvas-h * area.fit * 1px;
+                        x: area.origin-x;
+                        y: area.origin-y;
+                        width: root.canvas-w * area.scale * 1px;
+                        height: root.canvas-h * area.scale * 1px;
                         background: #000000;
                         accessible-role: image;
                         accessible-label: "Canvas";
@@ -337,48 +480,167 @@ export component EditorWindow inherits Window {
                             height: parent.height;
                             image-fit: fill;
                         }
-                        for box in root.boxes: Rectangle {
-                            x: box.x * area.fit * 1px;
-                            y: box.y * area.fit * 1px;
-                            width: box.w * area.fit * 1px;
-                            height: box.h * area.fit * 1px;
-                            background: box.placeholder ? #ffffff26 : transparent;
-                            border-width: box.selected ? 2px : 0px;
-                            border-color: Palette.accent-background;
-                            if box.placeholder && !box.selected: Dashes {
-                                width: parent.width;
-                                height: parent.height;
-                            }
-                            if box.placeholder: Text {
-                                text: box.label;
-                                color: #ffffff;
-                                font-size: Look.caption;
-                                overflow: elide;
-                                width: parent.width;
-                                vertical-alignment: center;
-                                horizontal-alignment: center;
+                    }
+
+                    // The camera hole: the margin the LCD shows beside the
+                    // canvas, and the strip of the canvas it cuts off for it.
+                    if root.panel.shown: Rectangle {
+                        x: area.origin-x + root.panel.margin.x * area.scale * 1px;
+                        y: area.origin-y + root.panel.margin.y * area.scale * 1px;
+                        width: root.panel.margin.w * area.scale * 1px;
+                        height: root.panel.margin.h * area.scale * 1px;
+                        background: #000000;
+                        border-width: 1px;
+                        border-color: #ffffff33;
+                        accessible-role: image;
+                        accessible-label: "Camera hole margin";
+                    }
+                    if root.panel.shown: Rectangle {
+                        property <length> size: min(root.panel.margin.w, root.panel.margin.h) * 0.5 * area.scale * 1px;
+                        x: area.origin-x + root.panel.hole-x * area.scale * 1px - self.size / 2;
+                        y: area.origin-y + root.panel.hole-y * area.scale * 1px - self.size / 2;
+                        width: self.size;
+                        height: self.size;
+                        border-radius: self.size / 2;
+                        background: #1c1c1c;
+                        border-width: 1px;
+                        border-color: #ffffffb3;
+                        accessible-role: image;
+                        accessible-label: "Camera hole";
+                    }
+                    if root.panel.shown: Rectangle {
+                        x: area.origin-x + root.panel.cut.x * area.scale * 1px;
+                        y: area.origin-y + root.panel.cut.y * area.scale * 1px;
+                        width: root.panel.cut.w * area.scale * 1px;
+                        height: root.panel.cut.h * area.scale * 1px;
+                        background: #ff4d4d40;
+                        border-width: 1px;
+                        border-color: #ff4d4db3;
+                        accessible-role: image;
+                        accessible-label: "Hidden on the LCD";
+                    }
+
+                    for box in root.boxes: Rectangle {
+                        x: area.origin-x + box.x * area.scale * 1px;
+                        y: area.origin-y + box.y * area.scale * 1px;
+                        width: box.w * area.scale * 1px;
+                        height: box.h * area.scale * 1px;
+                        background: box.placeholder ? #ffffff26 : transparent;
+                        border-width: box.selected ? 2px : 0px;
+                        border-color: Palette.accent-background;
+                        if box.placeholder && !box.selected: Dashes {
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                        if box.placeholder: Text {
+                            text: box.label;
+                            color: #ffffff;
+                            font-size: Look.caption;
+                            overflow: elide;
+                            width: parent.width;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    // Scale handles, the same size on screen at every zoom.
+                    for box in root.boxes: Rectangle {
+                        x: area.origin-x + box.x * area.scale * 1px;
+                        y: area.origin-y + box.y * area.scale * 1px;
+                        width: box.w * area.scale * 1px;
+                        height: box.h * area.scale * 1px;
+                        if box.selected && root.selected-count == 1: Handle {
+                            x: -self.width / 2;
+                            y: -self.height / 2;
+                        }
+                        if box.selected && root.selected-count == 1: Handle {
+                            x: parent.width - self.width / 2;
+                            y: -self.height / 2;
+                        }
+                        if box.selected && root.selected-count == 1: Handle {
+                            x: -self.width / 2;
+                            y: parent.height - self.height / 2;
+                        }
+                        if box.selected && root.selected-count == 1: Handle {
+                            x: parent.width - self.width / 2;
+                            y: parent.height - self.height / 2;
+                        }
+                    }
+
+                    for guide in root.guides: Rectangle {
+                        x: guide.vertical ? area.origin-x + guide.at * area.scale * 1px : 0px;
+                        y: guide.vertical ? 0px : area.origin-y + guide.at * area.scale * 1px;
+                        width: guide.vertical ? 1px : parent.width;
+                        height: guide.vertical ? parent.height : 1px;
+                        background: #ff2d95;
+                    }
+
+                    if root.marquee.w > 0 || root.marquee.h > 0: Rectangle {
+                        x: area.origin-x + root.marquee.x * area.scale * 1px;
+                        y: area.origin-y + root.marquee.y * area.scale * 1px;
+                        width: root.marquee.w * area.scale * 1px;
+                        height: root.marquee.h * area.scale * 1px;
+                        background: Palette.accent-background.transparentize(0.85);
+                        border-width: 1px;
+                        border-color: Palette.accent-background;
+                    }
+
+                    TouchArea {
+                        // The left button selects and drags; only a real
+                        // movement drags. The middle button moves the view.
+                        property <bool> left;
+                        property <bool> middle;
+                        property <bool> dragging;
+                        property <length> from-x;
+                        property <length> from-y;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down {
+                                keys.focus();
+                                self.from-x = self.mouse-x;
+                                self.from-y = self.mouse-y;
+                                self.dragging = false;
+                                if event.button == PointerEventButton.left {
+                                    self.left = true;
+                                    root.canvas-press(
+                                        (self.mouse-x - area.origin-x) / 1px / area.scale,
+                                        (self.mouse-y - area.origin-y) / 1px / area.scale,
+                                        event.modifiers.control,
+                                        8 / area.scale);
+                                } else if event.button == PointerEventButton.middle {
+                                    self.middle = true;
+                                }
+                            } else if event.kind == PointerEventKind.move {
+                                if self.middle {
+                                    root.pan-x += self.mouse-x - self.from-x;
+                                    root.pan-y += self.mouse-y - self.from-y;
+                                    self.from-x = self.mouse-x;
+                                    self.from-y = self.mouse-y;
+                                } else if self.left && (self.dragging || abs(self.mouse-x - self.from-x) > 4px || abs(self.mouse-y - self.from-y) > 4px) {
+                                    self.dragging = true;
+                                    root.canvas-drag(
+                                        (self.mouse-x - area.origin-x) / 1px / area.scale,
+                                        (self.mouse-y - area.origin-y) / 1px / area.scale,
+                                        event.modifiers.alt ? 0 : 8 / area.scale);
+                                }
+                            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                                if event.button == PointerEventButton.middle {
+                                    self.middle = false;
+                                } else if self.left {
+                                    self.left = false;
+                                    root.canvas-release();
+                                }
                             }
                         }
-                        TouchArea {
-                            // A click selects; only a real movement drags.
-                            property <bool> dragging;
-                            pointer-event(event) => {
-                                if event.button == PointerEventButton.left {
-                                    if event.kind == PointerEventKind.down {
-                                        self.dragging = false;
-                                        keys.focus();
-                                        root.canvas-press(self.mouse-x / 1px / area.fit, self.mouse-y / 1px / area.fit);
-                                    } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
-                                        root.canvas-release();
-                                    }
-                                }
-                            }
-                            moved => {
-                                if self.pressed && (self.dragging || abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
-                                    self.dragging = true;
-                                    root.canvas-drag(self.mouse-x / 1px / area.fit, self.mouse-y / 1px / area.fit);
-                                }
-                            }
+                        // Ctrl+wheel zooms about the pointer.
+                        scroll-event(event) => {
+                            if !event.modifiers.control || event.delta-y == 0 { return reject; }
+                            // The Theme point under the pointer stays there.
+                            let at-x = (self.mouse-x - area.origin-x) / area.scale;
+                            let at-y = (self.mouse-y - area.origin-y) / area.scale;
+                            root.zoom = max(0.5, min(8, root.zoom * (event.delta-y > 0 ? 1.25 : 0.8)));
+                            root.pan-x += self.mouse-x - at-x * area.scale - area.origin-x;
+                            root.pan-y += self.mouse-y - at-y * area.scale - area.origin-y;
+                            accept
                         }
                     }
                 }

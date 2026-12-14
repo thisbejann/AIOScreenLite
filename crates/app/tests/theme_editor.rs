@@ -98,11 +98,11 @@ fn dragging_an_item_moves_it_and_undoes_as_one_step() {
     let mut session = Session::open(universe(&dir)).unwrap();
     assert!(!session.dirty());
 
-    session.press(&boxes(), 80.0, 810.0);
+    session.press(&boxes(), (80.0, 810.0), false, 0.0);
     assert_eq!(session.selected(), Some(ST01));
     for step in 1..=5 {
         let at = f64::from(step) * 10.0;
-        assert!(session.drag_to(80.0 + at, 810.0 + at / 2.0));
+        assert!(session.drag_to(80.0 + at, 810.0 + at / 2.0, 0.0));
     }
     session.release();
 
@@ -121,7 +121,7 @@ fn a_click_on_nothing_selects_nothing() {
     let (dir, _) = library("click");
     let mut session = Session::open(universe(&dir)).unwrap();
     session.select(Some(ST01.into()));
-    session.press(&boxes(), 1000.0, 100.0);
+    session.press(&boxes(), (1000.0, 100.0), false, 0.0);
     session.release();
     assert_eq!(session.selected(), None);
     assert!(!session.dirty());
