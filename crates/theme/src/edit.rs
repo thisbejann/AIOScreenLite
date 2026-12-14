@@ -5,7 +5,10 @@
 //! The [`Theme`] model is re-derived from that JSON after every edit.
 //!
 //! Vendor originals are never written: the first save of a Theme without our
-//! marker makes an Edited Copy beside it (see [`ThemeDocument::save`]).
+//! marker makes an Edited Copy beside it (see [`ThemeDocument::save`]). A
+//! Theme with the marker (a copy, or a blank one from
+//! [`Library::create_theme`]) saves in place, and its file name follows its
+//! name.
 
 use std::collections::hash_map::RandomState;
 use std::fmt;
@@ -16,14 +19,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 mod items;
 
 pub use items::{NewItem, Property, SourceGroup, Toward, SOURCES};
 
 use crate::parse::theme_from_value;
-use crate::{file_number, parse_theme, Theme, ThemeError, Widget};
+use crate::{file_number, parse_theme, Library, Theme, ThemeError, Widget};
+
+/// The name of a blank Theme; "New Theme 2", ... once it is taken.
+const NEW_THEME: &str = "New Theme";
+
+/// Longer names would not fit a Windows file name.
+const MAX_LABEL: usize = 100;
 
 #[derive(Debug)]
 pub enum EditError {
@@ -41,7 +50,7 @@ pub enum EditError {
     BadPosition,
     /// A data source the player does not read (docs/sensors.md).
     UnknownSource(String),
-    /// A property value out of its range.
+    /// A property value or a Theme name out of bounds.
     BadValue(String),
     /// The property does not belong to this type of Item.
     NotApplicable {
@@ -117,6 +126,8 @@ pub struct ThemeDocument {
     theme: Theme,
     undo: Vec<Value>,
     redo: Vec<Value>,
+    /// The label as the file has it: a different one is a rename.
+    disk_label: String,
 }
 
 impl ThemeDocument {
@@ -127,6 +138,7 @@ impl ThemeDocument {
             serde_json::from_str(&text).map_err(|err| ThemeError::Invalid(err.to_string()))?;
         let theme = theme_from_value(&json)?;
         Ok(Self {
+            disk_label: theme.label.clone(),
             path,
             json,
             theme,
@@ -144,6 +156,11 @@ impl ThemeDocument {
         &self.theme
     }
 
+    /// The name the file has, which a rename not yet saved does not change.
+    pub fn saved_label(&self) -> &str {
+        &self.disk_label
+    }
+
     pub fn json(&self) -> &Value {
         &self.json
     }
@@ -153,10 +170,47 @@ impl ThemeDocument {
         serde_json::to_string_pretty(&self.json).expect("a Value always serializes")
     }
 
-    /// Whether this Theme is one of ours (`aioscreenlite.editedFrom`), which
-    /// saves in place. A Vendor original is not.
-    pub fn is_edited_copy(&self) -> bool {
-        self.json["aioscreenlite"]["editedFrom"].is_string()
+    /// Whether this Theme is one of ours (it has the `aioscreenlite`
+    /// marker), which saves in place. A Vendor original is not.
+    pub fn is_ours(&self) -> bool {
+        self.json["aioscreenlite"].is_object()
+    }
+
+    /// Renames the Theme, an edit like any other: the next
+    /// [`save`](Self::save) writes it, and moves the file to match. Spaces
+    /// around the name are dropped. A name another Theme in the folder has,
+    /// ignoring case, is refused; for a Vendor original that includes its own
+    /// file, which keeps its name beside the Edited Copy.
+    pub fn rename(&mut self, label: &str) -> Result<(), EditError> {
+        let label = label.trim();
+        if label == self.theme.label {
+            return Ok(());
+        }
+        if label.is_empty() {
+            return Err(EditError::BadValue("a Theme needs a name".into()));
+        }
+        // UTF-16 units, as Windows counts a path.
+        if label.encode_utf16().count() > MAX_LABEL {
+            return Err(EditError::BadValue(format!(
+                "a Theme's name is at most {MAX_LABEL} characters"
+            )));
+        }
+        // Going back to the saved name is always allowed.
+        if label != self.disk_label {
+            let own = self.is_ours().then_some(self.path.as_path());
+            if Folder::scan(self.folder(), own)?.has(label) {
+                return Err(EditError::BadValue(format!(
+                    "there is already a Theme called \"{label}\""
+                )));
+            }
+        }
+        let mut json = self.json.clone();
+        set_text(&mut json, "label", label);
+        self.replace_json(json)
+    }
+
+    fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("."))
     }
 
     /// The Item with this id, or the one id ending in `query` (`st02` for
@@ -250,9 +304,11 @@ impl ThemeDocument {
         }
     }
 
-    /// Writes the document. A Theme that is one of ours is replaced in place.
-    /// Any other becomes an Edited Copy in the same folder, "<label>
-    /// (edited)", with a new id; the original file is not opened for writing.
+    /// Writes the document. A Theme that is one of ours is replaced in place,
+    /// its file renamed first if the Theme was. Any other becomes an Edited
+    /// Copy in the same folder, "<label> (edited)" (or the new name, if it
+    /// was renamed), with a new id; the original file is not opened for
+    /// writing.
     /// After a copy, the document is the copy and later saves go in place, but
     /// undo history ends there: it would bring back the original's identity.
     pub fn save(&mut self) -> Result<Saved, EditError> {
@@ -271,25 +327,17 @@ impl ThemeDocument {
     }
 
     fn save_inner(&mut self, preview: Option<(&Path, &[u8])>) -> Result<Saved, EditError> {
-        if self.is_edited_copy() {
-            if let Some((root, jpeg)) = preview {
-                let relative = write_preview(root, &self.theme.id, jpeg)?;
-                if self.json.get("preView").and_then(Value::as_str) != Some(&relative) {
-                    set_text(&mut self.json, "preView", &relative);
-                    self.theme = theme_from_value(&self.json)?;
-                }
-            }
-            write_atomically(&self.path, self.to_json_string().as_bytes())?;
-            return Ok(Saved {
-                path: self.path.clone(),
-                label: self.theme.label.clone(),
-                copied: false,
-            });
+        if self.is_ours() {
+            return self.save_in_place(preview);
         }
-        let folder = self.path.parent().unwrap_or(Path::new(".")).to_owned();
-        let taken = Folder::scan(&folder)?;
+        let folder = self.folder().to_owned();
+        let taken = Folder::scan(&folder, None)?;
         let (millis, id) = new_id();
-        let label = taken.free_label(&self.theme.label);
+        let label = if self.theme.label == self.disk_label {
+            taken.free_label(&self.theme.label)
+        } else {
+            self.theme.label.clone()
+        };
         let mut json = self.json.clone();
         let original = self.theme.id.clone();
         set_text(&mut json, "id", &id);
@@ -302,30 +350,16 @@ impl ThemeDocument {
             set_text(&mut json, "preView", &relative);
         }
         let root = json.as_object_mut().expect("a parsed Theme is an object");
-        let marker = root
-            .entry("aioscreenlite")
-            .or_insert_with(|| Value::Object(Map::new()));
-        match marker.as_object_mut() {
-            Some(marker) => {
-                marker.insert("editedFrom".into(), original.into());
-            }
-            None => *marker = json!({ "editedFrom": original }),
-        }
+        // Anything but an object there is not our marker: it is replaced.
+        root.insert("aioscreenlite".into(), json!({ "editedFrom": original }));
         let theme = theme_from_value(&json)?;
-        let name = format!(
-            "{}_{}_{}_{}_{}.json",
-            taken.highest_number + 1,
-            theme.width,
-            theme.height,
-            file_safe(&label),
-            id
-        );
-        let path = folder.join(name);
+        let path = folder.join(file_name(taken.highest_number + 1, &theme));
         let text = serde_json::to_string_pretty(&json).expect("a Value always serializes");
         write_atomically(&path, text.as_bytes())?;
         self.path = path.clone();
         self.json = json;
         self.theme = theme;
+        self.disk_label = label.clone();
         self.undo.clear();
         self.redo.clear();
         Ok(Saved {
@@ -333,6 +367,57 @@ impl ThemeDocument {
             label,
             copied: true,
         })
+    }
+
+    /// Saves a Theme of ours. A rename moves the file first; if that or the
+    /// write fails, the old file is left as it was.
+    fn save_in_place(&mut self, preview: Option<(&Path, &[u8])>) -> Result<Saved, EditError> {
+        let old = self.path.clone();
+        let mut new = old.clone();
+        let mut moved = false;
+        if self.theme.label != self.disk_label {
+            let number = match file_number(&old) {
+                u32::MAX => Folder::scan(self.folder(), None)?.highest_number + 1,
+                n => n,
+            };
+            new.set_file_name(file_name(number, &self.theme));
+            // A move replaces a file in its way: one of the same id, say a
+            // copy made in Explorer, once undo brings its name back.
+            if new.is_file() && !same_file_name(&new, &old) {
+                let free = Folder::scan(self.folder(), None)?.highest_number + 1;
+                new.set_file_name(file_name(free, &self.theme));
+            }
+            // A file gone meanwhile is written again, as without a rename.
+            if old.exists() {
+                fs::rename(&old, &new).map_err(|err| EditError::Io(old.clone(), err))?;
+                moved = true;
+            }
+        }
+        let written = self.write_to(&new, preview);
+        if let Err(why) = written {
+            if moved {
+                let _ = fs::rename(&new, &old);
+            }
+            return Err(why);
+        }
+        self.path = new.clone();
+        self.disk_label = self.theme.label.clone();
+        Ok(Saved {
+            path: new,
+            label: self.theme.label.clone(),
+            copied: false,
+        })
+    }
+
+    fn write_to(&mut self, path: &Path, preview: Option<(&Path, &[u8])>) -> Result<(), EditError> {
+        if let Some((root, jpeg)) = preview {
+            let relative = write_preview(root, &self.theme.id, jpeg)?;
+            if self.json.get("preView").and_then(Value::as_str) != Some(&relative) {
+                set_text(&mut self.json, "preView", &relative);
+                self.theme = theme_from_value(&self.json)?;
+            }
+        }
+        write_atomically(path, self.to_json_string().as_bytes())
     }
 
     /// Makes `json` the document, as one undo step. An edit that changes
@@ -365,6 +450,37 @@ impl ThemeDocument {
         to.push(std::mem::replace(&mut self.json, snapshot));
         self.theme = theme;
         true
+    }
+}
+
+impl Library {
+    /// Writes a blank Theme of `width × height` into the library, named
+    /// "New Theme" (then "New Theme 2", ...), laid out as the Vendor App
+    /// lays a Theme out, with our marker; returns its file.
+    pub fn create_theme(&self, width: u32, height: u32) -> Result<PathBuf, EditError> {
+        let folder = self.root().join("themes");
+        let taken = Folder::scan(&folder, None)?;
+        let label = std::iter::once(NEW_THEME.to_owned())
+            .chain((2..).map(|n| format!("{NEW_THEME} {n}")))
+            .find(|label| !taken.has(label))
+            .expect("an unbounded range has a free name");
+        let (millis, id) = new_id();
+        let json = json!({
+            "deviceWidth": width,
+            "deviceHeight": height,
+            "title": millis,
+            "bgConfig": {},
+            "bgMedia": [],
+            "id": id,
+            "label": label,
+            "children": [],
+            "aioscreenlite": {},
+        });
+        let theme = theme_from_value(&json)?;
+        let path = folder.join(file_name(taken.highest_number + 1, &theme));
+        let text = serde_json::to_string_pretty(&json).expect("a Value always serializes");
+        write_atomically(&path, text.as_bytes())?;
+        Ok(path)
     }
 }
 
@@ -428,17 +544,35 @@ fn new_id() -> (String, String) {
     (millis, id)
 }
 
-fn file_safe(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| {
-            if c.is_control() || "\\/:*?\"<>|".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect()
+/// `<n>_<w>_<h>_<label>_<id>.json`, the form of the Vendor App's file names.
+fn file_name(number: u32, theme: &Theme) -> String {
+    format!(
+        "{number}_{}_{}_{}_{}.json",
+        theme.width,
+        theme.height,
+        file_safe(&theme.label),
+        file_safe(&theme.id)
+    )
+}
+
+/// Whether two paths of one folder name the same file, as Windows compares
+/// names: ignoring case.
+fn same_file_name(a: &Path, b: &Path) -> bool {
+    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    lower(a) == lower(b)
+}
+
+/// The Vendor App splits a file name at "_" and reads a part that begins
+/// with `@lcd`, `@led`, `@light` or `@widget` as the Theme's type, so an "@"
+/// that begins a part is replaced as characters Windows refuses are.
+fn file_safe(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for c in text.chars() {
+        let starts_part = safe.is_empty() || safe.ends_with('_');
+        let bad = c.is_control() || "\\/:*?\"<>|".contains(c) || (c == '@' && starts_part);
+        safe.push(if bad { '_' } else { c });
+    }
+    safe
 }
 
 /// What the Theme folder already uses: file numbers and labels.
@@ -448,7 +582,8 @@ struct Folder {
 }
 
 impl Folder {
-    fn scan(dir: &Path) -> Result<Self, EditError> {
+    /// Every Theme file of `dir`; the label of `except` does not count.
+    fn scan(dir: &Path, except: Option<&Path>) -> Result<Self, EditError> {
         let entries = fs::read_dir(dir).map_err(|err| EditError::Io(dir.to_owned(), err))?;
         let mut folder = Self {
             highest_number: 0,
@@ -460,6 +595,9 @@ impl Folder {
             }
             let number = Some(file_number(&path)).filter(|&n| n != u32::MAX);
             folder.highest_number = folder.highest_number.max(number.unwrap_or(0));
+            if except.is_some_and(|own| own.file_name() == path.file_name()) {
+                continue;
+            }
             let theme = fs::read_to_string(&path)
                 .ok()
                 .and_then(|text| parse_theme(&text).ok());
@@ -468,17 +606,22 @@ impl Folder {
         Ok(folder)
     }
 
+    /// Whether a Theme has this name, ignoring case.
+    fn has(&self, label: &str) -> bool {
+        let label = label.to_lowercase();
+        self.labels.iter().any(|l| l.to_lowercase() == label)
+    }
+
     /// "<base> (edited)", then "(edited 2)", "(edited 3)"... the first no
     /// Theme in the folder has.
     fn free_label(&self, base: &str) -> String {
-        let used = |label: &str| self.labels.iter().any(|l| l.eq_ignore_ascii_case(label));
         let first = format!("{base} (edited)");
-        if !used(&first) {
+        if !self.has(&first) {
             return first;
         }
         (2..)
             .map(|n| format!("{base} (edited {n})"))
-            .find(|label| !used(label))
+            .find(|label| !self.has(label))
             .expect("an unbounded range has a free label")
     }
 }

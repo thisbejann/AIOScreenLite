@@ -277,7 +277,7 @@ fn the_first_save_of_a_vendor_theme_makes_an_edited_copy() {
     let before = sandbox.names();
 
     let mut doc = ThemeDocument::open(&original_path).unwrap();
-    assert!(!doc.is_edited_copy());
+    assert!(!doc.is_ours());
     doc.move_item("st02", 100.0, 200.0).unwrap();
     let saved = doc.save().unwrap();
 
@@ -302,7 +302,7 @@ fn the_first_save_of_a_vendor_theme_makes_an_edited_copy() {
     assert_eq!(json["children"][1]["children"]["x"], 100);
     assert_eq!(saved.path, sandbox.file(&added[0]));
     assert_eq!(doc.path(), saved.path);
-    assert!(doc.is_edited_copy());
+    assert!(doc.is_ours());
     assert_eq!(doc.theme().id, id);
 }
 
@@ -403,4 +403,208 @@ fn a_theme_id_with_a_path_in_it_places_no_picture() {
     let saved = doc.save_with_preview(&sandbox.root, b"x");
     assert!(matches!(saved, Err(EditError::Io(..))), "{saved:?}");
     assert!(!sandbox.root.join("escaped.jpg").exists());
+}
+
+#[test]
+fn a_blank_theme_is_laid_out_as_the_vendor_lays_one_out() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let library = Library::new(&sandbox.root);
+    let path = library.create_theme(2400, 1080).unwrap();
+
+    let json = read_json(&path);
+    let id = json["id"].as_str().unwrap().to_owned();
+    let millis = id.split_once('_').unwrap().0;
+    assert_eq!(
+        path,
+        sandbox.file(&format!("47_2400_1080_New Theme_{id}.json"))
+    );
+    assert_eq!(
+        json.as_object().unwrap().keys().collect::<Vec<_>>(),
+        [
+            "deviceWidth",
+            "deviceHeight",
+            "title",
+            "bgConfig",
+            "bgMedia",
+            "id",
+            "label",
+            "children",
+            "aioscreenlite"
+        ]
+    );
+    assert_eq!(json["title"], millis);
+    assert_eq!(json["bgConfig"], serde_json::json!({}));
+    assert_eq!(json["aioscreenlite"], serde_json::json!({}));
+
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    assert!(doc.is_ours());
+    assert_eq!((doc.theme().width, doc.theme().height), (2400, 1080));
+    assert!(doc.theme().widgets.is_empty());
+    assert!(doc.theme().background.media.is_none());
+    let saved = doc.save().unwrap();
+    assert!(!saved.copied, "a blank Theme saves in place");
+    assert_eq!(saved.path, path);
+
+    for n in [2, 3] {
+        let next = library.create_theme(2400, 1080).unwrap();
+        let label = ThemeDocument::open(next).unwrap().theme().label.clone();
+        assert_eq!(label, format!("New Theme {n}"));
+    }
+}
+
+#[test]
+fn a_rename_moves_the_file_and_keeps_the_number_and_id() {
+    let sandbox = Sandbox::with(&[]);
+    let library = Library::new(&sandbox.root);
+    let path = library.create_theme(2400, 1080).unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    let id = doc.theme().id.clone();
+
+    doc.rename("  Night Clock  ").unwrap();
+    assert_eq!(doc.theme().label, "Night Clock");
+    assert_eq!(doc.path(), path, "the file moves when saved");
+    let saved = doc.save().unwrap();
+    let expected = format!("1_2400_1080_Night Clock_{id}.json");
+    assert_eq!(sandbox.names(), [expected.as_str()]);
+    assert_eq!(saved.path, sandbox.file(&expected));
+    assert_eq!(doc.path(), saved.path);
+    assert_eq!(read_json(&saved.path)["label"], "Night Clock");
+    assert_eq!(read_json(&saved.path)["id"], id.as_str());
+
+    // A change of case only.
+    doc.rename("night clock").unwrap();
+    doc.save().unwrap();
+    assert_eq!(
+        sandbox.names(),
+        [format!("1_2400_1080_night clock_{id}.json")]
+    );
+
+    // The rename is an edit, so it undoes.
+    doc.rename("Other").unwrap();
+    assert!(doc.undo());
+    assert_eq!(doc.theme().label, "night clock");
+}
+
+#[test]
+fn undoing_a_rename_never_replaces_another_file_of_the_same_id() {
+    let sandbox = Sandbox::with(&[]);
+    let library = Library::new(&sandbox.root);
+    let first = library.create_theme(2400, 1080).unwrap();
+    let id = ThemeDocument::open(&first).unwrap().theme().id.clone();
+    // A backup made in Explorer: same number, name and id.
+    let name = first.file_name().unwrap().to_string_lossy().into_owned();
+    let copy = sandbox.file(&name.replace(".json", " - Copy.json"));
+    fs::copy(&first, &copy).unwrap();
+    let bytes = fs::read(&first).unwrap();
+
+    let mut doc = ThemeDocument::open(&copy).unwrap();
+    doc.rename("Test").unwrap();
+    doc.save().unwrap();
+    assert!(doc.undo());
+    let saved = doc.save().unwrap();
+
+    assert_eq!(fs::read(&first).unwrap(), bytes, "the other file is kept");
+    assert_eq!(
+        saved.path,
+        sandbox.file(&format!("2_2400_1080_New Theme_{id}.json"))
+    );
+    assert_eq!(sandbox.names().len(), 2);
+}
+
+#[test]
+fn a_renamed_theme_whose_file_is_gone_is_written_again() {
+    let sandbox = Sandbox::with(&[]);
+    let path = Library::new(&sandbox.root)
+        .create_theme(2400, 1080)
+        .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    doc.rename("Back").unwrap();
+    assert_eq!(doc.saved_label(), "New Theme");
+    fs::remove_file(&path).unwrap();
+    let saved = doc.save().unwrap();
+    assert_eq!(doc.saved_label(), "Back");
+    assert_eq!(read_json(&saved.path)["label"], "Back");
+    assert_eq!(sandbox.names().len(), 1);
+}
+
+#[test]
+fn a_name_another_theme_has_is_refused_and_so_is_an_empty_one() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE, "41_2400_1080_Space.json"]);
+    let library = Library::new(&sandbox.root);
+    let path = library.create_theme(2400, 1080).unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+
+    let err = doc.rename("watchinguniverse").unwrap_err();
+    assert!(err.to_string().contains("already a Theme"), "{err}");
+    assert!(doc.rename("   ").is_err());
+    assert!(doc.rename(&"x".repeat(101)).is_err());
+    // Two UTF-16 units each.
+    assert!(doc.rename(&"\u{1f600}".repeat(51)).is_err());
+    assert_eq!(doc.theme().label, "New Theme");
+    assert!(!doc.can_undo(), "a refused name is not an edit");
+    doc.rename("New Theme").unwrap();
+    assert!(!doc.can_undo(), "the same name is not an edit");
+
+    // A Vendor original keeps its name beside the copy, so even a change of
+    // case would make two Themes of one name.
+    let mut vendor = ThemeDocument::open(sandbox.file(WATCHING_UNIVERSE)).unwrap();
+    assert!(vendor.rename("watchinguniverse").is_err());
+}
+
+#[test]
+fn renaming_a_vendor_theme_names_the_edited_copy_and_leaves_the_original() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let original = sandbox.file(WATCHING_UNIVERSE);
+    let bytes = fs::read(&original).unwrap();
+    let mut doc = ThemeDocument::open(&original).unwrap();
+    doc.rename("Stars").unwrap();
+    let saved = doc.save().unwrap();
+
+    assert!(saved.copied);
+    assert_eq!(saved.label, "Stars");
+    assert_eq!(fs::read(&original).unwrap(), bytes);
+    let id = doc.theme().id.clone();
+    assert_eq!(
+        saved.path,
+        sandbox.file(&format!("47_2400_1080_Stars_{id}.json"))
+    );
+}
+
+#[test]
+fn a_name_the_vendor_app_would_read_as_a_theme_type_is_safe_in_the_file_name() {
+    let sandbox = Sandbox::with(&[]);
+    let path = Library::new(&sandbox.root)
+        .create_theme(2400, 1080)
+        .unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    doc.rename("@lcd a/@led me@home").unwrap();
+    let saved = doc.save().unwrap();
+    let name = saved
+        .path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        name.starts_with("1_2400_1080__lcd a__led me@home_"),
+        "{name}"
+    );
+    assert_eq!(doc.theme().label, "@lcd a/@led me@home", "the name is kept");
+}
+
+#[test]
+#[cfg(windows)]
+fn a_rename_that_cannot_be_written_leaves_the_file_as_it_was() {
+    let sandbox = Sandbox::with(&[]);
+    let library = Library::new(&sandbox.root);
+    let path = library.create_theme(2400, 1080).unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    doc.rename("Moved").unwrap();
+    let id = doc.theme().id.clone();
+    // A folder in the way of the new name.
+    fs::create_dir(sandbox.file(&format!("1_2400_1080_Moved_{id}.json"))).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(doc.save().is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(doc.path(), path);
 }

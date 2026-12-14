@@ -73,11 +73,14 @@ The window follows Windows' light or dark mode.
 
 ### The Theme Editor
 
-Every Theme card on the Theme page has an **Edit** button (Themes made for the LCD's 2400×1080 canvas). It opens the Theme Editor in a window of its own: a layer list on the left, the canvas in the middle and an inspector column on the right (empty for now).
+Every Theme card on the Theme page has an **Edit** button (Themes made for the LCD's 2400×1080 canvas), and **New Theme** above the cards makes a blank one, "New Theme" ("New Theme 2", … once taken). Either opens the Theme Editor in a window of its own: a layer list on the left, the canvas in the middle and an inspector column on the right (empty for now).
 
 - The **canvas** is the picture the player's own renderer draws of the Theme, so what you see is what the LCD gets; with **hide camera hole** on, the part the panel does not show (the far edge and two rounded corners) is black there too. While the editor is open the LCD plays your unsaved edits (the **Edit Preview**), ignoring Triggers except the display sleeping, and goes back to the Theme you chose when you close it.
 - **Click** an Item, or its row in the layer list, to select it; **drag** it, or press the **arrow keys** (1 px, **Shift** 10 px), to move it. **Ctrl+Z** and **Ctrl+Y** undo and redo; a drag is one step.
 - **Save** (Ctrl+S) writes the Theme. The first save of a Vendor App Theme makes an **Edited Copy**, "<name> (edited)", and never writes the original; later saves replace the copy. Save also draws the Theme's card picture, so the gallery shows your edit. **Cancel** goes back to the last save. Closing with unsaved edits asks, and so do the tray's Quit and **Edit** on another card.
+- **Rename…** changes the Theme's name; Save then renames its file to match, keeping its number and id. On a Vendor App Theme the Edited Copy takes the new name and the original keeps its own.
+- **Delete Theme…** asks, then sends the file to the Recycle Bin, Vendor App Themes included. If the LCD was playing it, the first Theme that fits (and loads) takes its place.
+- **Use this Theme** makes it the Theme the LCD plays once the editor closes.
 - If something else changes the Theme's file (`aioscreen theme move`, say), the editor reloads by itself when nothing is unsaved, and otherwise offers **Reload** or **Keep mine**. Its own saves are recognised by content, so they never raise the bar.
 
 The window exists only while it is open. It adds about 14 MB of private memory while it is open and closing it returns 11 MB; about 3 MB stays, and a second open and close does not add to it (`perf.ps1 -EditorWindow`, release build). The canvas draws with the player's own readings, so it costs no second set of sensors.

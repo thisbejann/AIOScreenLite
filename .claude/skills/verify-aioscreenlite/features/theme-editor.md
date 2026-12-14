@@ -1,6 +1,6 @@
 # Theme Editor
 
-The Edit button on a Theme card in the settings window opens the Theme Editor: layer list, canvas drawn by the player's own renderer with selection boxes on top, and an inspector for the selected Item. Items are selected by click or by layer, moved by drag or arrow keys, undone, and saved (an Edited Copy on the first save, with a new card picture). While it is open the LCD plays the unsaved document (Edit Preview); closing returns the chosen Theme.
+The Edit button on a Theme card in the settings window opens the Theme Editor: layer list, canvas drawn by the player's own renderer with selection boxes on top, and an inspector for the selected Item. Items are selected by click or by layer, moved by drag or arrow keys, undone, and saved (an Edited Copy on the first save, with a new card picture). While it is open the LCD plays the unsaved document (Edit Preview); closing returns the chosen Theme. **New Theme** on the picker makes a blank one; the toolbar's **Use this Theme**, **Rename…** and **Delete Theme…** manage the open one.
 
 ## Sub-features
 
@@ -13,6 +13,10 @@ The Edit button on a Theme card in the settings window opens the Theme Editor: l
 - `editor-cancel-close` Cancel reverts to the last save; closing with unsaved edits asks (Save / Discard / Keep editing), and so do tray Quit and Edit on another card.
 - `editor-disk` a change on disk reloads a clean editor, or shows "Changed on disk" with Reload / Keep mine; our own saves do not.
 - `editor-preview` Diag says `preview=showing "<label>"` while it is open and `preview=off` after.
+- `theme-new` the picker's New Theme writes `New Theme[ n]` with the marker and opens it; with unsaved edits it asks first.
+- `theme-rename` Rename… then Save renames the file (number and id kept); picker, tray submenu and settings `theme` follow.
+- `theme-use` Use this Theme writes the settings at once and shows "In use"; the LCD plays it after close.
+- `theme-delete` Delete Theme… asks, sends the file to the Recycle Bin and closes; a playing Theme falls back to the first that fits.
 - `editor-memory` the window adds no measurable memory after it closes.
 
 ## How to get to it (user POV)
@@ -35,11 +39,12 @@ All by name, never by coordinates:
 - Move: `ui.ps1 key "AIOScreenLite Theme Editor" "Right Right Shift+Down"`, `ui.ps1 key ... "Ctrl+Z"`, or with the mouse `ui.ps1 drag "AIOScreenLite Theme Editor" Canvas <x1> <y1> <x2> <y2>` (fractions of the canvas, 0 to 1, so they are Theme pixels over 2400 and 1080).
 - Inspector: controls are `X`, `Y`, `Scale`, `Text`, `Size`, `Shadow offset X|Y` (`ui.ps1 set` types into them); `Source: <name>`, `Time format: <format>`, `Font: <family>`, `Text colour`, `Shadow colour` open pickers; `Decimals 0`-`3`, `Hide unit`, `Bold`, `Align Left|Centre|Right`, `Shadow`. In a picker: the source or format by name, `Search fonts` then the family name, `Hex colour` or a swatch (`Red`, `Blue`, …), and `Back`. The toolbar has `Add reading` and `Add text`.
 - Save, close: `ui.ps1 key ... "Ctrl+S"`, `ui.ps1 close "AIOScreenLite Theme Editor"`; the prompt's buttons are `Save`, `Discard` and `Keep editing`; the bar's are `Reload` and `Keep mine`.
+- Manage: `ui.ps1 invoke "AIOScreenLite settings" "New Theme"`; in the editor `invoke … "Rename…"`, `ui.ps1 set … "Theme name" "Night Clock"`, `invoke … "Rename"`, `invoke … "Save"`; `invoke … "Use this Theme"`; `invoke … "Delete Theme…"` then `"Delete"`. Delete really moves the scratch file to the Recycle Bin.
 - Outside change: `aioscreen theme move <theme> <item> <x> <y> --library <scratch>` (on the Edited Copy).
 - Proof: `aioscreen diag --pipe aioscreenlite-verify` (`preview=`), the Theme files, the Frame Tap for the LCD, `capture.py window "AIOScreenLite Theme Editor" w.png` and `window-gif` for the desktop.
 - RAM: `perf.ps1 -EditorWindow -Library <scratch>`.
 
-`cargo test -p aioscreenlite --test e2e` repeats open, move (keys and mouse), the inspector (source, font, colour, add text), save, close, the close prompt and the disk-change bar.
+`cargo test -p aioscreenlite --test e2e` repeats open, move (keys and mouse), the inspector (source, font, colour, add text), save, close, the close prompt, the disk-change bar, and New Theme, Rename and Use this Theme (Delete only with `CI` set).
 
 ## Gotchas
 

@@ -524,6 +524,29 @@ fn edits_of_one_field_in_a_row_undo_as_one_step() {
 }
 
 #[test]
+fn a_rename_is_unsaved_until_save_and_moves_the_file() {
+    let (dir, library) = library("rename");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    assert!(session.rename("Space").is_err(), "another Theme has it");
+    assert!(!session.dirty());
+
+    session.rename("Stars").unwrap();
+    assert!(session.dirty() && session.can_undo());
+    let saved = session.save(library.root(), None).unwrap();
+    assert!(saved.copied, "a Vendor original is not renamed");
+    assert!(universe(&dir).is_file());
+    assert_eq!(saved.label, "Stars");
+
+    session.rename("Night sky").unwrap();
+    let renamed = session.save(library.root(), None).unwrap();
+    assert!(!renamed.copied);
+    assert!(!saved.path.exists(), "the file follows the name");
+    assert_eq!(session.path(), renamed.path);
+    assert_eq!(session.disk_changed(), DiskChange::None, "our own save");
+    assert!(!session.dirty());
+}
+
+#[test]
 fn an_unknown_source_is_named_and_kept() {
     let (dir, _) = library("unknown-source");
     let mut session = Session::open(universe(&dir)).unwrap();
@@ -613,4 +636,44 @@ fn a_fields_late_commit_does_not_end_the_drag_that_took_its_focus() {
     assert!(session.undo());
     assert_eq!(position(&session, "st01"), (67.0, 802.0));
     assert!(!session.can_undo(), "the drag was one undo step");
+}
+
+#[test]
+fn a_blank_theme_opens_draws_on_the_canvas_and_saves() {
+    let (dir, library) = library("blank");
+    let path = library.create_theme(2400, 1080).unwrap();
+    let mut session = Session::open(&path).unwrap();
+    assert_eq!(session.theme().label, "New Theme");
+    assert!(session.layers().is_empty() && !session.dirty());
+
+    let device = device();
+    let env = CanvasEnv {
+        library: library.clone(),
+        readings: SharedReadings::new(),
+        device: device.clone(),
+        screen: None,
+        video: VideoOptions {
+            ffmpeg: None,
+            cache_root: dir.join("cache"),
+            cache_limit_bytes: 1 << 30,
+            fps: 30,
+        },
+    };
+    let (tx, rx) = mpsc::channel();
+    let canvas = Canvas::start(env, move |frame| {
+        let _ = tx.send(frame);
+    });
+    canvas.draw(session.theme().clone());
+    let frame = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(frame.boxes.is_empty());
+    assert!(frame.pixels.as_bytes().iter().all(|&b| b == 0), "black");
+
+    session.rename("Clock face").unwrap();
+    let picture = canvas.picture(session.theme().clone()).unwrap();
+    let saved = session.save(library.root(), Some(&picture)).unwrap();
+    assert!(!saved.copied, "a blank Theme saves in place");
+    let listed = library.themes_for(2400, 1080).unwrap();
+    assert!(listed
+        .iter()
+        .any(|t| t.label == "Clock face" && t.preview.is_some()));
 }

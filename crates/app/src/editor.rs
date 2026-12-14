@@ -297,6 +297,17 @@ impl Session {
         self.doc.move_item(&id, to.0, to.1).is_ok()
     }
 
+    /// The name the file has: Delete asks about that one.
+    pub fn saved_label(&self) -> &str {
+        self.doc.saved_label()
+    }
+
+    /// Renames the Theme, to be written by the next save.
+    pub fn rename(&mut self, label: &str) -> Result<(), EditError> {
+        self.release();
+        self.doc.rename(label)
+    }
+
     pub fn undo(&mut self) -> bool {
         self.release();
         let changed = self.doc.undo();

@@ -3,7 +3,7 @@
 // renderer drew; this window draws only the selection boxes over it. Same type scale
 // and palette as the settings window (look.slint).
 
-import { Button, Palette, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { Look } from "look.slint";
 import { InspectorPanel, InspectorPicker, InspectorState } from "inspector.slint";
 export { InspectorState }
@@ -26,6 +26,31 @@ export struct EditorLayer {
     label: string,
     selected: bool,
     placeholder: bool,
+}
+
+// The one dialog open over the window.
+export enum EditorDialog { none, unsaved, rename, delete }
+
+// A dimmed backdrop with a box of the dialog's content, as tall as it needs.
+component Modal inherits Rectangle {
+    in property <string> name;
+    background: #00000066;
+    TouchArea { }
+    Rectangle {
+        width: min(parent.width - 32px, 420px);
+        height: body.preferred-height;
+        border-radius: 8px;
+        background: Palette.alternate-background;
+        border-width: 1px;
+        border-color: Look.card-border;
+        accessible-role: groupbox;
+        accessible-label: root.name;
+        body := VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            @children
+        }
+    }
 }
 
 // A Placeholder's outline. Slint has no dashed border.
@@ -89,6 +114,8 @@ component LayerRow inherits Rectangle {
 
 export component EditorWindow inherits Window {
     in property <string> theme-label;
+    // The name the file has, which an unsaved rename does not change.
+    in property <string> file-label;
     title: "AIOScreenLite Theme Editor · " + root.theme-label;
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -112,8 +139,14 @@ export component EditorWindow inherits Window {
     in property <string> problem;
     // Another program changed the file while there are unsaved edits.
     in property <bool> disk-changed;
-    // Closing with unsaved edits asks first.
-    in-out property <bool> prompt;
+    // Closing with unsaved edits asks first; renaming and deleting are
+    // dialogs too.
+    in-out property <EditorDialog> dialog;
+    // The settings name this Theme as the one the LCD plays.
+    in property <bool> in-use;
+    in-out property <string> rename-text;
+    // Why the name was refused.
+    in-out property <string> rename-problem;
 
     callback save();
     callback cancel();
@@ -130,6 +163,9 @@ export component EditorWindow inherits Window {
     callback prompt-discard();
     callback add-reading();
     callback add-text();
+    callback use-theme();
+    callback rename(string);
+    callback delete-theme();
 
     icon: @image-url("icon.png");
 
@@ -138,12 +174,17 @@ export component EditorWindow inherits Window {
         if root.scheme == 2 { Palette.color-scheme = ColorScheme.dark; }
     }
 
+    // The keyboard goes back to the window's shortcuts when a dialog closes.
+    changed dialog => {
+        if root.dialog != EditorDialog.rename { keys.focus(); }
+    }
+
     keys := FocusScope {
         init => { self.focus(); }
         // Before a text field sees them: undo and redo are the document's,
         // also while one is being typed in.
         capture-key-pressed(event) => {
-            if root.prompt || !event.modifiers.control { return reject; }
+            if root.dialog != EditorDialog.none || !event.modifiers.control { return reject; }
             // Upper case with Shift or Caps Lock.
             let letter = event.text.to-lowercase();
             let undo = letter == "z" || letter == "\u{1a}";
@@ -154,8 +195,14 @@ export component EditorWindow inherits Window {
             accept
         }
         key-pressed(event) => {
-            // The prompt is answered with its buttons.
-            if root.prompt { return reject; }
+            // A dialog takes the keys: no shortcuts, and Escape closes it.
+            if root.dialog != EditorDialog.none {
+                if event.text == Key.Escape {
+                    root.dialog = EditorDialog.none;
+                    return accept;
+                }
+                return reject;
+            }
             if event.text == Key.Escape && InspectorState.picker != InspectorPicker.none {
                 inspector.back();
                 return accept;
@@ -218,6 +265,23 @@ export component EditorWindow inherits Window {
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
+                }
+                Button {
+                    text: root.in-use ? "In use" : "Use this Theme";
+                    enabled: !root.in-use;
+                    clicked => { root.use-theme(); keys.focus(); }
+                }
+                Button {
+                    text: "Rename…";
+                    clicked => {
+                        root.rename-text = root.theme-label;
+                        root.rename-problem = "";
+                        root.dialog = EditorDialog.rename;
+                    }
+                }
+                Button {
+                    text: "Delete Theme…";
+                    clicked => { root.dialog = EditorDialog.delete; }
                 }
             }
 
@@ -351,48 +415,98 @@ export component EditorWindow inherits Window {
         }
 
         // Closing with unsaved edits.
-        if root.prompt: Rectangle {
-            background: #00000066;
-            TouchArea { }
-            Rectangle {
-                width: min(parent.width - 32px, 420px);
-                height: 148px;
-                border-radius: 8px;
-                background: Palette.alternate-background;
-                border-width: 1px;
-                border-color: Look.card-border;
-                accessible-role: groupbox;
-                accessible-label: "Unsaved changes";
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 16px;
-                    Text {
-                        text: "Save your changes to \"" + root.theme-label + "\" before closing?";
-                        wrap: word-wrap;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: "Without saving, they are lost.";
-                        color: Look.secondary;
-                        font-size: Look.caption;
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-                        Button {
-                            text: "Keep editing";
-                            clicked => { root.prompt = false; keys.focus(); }
-                        }
-                        Button {
-                            text: "Discard";
-                            clicked => { root.prompt-discard(); }
-                        }
-                        Button {
-                            text: "Save";
-                            primary: true;
-                            clicked => { root.prompt-save(); }
-                        }
-                    }
+        if root.dialog == EditorDialog.unsaved: Modal {
+            name: "Unsaved changes";
+            Text {
+                text: "Save your changes to \"" + root.theme-label + "\" before closing?";
+                wrap: word-wrap;
+                font-weight: 600;
+            }
+            Text {
+                text: "Without saving, they are lost.";
+                color: Look.secondary;
+                font-size: Look.caption;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Keep editing";
+                    clicked => { root.dialog = EditorDialog.none; }
+                }
+                Button {
+                    text: "Discard";
+                    clicked => { root.prompt-discard(); }
+                }
+                Button {
+                    text: "Save";
+                    primary: true;
+                    clicked => { root.prompt-save(); }
+                }
+            }
+        }
+
+        if root.dialog == EditorDialog.rename: Modal {
+            name: "Rename dialog";
+            Text {
+                text: "Rename \"" + root.theme-label + "\"";
+                wrap: word-wrap;
+                font-weight: 600;
+            }
+            LineEdit {
+                accessible-label: "Theme name";
+                text <=> root.rename-text;
+                init => {
+                    self.focus();
+                    self.select-all();
+                }
+                accepted => { root.rename(root.rename-text); }
+            }
+            if root.rename-problem != "": Text {
+                text: root.rename-problem;
+                color: Look.critical;
+                font-size: Look.caption;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Cancel";
+                    clicked => { root.dialog = EditorDialog.none; }
+                }
+                Button {
+                    text: "Rename";
+                    primary: true;
+                    clicked => { root.rename(root.rename-text); }
+                }
+            }
+        }
+
+        if root.dialog == EditorDialog.delete: Modal {
+            name: "Delete dialog";
+            Text {
+                text: "Delete \"" + root.file-label + "\"?";
+                wrap: word-wrap;
+                font-weight: 600;
+            }
+            Text {
+                text: root.dirty ? "The file goes to the Recycle Bin, and unsaved changes are lost." : "The file goes to the Recycle Bin.";
+                color: Look.secondary;
+                font-size: Look.caption;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    text: "Cancel";
+                    clicked => { root.dialog = EditorDialog.none; }
+                }
+                Button {
+                    text: "Delete";
+                    primary: true;
+                    clicked => { root.delete-theme(); }
                 }
             }
         }
