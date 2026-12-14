@@ -445,7 +445,8 @@ fn the_theme_editor_opens_moves_saves_and_closes() {
     if let Err(why) = dragged {
         return skip(&format!("the mouse cannot be driven here: {why}"));
     }
-    ui(&["key", EDITOR_WINDOW, "Ctrl+S"]).unwrap();
+    // Undo the drag and redo it; a lost redo would save the nudged position.
+    ui(&["key", EDITOR_WINDOW, "Ctrl+Z Ctrl+Shift+Z Ctrl+S"]).unwrap();
 
     let copy = wait_for_copy(&app);
     let (x, y) = item_at(&copy, "st02");

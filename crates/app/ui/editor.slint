@@ -105,12 +105,14 @@ export component EditorWindow inherits Window {
         init => { self.focus(); }
         key-pressed(event) => {
             if event.modifiers.control {
-                if event.text == "z" || event.text == "\u{1a}" {
+                // Upper case with Shift or Caps Lock.
+                let letter = event.text.to-lowercase();
+                if letter == "z" || letter == "\u{1a}" {
                     if event.modifiers.shift { root.redo(); } else { root.undo(); }
                     return accept;
                 }
-                if event.text == "y" || event.text == "\u{19}" { root.redo(); return accept; }
-                if event.text == "s" || event.text == "\u{13}" { root.save(); return accept; }
+                if letter == "y" || letter == "\u{19}" { root.redo(); return accept; }
+                if letter == "s" || letter == "\u{13}" { root.save(); return accept; }
                 return reject;
             }
             if root.prompt { return reject; }
