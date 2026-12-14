@@ -44,7 +44,7 @@ pub use frame_cache::{
     default_cache_root, find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore,
     FrameCacheWriter, DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
-pub use panel::to_panel;
+pub use panel::{mask_unseen, to_panel};
 pub use player::preview::{PreviewHost, PreviewPhase, PreviewStatus, PREVIEW_EVERY};
 pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, decide_preview, program_key, Debounce, Decision, PcState};

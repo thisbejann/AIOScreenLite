@@ -495,6 +495,7 @@ impl App {
         }
         if result.is_ok() {
             self.engine.send(Command::SettingsSaved);
+            self.editor_settings_saved();
         }
     }
 

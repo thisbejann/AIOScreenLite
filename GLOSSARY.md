@@ -44,7 +44,7 @@ The tray app's window for changing a **Theme**: moving, scaling, adding and dele
 _Avoid_: designer, builder
 
 **Canvas**:
-The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window, with selection boxes drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size.
+The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window, with selection boxes drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size. What the panel does not show of it is black.
 
 **Edited Copy**:
 The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" and marked as ours. Later edits save into it; the original is never written.

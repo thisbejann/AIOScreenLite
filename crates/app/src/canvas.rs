@@ -11,10 +11,10 @@
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use aioscreen_lcd::DeviceInfo;
+use aioscreen_lcd::{DeviceInfo, Screen};
 use aioscreen_player::{
-    encode_jpeg, load_backdrop, load_scene, Backdrop, Clock, FontBook, Preparing, Renderer, Scene,
-    SharedReadings, SystemClock, VideoOptions,
+    encode_jpeg, load_backdrop, load_scene, mask_unseen, Backdrop, Clock, FontBook, Preparing,
+    Renderer, Scene, SharedReadings, SystemClock, VideoOptions,
 };
 use aioscreen_theme::{Background, Library, Theme, WidgetKind};
 use image::RgbImage;
@@ -33,6 +33,9 @@ pub struct Frame {
 pub struct CanvasEnv {
     pub library: Library,
     pub device: DeviceInfo,
+    /// The margin the LCD hides ([`Settings::screen`](aioscreen_player::Settings::screen)):
+    /// the canvas blacks out what the panel does not show.
+    pub screen: Option<Screen>,
     pub video: VideoOptions,
     /// The readings the LCD shows: the player's, shared (see
     /// [`Engine::readings`](crate::engine::Engine::readings)).
@@ -41,6 +44,7 @@ pub struct CanvasEnv {
 
 enum Job {
     Draw(Box<Theme>),
+    Screen(Option<Screen>),
     /// A JPEG of the document, for the Theme picker's card.
     Picture(Box<Theme>, Sender<Result<Vec<u8>, String>>),
 }
@@ -69,6 +73,11 @@ impl Canvas {
     /// Asks for a frame of `theme`; a newer ask replaces one not drawn yet.
     pub fn draw(&self, theme: Theme) {
         let _ = self.tx.send(Job::Draw(Box::new(theme)));
+    }
+
+    /// The "hide camera hole" setting changed.
+    pub fn set_screen(&self, screen: Option<Screen>) {
+        let _ = self.tx.send(Job::Screen(screen));
     }
 
     /// The JPEG of `theme` the Theme picker shows, drawn now.
@@ -133,12 +142,14 @@ impl Worker {
                     while let Ok(job) = rx.try_recv() {
                         match job {
                             Job::Draw(theme) => wanted = Some(*theme),
+                            Job::Screen(screen) => self.env.screen = screen,
                             Job::Picture(theme, reply) => {
                                 let _ = reply.send(self.picture(&theme));
                             }
                         }
                     }
                 }
+                Ok(Job::Screen(screen)) => self.env.screen = screen,
                 Ok(Job::Picture(theme, reply)) => {
                     let _ = reply.send(self.picture(&theme));
                     continue;
@@ -147,7 +158,10 @@ impl Worker {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             let Some(theme) = &wanted else { continue };
-            let (image, boxes) = self.draw(theme);
+            let (mut image, boxes) = self.draw(theme);
+            if let Some(screen) = self.env.screen {
+                image = mask_unseen(image, &self.env.device, screen);
+            }
             on_frame(Frame {
                 pixels: SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
                     image.as_raw(),

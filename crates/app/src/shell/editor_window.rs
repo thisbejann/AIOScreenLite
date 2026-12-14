@@ -2,9 +2,10 @@
 //! and what it asks of the player. The edits themselves are in
 //! [`aioscreenlite::editor`].
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use aioscreen_lcd::DeviceInfo;
 use aioscreen_player::{PreviewPhase, ThemeWatch, VideoOptions, PREVIEW_EVERY};
 use aioscreenlite::canvas::{Canvas, CanvasEnv, Frame};
 use aioscreenlite::editor::{DiskChange, ItemBox, Session};
@@ -22,6 +23,12 @@ pub(super) struct Editor {
     ui: EditorWindow,
     session: Session,
     canvas: Canvas,
+    device: DeviceInfo,
+    /// The newest frame this editor's canvas drew and the window has not
+    /// shown yet. A slot, not a queue: a frame that arrives while the app is
+    /// busy is replaced by the next one. Its own, so a closed editor's last
+    /// frame cannot land in the next.
+    frames: Arc<Mutex<Option<Frame>>>,
     /// The Items' boxes in the newest frame the canvas drew.
     boxes: Vec<ItemBox>,
     /// What the last action did, shown in the toolbar until the next edit.
@@ -45,16 +52,6 @@ enum After {
     Quit,
     /// Another Theme's Edit button was pressed.
     Open(String),
-}
-
-/// The newest frame the canvas thread drew and the app has not shown yet.
-/// A slot, not a queue: a frame that arrives while the app is busy is
-/// replaced by the next one.
-static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
-
-fn on_frame(frame: Frame) {
-    *FRAME.lock().unwrap() = Some(frame);
-    let _ = slint::invoke_from_event_loop(|| run_in_app(App::show_frame));
 }
 
 fn box_rows(boxes: &[ItemBox], selected: Option<&str>) -> Vec<EditorBox> {
@@ -142,10 +139,11 @@ impl Editor {
 impl App {
     /// Shows the canvas thread's newest frame.
     fn show_frame(&mut self) {
-        let Some(frame) = FRAME.lock().unwrap().take() else {
+        let Some(editor) = &mut self.editor else {
             return;
         };
-        if let Some(editor) = &mut self.editor {
+        let frame = editor.frames.lock().unwrap().take();
+        if let Some(frame) = frame {
             editor.ui.set_canvas(slint::Image::from_rgb8(frame.pixels));
             editor.boxes = frame.boxes;
             editor.sync(&self.shown);
@@ -184,6 +182,17 @@ impl App {
                 .start(slint::TimerMode::SingleShot, wait, || {
                     run_in_app(App::editor_send_preview)
                 });
+        }
+    }
+
+    /// The settings changed: the canvas follows "hide camera hole", as the
+    /// LCD does.
+    pub(super) fn editor_settings_saved(&mut self) {
+        if let Some(editor) = &self.editor {
+            let settings = SettingsModel::load(&self.settings_path);
+            editor
+                .canvas
+                .set_screen(settings.settings().screen(&editor.device));
         }
     }
 
@@ -317,7 +326,8 @@ impl App {
         let env = CanvasEnv {
             library: self.library.clone(),
             readings: self.engine.readings(),
-            device,
+            screen: settings.settings().screen(&device),
+            device: device.clone(),
             video: VideoOptions {
                 ffmpeg: self.ffmpeg.clone(),
                 cache_root: self.cache_root.clone(),
@@ -325,7 +335,12 @@ impl App {
                 fps: settings.settings().fps,
             },
         };
-        let canvas = Canvas::start(env, on_frame);
+        let frames = Arc::new(Mutex::new(None));
+        let slot = frames.clone();
+        let canvas = Canvas::start(env, move |frame| {
+            *slot.lock().unwrap() = Some(frame);
+            let _ = slint::invoke_from_event_loop(|| run_in_app(App::show_frame));
+        });
         let ui = EditorWindow::new().map_err(|e| e.to_string())?;
         ui.set_scheme(self.scheme);
         let (width, height) = (session.theme().width, session.theme().height);
@@ -341,6 +356,8 @@ impl App {
             ui,
             session,
             canvas,
+            device,
+            frames,
             boxes: Vec::new(),
             note: String::new(),
             problem: String::new(),

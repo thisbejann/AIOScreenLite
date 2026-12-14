@@ -5,7 +5,7 @@
 
 mod common;
 
-use aioscreen_player::{to_panel, Settings};
+use aioscreen_player::{mask_unseen, to_panel, Settings};
 use common::*;
 use image::{Rgb, RgbImage};
 
@@ -119,4 +119,19 @@ fn the_setting_round_trips_through_the_settings_file() {
     assert_eq!(Settings::parse(&text).unwrap(), off);
     // Files saved before the setting existed keep the Vendor App's layout.
     assert!(Settings::parse("").unwrap().hide_camera_hole);
+}
+
+#[test]
+fn masking_a_canvas_hides_exactly_what_the_panel_does_not_show() {
+    let lcd = connected_lcd();
+    let info = lcd.info();
+    let settings = Settings::default();
+    let screen = settings.screen(info).expect("a panel with a camera hole");
+    let masked = mask_unseen(white_canvas(), info, screen);
+    assert_eq!(masked.dimensions(), info.canvas_size(), "nothing moves");
+    let lit = |image: &RgbImage| image.pixels().filter(|p| p.0[0] > 0).count();
+    // Every pixel left is one the panel shows, and none it shows is gone.
+    let shown = lit(&white_frame(&settings));
+    assert_eq!(lit(&masked), shown);
+    assert_eq!(lit(&frame(masked, &settings)), shown);
 }

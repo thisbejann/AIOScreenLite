@@ -255,6 +255,7 @@ fn the_canvas_is_the_players_render_of_the_document() {
         library: library.clone(),
         readings: readings.clone(),
         device: device.clone(),
+        screen: None,
         video: VideoOptions {
             ffmpeg: None,
             cache_root: dir.join("cache"),
