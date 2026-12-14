@@ -395,7 +395,8 @@ fn add(item: NewItem) {
 }
 
 pub(super) fn wire(ui: &EditorWindow) {
-    ui.on_add_reading(|| add(NewItem::Reading(SOURCES[0].1.into())));
+    // CPU load reads on every PC; a temperature may show "--".
+    ui.on_add_reading(|| add(NewItem::Reading("cpuLayout_utilization".into())));
     ui.on_add_text(|| add(NewItem::Text("Text".into())));
 
     let state = ui.global::<InspectorState>();
