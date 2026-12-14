@@ -620,9 +620,9 @@ fn the_theme_editor_inspector_restyles_an_item_and_adds_a_text() {
     press("Back");
     press("Add text");
     set("Text", "Hello");
-    if let Err(why) = ui(&["key", EDITOR_WINDOW, "Ctrl+S"]) {
-        return skip(&format!("keys cannot be sent here: {why}"));
-    }
+    // The button, not Ctrl+S: it needs no foreground, so the edits are
+    // checked even where keys cannot be sent.
+    press("Save");
 
     let copy = wait_for_copy(&app);
     let doc = aioscreen_theme::ThemeDocument::open(&copy).unwrap();
