@@ -24,12 +24,7 @@ pub fn to_panel(
     screen: Option<Screen>,
     brightness: u8,
 ) -> RgbImage {
-    let mut frame = match info.angle {
-        90 => imageops::rotate90(&canvas),
-        180 => imageops::rotate180(&canvas),
-        270 => imageops::rotate270(&canvas),
-        _ => canvas,
-    };
+    let mut frame = turn(canvas, info.angle);
     if let Some(screen) = screen {
         let margin = screen.margin_top.min(frame.height());
         round_top_corners(&mut frame, screen.corner_radius);
@@ -44,6 +39,30 @@ pub fn to_panel(
         }
     }
     frame
+}
+
+/// Blacks out, on a canvas, what the panel does not show of it through
+/// `screen`: the far strip the margin pushes off the panel and the rounded
+/// corners. Nothing moves, so the Theme's coordinates still hold.
+pub fn mask_unseen(canvas: RgbImage, info: &DeviceInfo, screen: Screen) -> RgbImage {
+    let mut frame = turn(canvas, info.angle);
+    round_top_corners(&mut frame, screen.corner_radius);
+    let (w, h) = frame.dimensions();
+    for y in h - screen.margin_top.min(h)..h {
+        for x in 0..w {
+            frame.put_pixel(x, y, image::Rgb([0, 0, 0]));
+        }
+    }
+    turn(frame, (360 - info.angle) % 360)
+}
+
+fn turn(image: RgbImage, angle: u32) -> RgbImage {
+    match angle {
+        90 => imageops::rotate90(&image),
+        180 => imageops::rotate180(&image),
+        270 => imageops::rotate270(&image),
+        _ => image,
+    }
 }
 
 /// Blacks out the top corners of `image` outside circles of `radius`.

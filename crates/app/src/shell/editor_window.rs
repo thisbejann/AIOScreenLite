@@ -1,0 +1,493 @@
+//! The Theme Editor's side of the tray app: its window, the canvas thread
+//! and what it asks of the player. The edits themselves are in
+//! [`aioscreenlite::editor`].
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use aioscreen_lcd::DeviceInfo;
+use aioscreen_player::{PreviewPhase, ThemeWatch, VideoOptions, PREVIEW_EVERY};
+use aioscreenlite::canvas::{Canvas, CanvasEnv, Frame};
+use aioscreenlite::editor::{DiskChange, ItemBox, Session};
+use aioscreenlite::engine::Status;
+use aioscreenlite::model::SettingsModel;
+use aioscreenlite::ui::{EditorBox, EditorLayer, EditorWindow};
+use slint::{CloseRequestResponse, ComponentHandle};
+use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+use super::{message, run_in_app, sync, with_app, App};
+
+/// The Theme Editor while its window is open: dropped with it, which ends
+/// the canvas thread and the folder watch.
+pub(super) struct Editor {
+    ui: EditorWindow,
+    session: Session,
+    canvas: Canvas,
+    device: DeviceInfo,
+    /// The newest frame this editor's canvas drew and the window has not
+    /// shown yet. A slot, not a queue: a frame that arrives while the app is
+    /// busy is replaced by the next one. Its own, so a closed editor's last
+    /// frame cannot land in the next.
+    frames: Arc<Mutex<Option<Frame>>>,
+    /// The Items' boxes in the newest frame the canvas drew.
+    boxes: Vec<ItemBox>,
+    /// What the last action did, shown in the toolbar until the next edit.
+    note: String,
+    problem: String,
+    /// What the answer to "Save your changes?" leads to.
+    after: After,
+    /// When the player was last sent the document, and the timer that sends
+    /// the newest one once the gap has passed.
+    sent: Option<Instant>,
+    send_later: slint::Timer,
+    /// Kept alive: a change in the Themes folder tells the editor to look at
+    /// its file.
+    _watch: Option<ThemeWatch>,
+}
+
+/// What closing the editor is for.
+#[derive(Clone)]
+enum After {
+    Close,
+    Quit,
+    /// Another Theme's Edit button was pressed.
+    Open(String),
+}
+
+fn box_rows(boxes: &[ItemBox], selected: Option<&str>) -> Vec<EditorBox> {
+    boxes
+        .iter()
+        .map(|b| EditorBox {
+            id: b.id.clone().into(),
+            label: b.label.clone().into(),
+            x: b.bounds.left as f32,
+            y: b.bounds.top as f32,
+            w: b.bounds.width as f32,
+            h: b.bounds.height as f32,
+            selected: selected == Some(b.id.as_str()),
+            placeholder: b.placeholder,
+        })
+        .collect()
+}
+
+impl Editor {
+    /// Puts the session's state into the window.
+    pub(super) fn sync(&self, status: &Status) {
+        let ui = &self.ui;
+        let session = &self.session;
+        let theme = session.theme();
+        ui.set_theme_label(theme.label.clone().into());
+        ui.set_dirty(session.dirty());
+        ui.set_can_undo(session.can_undo());
+        ui.set_can_redo(session.can_redo());
+        ui.set_disk_changed(session.conflict());
+        ui.set_problem(self.problem.clone().into());
+        ui.set_status(self.status_line(status).into());
+        let selected = session.selected();
+        let layers: Vec<EditorLayer> = session
+            .layers()
+            .into_iter()
+            .map(|l| EditorLayer {
+                selected: selected == Some(l.id.as_str()),
+                id: l.id.into(),
+                label: l.label.into(),
+                placeholder: l.placeholder,
+            })
+            .collect();
+        sync(ui.get_layers(), layers, |m| ui.set_layers(m));
+        sync(ui.get_boxes(), box_rows(&self.boxes, selected), |m| {
+            ui.set_boxes(m)
+        });
+    }
+
+    fn status_line(&self, status: &Status) -> String {
+        // What the last action did comes first: a save says what it left out.
+        if !self.note.is_empty() {
+            return self.note.clone();
+        }
+        if let Some(preview) = &status.preview {
+            if matches!(
+                preview.phase,
+                PreviewPhase::Building(_) | PreviewPhase::Failed(_)
+            ) {
+                return format!("LCD: {}", preview.describe());
+            }
+        }
+        if self.session.dirty() {
+            "Unsaved changes".into()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Brings the window back in front of the others.
+    fn raise(&self) {
+        self.ui.window().set_minimized(false);
+        let _ = self.ui.show();
+        let title: Vec<u16> = format!(
+            "AIOScreenLite Theme Editor · {}",
+            self.session.theme().label
+        )
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+        // SAFETY: the title is NUL-terminated; a null handle is ignored.
+        unsafe {
+            wm::SetForegroundWindow(wm::FindWindowW(std::ptr::null(), title.as_ptr()));
+        }
+    }
+}
+
+impl App {
+    /// Shows the canvas thread's newest frame.
+    fn show_frame(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let frame = editor.frames.lock().unwrap().take();
+        if let Some(frame) = frame {
+            editor.ui.set_canvas(slint::Image::from_rgb8(frame.pixels));
+            editor.boxes = frame.boxes;
+            editor.sync(&self.shown);
+        }
+    }
+
+    /// The document changed: the LCD and the canvas draw it, and the window
+    /// shows what is now selected, saved and undoable.
+    fn editor_changed(&mut self) {
+        self.editor_send_preview();
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.note.clear();
+        editor.problem.clear();
+        editor.canvas.draw(editor.session.theme().clone());
+        editor.sync(&self.shown);
+    }
+
+    /// Sends the player the document, at most every [`PREVIEW_EVERY`]: a
+    /// drag changes it far more often than the LCD redraws.
+    fn editor_send_preview(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let wait = editor.sent.map_or(Duration::ZERO, |at| {
+            PREVIEW_EVERY.saturating_sub(at.elapsed())
+        });
+        if wait.is_zero() {
+            editor.send_later.stop();
+            editor.sent = Some(Instant::now());
+            self.engine.preview(editor.session.theme().clone());
+        } else if !editor.send_later.running() {
+            editor
+                .send_later
+                .start(slint::TimerMode::SingleShot, wait, || {
+                    run_in_app(App::editor_send_preview)
+                });
+        }
+    }
+
+    /// The settings changed: the canvas follows "hide camera hole", as the
+    /// LCD does.
+    pub(super) fn editor_settings_saved(&mut self) {
+        if let Some(editor) = &self.editor {
+            let settings = SettingsModel::load(&self.settings_path);
+            editor
+                .canvas
+                .set_screen(settings.settings().screen(&editor.device));
+        }
+    }
+
+    /// Runs an edit on the open session; `f` says whether the document
+    /// changed.
+    fn editor_edit(&mut self, f: impl FnOnce(&mut Session, &[ItemBox]) -> bool) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if f(&mut editor.session, &editor.boxes) {
+            self.editor_changed();
+        } else {
+            editor.sync(&self.shown);
+        }
+    }
+
+    /// Cancel and Reload: the file as it is on disk replaces the document.
+    fn editor_reload(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let failed = editor.session.reload().err();
+        self.editor_changed();
+        if let (Some(why), Some(editor)) = (failed, &mut self.editor) {
+            editor.problem = format!("Cannot read the Theme again: {why}");
+            editor.sync(&self.shown);
+        }
+    }
+
+    /// Saves the document and the picture of it the Theme picker shows.
+    /// False when it did not save.
+    fn editor_save(&mut self) -> bool {
+        let Some(editor) = &mut self.editor else {
+            return false;
+        };
+        // Nothing to save: a Vendor Theme must not grow a copy nobody edited.
+        if !editor.session.dirty() {
+            return true;
+        }
+        let picture = editor.canvas.picture(editor.session.theme().clone());
+        let result = editor
+            .session
+            .save(self.library.root(), picture.as_deref().ok());
+        let saved = result.is_ok();
+        match result {
+            Ok(done) => {
+                editor.problem.clear();
+                editor.note = if done.copied {
+                    format!("Saved as \"{}\"", done.label)
+                } else {
+                    "Saved".into()
+                };
+                if let Err(why) = picture {
+                    editor.note += &format!("; the card picture was not updated: {why}");
+                }
+            }
+            Err(why) => editor.problem = format!("Not saved: {why}"),
+        }
+        editor.sync(&self.shown);
+        if saved {
+            // The copy's name and id are new; the LCD shows the same picture.
+            self.editor_send_preview();
+        }
+        saved
+    }
+
+    fn editor_disk_changed(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        match editor.session.disk_changed() {
+            DiskChange::None => {}
+            DiskChange::Reloaded => {
+                self.editor_changed();
+                if let Some(editor) = &mut self.editor {
+                    editor.note = "Reloaded: the file changed on disk".into();
+                    editor.sync(&self.shown);
+                }
+            }
+            DiskChange::Conflict => editor.sync(&self.shown),
+        }
+    }
+
+    /// Shows "Save your changes?" when there is something to lose; `after`
+    /// happens once it is answered. False when there is nothing to ask.
+    fn editor_asks(&mut self, after: After) -> bool {
+        let Some(editor) = &mut self.editor else {
+            return false;
+        };
+        if !editor.session.dirty() {
+            return false;
+        }
+        editor.after = after;
+        editor.raise();
+        editor.ui.set_prompt(true);
+        true
+    }
+
+    /// Ends the Edit Preview and drops the editor with its window.
+    fn close_editor(&mut self) {
+        if let Some(editor) = self.editor.take() {
+            let _ = editor.ui.hide();
+            self.engine.end_preview();
+        }
+    }
+
+    fn open_editor(&mut self, theme_id: Option<&str>) -> Result<(), String> {
+        if let Some(editor) = &self.editor {
+            match theme_id {
+                Some(id) if id != editor.session.theme().id => {
+                    if self.editor_asks(After::Open(id.to_owned())) {
+                        return Ok(());
+                    }
+                    self.close_editor();
+                }
+                _ => {
+                    editor.raise();
+                    return Ok(());
+                }
+            }
+        }
+        let status = self.engine.status();
+        let device = status
+            .device
+            .clone()
+            .ok_or("The LCD has not answered yet; try again in a moment.")?;
+        let id = theme_id.unwrap_or(&status.theme_id);
+        let path = self.library.theme_file(id).map_err(|e| e.to_string())?;
+        let session = Session::open(&path).map_err(|e| e.to_string())?;
+        let settings = SettingsModel::load(&self.settings_path);
+        let env = CanvasEnv {
+            library: self.library.clone(),
+            readings: self.engine.readings(),
+            screen: settings.settings().screen(&device),
+            device: device.clone(),
+            video: VideoOptions {
+                ffmpeg: self.ffmpeg.clone(),
+                cache_root: self.cache_root.clone(),
+                cache_limit_bytes: settings.settings().cache_limit_bytes(),
+                fps: settings.settings().fps,
+            },
+        };
+        let frames = Arc::new(Mutex::new(None));
+        let slot = frames.clone();
+        let canvas = Canvas::start(env, move |frame| {
+            *slot.lock().unwrap() = Some(frame);
+            let _ = slint::invoke_from_event_loop(|| run_in_app(App::show_frame));
+        });
+        let ui = EditorWindow::new().map_err(|e| e.to_string())?;
+        ui.set_scheme(self.scheme);
+        let (width, height) = (session.theme().width, session.theme().height);
+        ui.set_canvas_w(width as f32);
+        ui.set_canvas_h(height as f32);
+        wire(&ui);
+        let watch = ThemeWatch::start(&self.library, || {
+            let _ = slint::invoke_from_event_loop(|| run_in_app(App::editor_disk_changed));
+        })
+        .ok();
+        ui.show().map_err(|e| e.to_string())?;
+        self.editor = Some(Editor {
+            ui,
+            session,
+            canvas,
+            device,
+            frames,
+            boxes: Vec::new(),
+            note: String::new(),
+            problem: String::new(),
+            after: After::Close,
+            sent: None,
+            send_later: slint::Timer::default(),
+            _watch: watch,
+        });
+        self.editor_changed();
+        Ok(())
+    }
+}
+
+/// Opens the editor on a Theme, or on the one the LCD is playing.
+pub(super) fn open(theme_id: Option<String>) {
+    let opened = with_app(|app| app.open_editor(theme_id.as_deref()));
+    if let Some(Err(why)) = opened {
+        message(&format!("The Theme Editor would not open: {why}"), false);
+    }
+}
+
+/// Quit, from the tray: unsaved edits are asked about first.
+pub(super) fn quit() {
+    if with_app(|app| app.editor_asks(After::Quit)) != Some(true) {
+        let _ = slint::quit_event_loop();
+    }
+}
+
+/// Closes the editor once the callback that asked has returned: its window
+/// is freed while it is closed.
+fn close_later() {
+    let _ = slint::invoke_from_event_loop(|| {
+        with_app(App::close_editor);
+    });
+}
+
+/// "Save your changes?" was answered with Save (and it saved) or Discard.
+fn answered() {
+    let _ = slint::invoke_from_event_loop(|| {
+        let after = with_app(|app| app.editor.as_ref().map(|e| e.after.clone())).flatten();
+        match after {
+            Some(After::Close) => {
+                with_app(App::close_editor);
+            }
+            Some(After::Quit) => {
+                let _ = slint::quit_event_loop();
+            }
+            Some(After::Open(id)) => {
+                with_app(App::close_editor);
+                open(Some(id));
+            }
+            None => {}
+        }
+    });
+}
+
+fn wire(ui: &EditorWindow) {
+    ui.on_save(|| {
+        with_app(App::editor_save);
+    });
+    ui.on_cancel(|| {
+        with_app(App::editor_reload);
+    });
+    ui.on_reload(|| {
+        with_app(App::editor_reload);
+    });
+    ui.on_undo(|| {
+        with_app(|app| app.editor_edit(|s, _| s.undo()));
+    });
+    ui.on_redo(|| {
+        with_app(|app| app.editor_edit(|s, _| s.redo()));
+    });
+    ui.on_select_layer(|id| {
+        with_app(|app| {
+            app.editor_edit(|s, _| {
+                s.select(Some(id.to_string()));
+                false
+            })
+        });
+    });
+    ui.on_canvas_press(|x, y| {
+        with_app(|app| {
+            app.editor_edit(|s, boxes| {
+                s.press(boxes, f64::from(x), f64::from(y));
+                false
+            })
+        });
+    });
+    ui.on_canvas_drag(|x, y| {
+        with_app(|app| app.editor_edit(|s, _| s.drag_to(f64::from(x), f64::from(y))));
+    });
+    ui.on_canvas_release(|| {
+        with_app(|app| {
+            app.editor_edit(|s, _| {
+                s.release();
+                false
+            })
+        });
+    });
+    ui.on_nudge(|dx, dy| {
+        with_app(|app| app.editor_edit(|s, _| s.nudge(dx, dy)));
+    });
+    ui.on_keep_mine(|| {
+        with_app(|app| {
+            app.editor_edit(|s, _| {
+                s.keep_mine();
+                false
+            })
+        });
+    });
+    ui.on_prompt_save(|| {
+        if with_app(App::editor_save) == Some(true) {
+            answered();
+        } else {
+            with_app(|app| {
+                if let Some(editor) = &app.editor {
+                    editor.ui.set_prompt(false);
+                }
+            });
+        }
+    });
+    ui.on_prompt_discard(answered);
+    ui.window().on_close_requested(|| {
+        // Busy counts as "ask": closing must never lose edits.
+        if with_app(|app| app.editor_asks(After::Close)).unwrap_or(true) {
+            return CloseRequestResponse::KeepWindowShown;
+        }
+        close_later();
+        CloseRequestResponse::HideWindow
+    });
+}

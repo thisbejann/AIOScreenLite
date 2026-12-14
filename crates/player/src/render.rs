@@ -83,6 +83,34 @@ fn unit_of(source: &str) -> &'static str {
     }
 }
 
+/// A rectangle on the Theme's canvas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Where a bar sits on the Theme's canvas: like text, the box is scaled
+/// about its centre.
+fn bar_box(w: &Widget, bar: &Bar) -> Bounds {
+    let (width, height) = (bar.width * w.scale, bar.height * w.scale_y);
+    Bounds {
+        left: w.x + bar.width / 2.0 - width / 2.0,
+        top: w.y + bar.height / 2.0 - height / 2.0,
+        width,
+        height,
+    }
+}
+
+struct TextPlace {
+    size: f32,
+    origin: (f64, f64),
+    width: f32,
+    height: f32,
+}
+
 struct Drawn {
     widget: Widget,
     font: Option<FontArc>,
@@ -154,23 +182,8 @@ impl Renderer {
                 _ => continue,
             };
             let Some(font) = &drawn.font else { continue };
-            let (x, y) = (w.x * self.ratio, w.y * self.ratio);
-            let base = (w.font_size * self.ratio) as f32;
-            // The Vendor App scales the whole element about its centre, so a
-            // scaled widget grows around the middle of its unscaled box.
-            let (width, height) = text_box(font, base, text);
-            let left = match w.align {
-                Align::Left => x as f32,
-                Align::Center => x as f32 - width / 2.0,
-                Align::Right => x as f32 - width,
-            };
-            let scale = w.scale as f32;
-            let (cx, cy) = (left + width / 2.0, y as f32 + height / 2.0);
-            let size = base * scale;
-            let origin = (
-                f64::from(cx - width * scale / 2.0),
-                f64::from(cy - height * scale / 2.0),
-            );
+            let place = self.place_text(w, font, text);
+            let (size, origin) = (place.size, place.origin);
             if let Some(shadow) = w.shadow {
                 let (dx, dy) = (shadow.offset_x * self.ratio, shadow.offset_y * self.ratio);
                 draw_text(
@@ -187,6 +200,66 @@ impl Renderer {
         frame
     }
 
+    /// Where a text widget's line box lands on the frame, and its size.
+    fn place_text(&self, w: &Widget, font: &FontArc, text: &str) -> TextPlace {
+        let (x, y) = (w.x * self.ratio, w.y * self.ratio);
+        let base = (w.font_size * self.ratio) as f32;
+        // The Vendor App scales the whole element about its centre, so a
+        // scaled widget grows around the middle of its unscaled box.
+        let (width, height) = text_box(font, base, text);
+        let left = match w.align {
+            Align::Left => x as f32,
+            Align::Center => x as f32 - width / 2.0,
+            Align::Right => x as f32 - width,
+        };
+        let scale = w.scale as f32;
+        let (cx, cy) = (left + width / 2.0, y as f32 + height / 2.0);
+        let origin = (
+            f64::from(cx - width * scale / 2.0),
+            f64::from(cy - height * scale / 2.0),
+        );
+        TextPlace {
+            size: base * scale,
+            origin,
+            width: width * scale,
+            height: height * scale,
+        }
+    }
+
+    /// The box each drawn widget covers, in the Theme's own coordinates,
+    /// in drawing order (the order of [`Renderer::widgets`]).
+    pub fn bounds(&self, samples: &[Sample]) -> Vec<Bounds> {
+        self.drawn
+            .iter()
+            .zip(samples)
+            .map(|(drawn, sample)| {
+                let w = &drawn.widget;
+                let (left, top, width, height) = match (&w.kind, sample, &drawn.font) {
+                    (WidgetKind::Progress(bar), _, _) => {
+                        let b = bar_box(w, bar);
+                        (b.left, b.top, b.width, b.height)
+                    }
+                    (_, Sample::Text(text), Some(font)) => {
+                        let p = self.place_text(w, font, text);
+                        (
+                            p.origin.0 / self.ratio,
+                            p.origin.1 / self.ratio,
+                            f64::from(p.width) / self.ratio,
+                            f64::from(p.height) / self.ratio,
+                        )
+                    }
+                    _ => (w.x, w.y, 0.0, 0.0),
+                };
+                Bounds {
+                    left,
+                    top,
+                    width,
+                    height,
+                }
+            })
+            .collect()
+    }
+
     /// How many frame pixels wide a bar's fill is when full: the box less
     /// its border on both sides.
     fn fill_width(&self, w: &Widget, bar: &Bar) -> f64 {
@@ -200,9 +273,9 @@ impl Renderer {
     fn draw_bar(&self, frame: &mut RgbImage, w: &Widget, bar: &Bar, share: f64) {
         let k = self.ratio * w.scale;
         let ky = self.ratio * w.scale_y;
-        let (width, height) = (bar.width * k, bar.height * ky);
-        let left = (w.x + bar.width / 2.0) * self.ratio - width / 2.0;
-        let top = (w.y + bar.height / 2.0) * self.ratio - height / 2.0;
+        let b = bar_box(w, bar);
+        let (left, top) = (b.left * self.ratio, b.top * self.ratio);
+        let (width, height) = (b.width * self.ratio, b.height * self.ratio);
         // A non-uniform scale makes CSS corners elliptical; the smaller
         // axis keeps them inside the box.
         let radius = bar.radius * k.min(ky);

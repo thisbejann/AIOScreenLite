@@ -19,6 +19,7 @@ aioscreen-lcd = { path = "../lcd" }
 aioscreen-player = { path = "../player" }
 aioscreen-theme = { path = "../theme" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-systemfonts", "accessibility"] }
 tray-icon = "0.28"
 rfd = { version = "0.18", default-features = false }

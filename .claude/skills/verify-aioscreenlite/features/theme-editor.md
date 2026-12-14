@@ -1,0 +1,46 @@
+# Theme Editor
+
+The Edit button on a Theme card in the settings window opens the Theme Editor: layer list, canvas drawn by the player's own renderer with selection boxes on top, and an empty inspector. Items are selected by click or by layer, moved by drag or arrow keys, undone, and saved (an Edited Copy on the first save, with a new card picture). While it is open the LCD plays the unsaved document (Edit Preview); closing returns the chosen Theme.
+
+## Sub-features
+
+- `editor-open` Edit shows only on 2400x1080 Themes; the window is titled `AIOScreenLite Theme Editor · <label>`.
+- `editor-canvas` the canvas is the Frame Tap frame for the same document (same Background, fonts, readings).
+- `editor-move` click or layer selects; drag, arrow keys (1 px, Shift 10 px), Ctrl+Z / Ctrl+Y.
+- `editor-save` Save (Ctrl+S) makes or updates the Edited Copy and `media/image/<id>.jpg`; the gallery card shows it.
+- `editor-cancel-close` Cancel reverts to the last save; closing with unsaved edits asks (Save / Discard / Keep editing), and so do tray Quit and Edit on another card.
+- `editor-disk` a change on disk reloads a clean editor, or shows "Changed on disk" with Reload / Keep mine; our own saves do not.
+- `editor-preview` Diag says `preview=showing "<label>"` while it is open and `preview=off` after.
+- `editor-memory` the window adds no measurable memory after it closes.
+
+## How to get to it (user POV)
+
+Left-click the tray icon, open the Theme page, press **Edit** on a card.
+
+## Driving it
+
+Start the app on a scratch copy of the library (the editor writes Edited Copies):
+
+```powershell
+$app = 'target\release\aioscreenlite.exe'
+& $app --dry-run --test-ui --diag-pipe aioscreenlite-verify --tap $env:TEMP\aioscreenlite-verify\tap --library <scratch library> --settings <settings.toml> --cache <cache> --open-settings
+```
+
+All by name, never by coordinates:
+
+- Open: `ui.ps1 invoke "AIOScreenLite settings" "Edit <Theme label>"`; the window is `"AIOScreenLite Theme Editor"`.
+- Select: `ui.ps1 invoke "AIOScreenLite Theme Editor" "cpuLayout_temperature (st02)"` (layers are named `<source or text> (<short id>)`; a row scrolled out of view is not in the tree).
+- Move: `ui.ps1 key "AIOScreenLite Theme Editor" "Right Right Shift+Down"`, `ui.ps1 key ... "Ctrl+Z"`, or with the mouse `ui.ps1 drag "AIOScreenLite Theme Editor" Canvas <x1> <y1> <x2> <y2>` (fractions of the canvas, 0 to 1, so they are Theme pixels over 2400 and 1080).
+- Save, close: `ui.ps1 key ... "Ctrl+S"`, `ui.ps1 close "AIOScreenLite Theme Editor"`; the prompt's buttons are `Save`, `Discard` and `Keep editing`; the bar's are `Reload` and `Keep mine`.
+- Outside change: `aioscreen theme move <theme> <item> <x> <y> --library <scratch>` (on the Edited Copy).
+- Proof: `aioscreen diag --pipe aioscreenlite-verify` (`preview=`), the Theme files, the Frame Tap for the LCD, `capture.py window "AIOScreenLite Theme Editor" w.png` and `window-gif` for the desktop.
+- RAM: `perf.ps1 -EditorWindow -Library <scratch>`.
+
+`cargo test -p aioscreenlite --test e2e` repeats open, move (keys and mouse), save, close, the close prompt and the disk-change bar.
+
+## Gotchas
+
+- Keys go to the foreground window: `ui.ps1 key` refuses unless the editor is in front. Arrow keys are sent as extended keys; without that Windows drops a held Shift.
+- The editor writes: never point it at the Vendor App's real folder for a check. `--library` takes the scratch copy.
+- The first save of a Vendor Theme adds a card named `<label> (edited)`; the picker shows it within a second.
+- With the real LCD, the Vendor App must be closed (it holds COM4); `--dry-run` never touches it.

@@ -20,6 +20,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use crate::Args;
 
+mod editor_window;
+
+use editor_window::Editor;
+
 /// The title of the hidden window `ui.ps1` posts to (with `--test-ui`).
 const TEST_HOOK_TITLE: &str = "AIOScreenLite test hook";
 /// Opens the tray menu, as a right-click on the icon does.
@@ -27,6 +31,8 @@ const WM_SHOW_TRAY_MENU: u32 = wm::WM_APP + 1;
 /// Opens the settings window, as a left-click on the icon does (for
 /// measuring it without UI Automation loaded into the app).
 const WM_OPEN_SETTINGS: u32 = wm::WM_APP + 2;
+/// Opens the Theme Editor on the Theme the LCD is playing (for measuring it).
+const WM_OPEN_EDITOR: u32 = wm::WM_APP + 3;
 
 struct App {
     engine: Engine,
@@ -36,6 +42,10 @@ struct App {
     scheme: i32,
     shown: Status,
     window: Option<Window>,
+    library: Library,
+    cache_root: PathBuf,
+    ffmpeg: Option<PathBuf>,
+    editor: Option<Editor>,
 }
 
 struct TrayMenu {
@@ -65,10 +75,18 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 /// changes, so a refresh that finds the app busy (a callback further up the
 /// stack holds it) tries again shortly instead of being lost.
 fn refresh_tray() {
+    run_in_app(App::refresh);
+}
+
+/// Runs `job` on the app now, or shortly if a callback further up the
+/// stack holds it; not at all once the app is gone.
+fn run_in_app(job: fn(&mut App)) {
     let busy = APP.with(|app| app.try_borrow().map_or(true, |app| app.is_some()))
-        && with_app(App::refresh).is_none();
+        && with_app(job).is_none();
     if busy {
-        slint::Timer::single_shot(std::time::Duration::from_millis(50), refresh_tray);
+        slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+            run_in_app(job)
+        });
     }
 }
 
@@ -120,6 +138,8 @@ pub fn run(args: Args) -> Result<(), String> {
     };
     set_menu_scheme(args.scheme);
 
+    let (editor_library, editor_cache, editor_ffmpeg) =
+        (library.clone(), cache_root.clone(), args.ffmpeg.clone());
     let options = Options {
         library,
         settings_path: settings_path.clone(),
@@ -168,6 +188,10 @@ pub fn run(args: Args) -> Result<(), String> {
             scheme: args.scheme,
             shown: Status::default(),
             window: None,
+            library: editor_library,
+            cache_root: editor_cache,
+            ffmpeg: editor_ffmpeg,
+            editor: None,
         })
     });
     with_app(App::refresh);
@@ -181,6 +205,7 @@ pub fn run(args: Args) -> Result<(), String> {
     let app = APP.with(|app| app.borrow_mut().take());
     if let Some(app) = app {
         drop(app.window);
+        drop(app.editor);
         app.engine.quit();
     }
     Ok(())
@@ -450,6 +475,9 @@ impl App {
             }
         }
         self.shown = status;
+        if let Some(editor) = &self.editor {
+            editor.sync(&self.shown);
+        }
     }
 
     fn saved(&mut self, result: Result<(), String>) {
@@ -467,6 +495,7 @@ impl App {
         }
         if result.is_ok() {
             self.engine.send(Command::SettingsSaved);
+            self.editor_settings_saved();
         }
     }
 
@@ -490,9 +519,7 @@ fn on_menu(id: &str) {
             });
         }
         "settings" => open_settings(),
-        "quit" => {
-            let _ = slint::quit_event_loop();
-        }
+        "quit" => editor_window::quit(),
         _ => {
             if let Some(theme) = id.strip_prefix("theme:") {
                 let theme = theme.to_owned();
@@ -518,6 +545,7 @@ fn theme_cards(themes: &[ThemeEntry]) -> ModelRc<ThemeCard> {
                 has_preview: preview.is_some(),
                 preview: preview.unwrap_or_default(),
                 video: t.video,
+                editable: t.editable,
                 cjk: t.label.chars().any(|c| {
                     ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{F900}'..='\u{FAFF}').contains(&c)
                 }),
@@ -665,6 +693,11 @@ fn open_settings() {
 }
 
 fn wire(ui: &SettingsWindow) {
+    ui.on_edit_theme(|id| {
+        // After the callback returns: the editor opens its own window.
+        let id = id.to_string();
+        let _ = slint::invoke_from_event_loop(move || editor_window::open(Some(id)));
+    });
     ui.on_choose_theme(|id| {
         edit_window(|w| {
             w.ui.set_theme_id(id.clone());
@@ -784,6 +817,10 @@ fn test_hook() -> Result<(), String> {
         }
         if msg == WM_OPEN_SETTINGS {
             let _ = slint::invoke_from_event_loop(open_settings);
+            return 0;
+        }
+        if msg == WM_OPEN_EDITOR {
+            let _ = slint::invoke_from_event_loop(|| editor_window::open(None));
             return 0;
         }
         // SAFETY: the default handling for every other message.

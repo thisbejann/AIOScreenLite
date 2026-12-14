@@ -18,6 +18,7 @@ mod pawnio;
 mod system;
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 pub use cpu_temp::{tctl_celsius, CpuTemperature, SmnPort, THM_TCON_CUR_TMP};
 pub use gpu::{GpuMetrics, GpuSample, GpuSensors};
@@ -52,10 +53,39 @@ pub trait Reader {
     fn sample(&mut self, out: &mut Readings);
 }
 
+/// The newest sample of a [`LiveSensors`], shared with whoever else draws
+/// readings: the Theme Editor's canvas shows what the LCD shows without a
+/// second set of readers (the GPU's cannot be opened twice).
+#[derive(Clone, Default)]
+pub struct SharedReadings(Arc<Mutex<Readings>>);
+
+impl SharedReadings {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Replaces the shared sample.
+    pub fn publish(&self, values: &Readings) {
+        self.0.lock().unwrap().clone_from(values);
+    }
+
+    /// Sets one reading (for tests).
+    pub fn set(&self, source: &'static str, value: f64) {
+        self.0.lock().unwrap().insert(source, value);
+    }
+}
+
+impl SensorSource for SharedReadings {
+    fn read(&mut self, source: &str) -> Option<f64> {
+        self.0.lock().unwrap().get(source).copied()
+    }
+}
+
 /// Real sensor readings, sampled once per [`refresh`](SensorSource::refresh).
 pub struct LiveSensors {
     readers: Vec<Box<dyn Reader>>,
     values: Readings,
+    shared: Option<SharedReadings>,
 }
 
 impl LiveSensors {
@@ -63,7 +93,14 @@ impl LiveSensors {
         Self {
             readers,
             values: Readings::new(),
+            shared: None,
         }
+    }
+
+    /// Publishes every sample to `shared` as well.
+    pub fn publishing_to(mut self, shared: SharedReadings) -> Self {
+        self.shared = Some(shared);
+        self
     }
 
     /// The readers this PC supports. A sensor that cannot start (no PawnIO,
@@ -95,6 +132,9 @@ impl SensorSource for LiveSensors {
         self.values.clear();
         for reader in &mut self.readers {
             reader.sample(&mut self.values);
+        }
+        if let Some(shared) = &self.shared {
+            shared.publish(&self.values);
         }
     }
 

@@ -6,7 +6,7 @@ The tray app (`aioscreenlite.exe`) needs a small window that feels like part of 
 
 - **Looks native without a web view.** The Fluent style matches Windows 11's controls (ComboBox, Slider, SpinBox, buttons) and switches with the system colour scheme. A web view (WebView2, Tauri) would bring back the Chromium process the project exists to remove (ADR 0001).
 - **Small and released when closed.** With the software renderer there is no GPU context, so no driver allocations stay behind after the window closes. The window adds a few MB while it is open and gives them back on close (measured by `perf.ps1 -SettingsWindow`, numbers in the README).
-- **Declarative layout with one type scale.** `crates/app/ui/settings.slint` holds the whole look in one file: spacing on a 4 px grid, one set of font sizes, grouped settings cards. That is the part most likely to change, and it changes without touching Rust.
+- **Declarative layout with one type scale.** `crates/app/ui/*.slint` hold the whole look (the shared type scale and palette in `look.slint`): spacing on a 4 px grid, one set of font sizes, grouped settings cards. That is the part most likely to change, and it changes without touching Rust.
 - **Accessible.** Slint exposes its widgets to UI Automation (AccessKit), which is how `ui.ps1` drives the window in verification and E2E tests.
 
 ## Considered

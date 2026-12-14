@@ -19,3 +19,4 @@ Each feature file starts with an H1 and one paragraph of user-visible behaviour,
 - [Triggers](./triggers.md): focused, maximized, fullscreen, audio and display-off states with real windows. Reacting arrives with #6.
 - [Tray and settings](./tray-and-settings.md): the tray app's menu and settings window, through `ui.ps1`; install script with `-WhatIf`.
 - [Edit Preview](./edit-preview.md): the LCD plays an unsaved Theme document while the Theme Editor is open; driven without the window through a preview file.
+- [Theme Editor](./theme-editor.md): the editor window from the Theme picker's Edit button: select, drag, nudge, undo, save, close, and the file changing under it; driven through `ui.ps1`.

@@ -22,6 +22,7 @@ use aioscreen_player::diag;
 
 const APP: &str = env!("CARGO_BIN_EXE_aioscreenlite");
 const SETTINGS_WINDOW: &str = "AIOScreenLite settings";
+const EDITOR_WINDOW: &str = "AIOScreenLite Theme Editor";
 
 /// One scenario at a time: the menu and the keys are shared.
 static DESKTOP: Mutex<()> = Mutex::new(());
@@ -61,6 +62,30 @@ fn ui(args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn fixture_library() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures/library")
+}
+
+/// Copies the fixture library, with the GIF Background of "WatchingUniverse"
+/// swapped for a JPEG so no ffmpeg is needed.
+fn copy_library(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_library(&entry.path(), &target);
+        } else if entry.path().extension().is_some_and(|e| e == "json") {
+            let text = std::fs::read_to_string(entry.path()).unwrap().replace(
+                "ht_3818ce9b1b9402e219e3fbeb7b5c562a.gif",
+                "ht_853f8598cc171e48a3b658696a67815d.jpg",
+            );
+            std::fs::write(target, text).unwrap();
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 struct App {
     child: Child,
     pipe: String,
@@ -74,10 +99,13 @@ impl App {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.toml"), settings).unwrap();
+        // The Theme Editor writes: each app gets its own copy of the library.
+        let library = dir.join("library");
+        copy_library(&fixture_library(), &library);
         let pipe = format!("aioscreenlite-e2e-{name}-{}", std::process::id());
         let child = Command::new(APP)
             .args(["--dry-run", "--test-ui", "--diag-pipe", &pipe, "--library"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures/library"))
+            .arg(&library)
             .arg("--settings")
             .arg(dir.join("settings.toml"))
             .arg("--cache")
@@ -301,5 +329,272 @@ fn quit_from_the_tray_ends_the_app() {
         }
         assert!(Instant::now() < deadline, "the app is still running");
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+const UNIVERSE: &str = "1796860656000_SIGI";
+
+/// An app playing "WatchingUniverse" with the settings window open.
+fn editor_app(name: &str) -> App {
+    App::start(
+        name,
+        &format!("theme = \"{UNIVERSE}\"\n{QUIET}"),
+        &["--open-settings"],
+    )
+}
+
+/// Opens the Theme Editor from the Theme picker's Edit button.
+fn open_editor(app: &App) -> Result<(), String> {
+    app.window(SETTINGS_WINDOW)?;
+    ui(&["invoke", SETTINGS_WINDOW, "Edit WatchingUniverse"])?;
+    app.window(EDITOR_WINDOW)
+}
+
+fn window_gone(title: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ui(&["windows"]).unwrap().contains(title) {
+        assert!(Instant::now() < deadline, "{title} is still open");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The text and buttons of a window, to look for a label.
+fn names(title: &str) -> String {
+    ui(&["dump", title]).unwrap_or_default()
+}
+
+/// Waits a few seconds for `text` to show in the window; false if it never does.
+fn shows(title: &str, text: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if names(title).contains(text) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+/// The Edited Copy of "WatchingUniverse", once the editor has written it.
+fn edited_copy(app: &App) -> Option<PathBuf> {
+    std::fs::read_dir(app.dir.join("library/themes"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.to_string_lossy().contains("(edited)"))
+}
+
+fn wait_for_copy(app: &App) -> PathBuf {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(path) = edited_copy(app) {
+            return path;
+        }
+        assert!(Instant::now() < deadline, "the editor saved no Edited Copy");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// An Item's position in a Theme file.
+fn item_at(path: &Path, id: &str) -> (f64, f64) {
+    let theme = aioscreen_theme::ThemeDocument::open(path).unwrap();
+    let w = theme
+        .theme()
+        .widgets
+        .iter()
+        .find(|w| w.id.ends_with(id))
+        .unwrap();
+    (w.x, w.y)
+}
+
+const TEMPERATURE: &str = "cpuLayout_temperature (st02)";
+
+#[test]
+fn the_theme_editor_opens_moves_saves_and_closes() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let app = editor_app("editor");
+    if let Err(why) = open_editor(&app) {
+        return skip(&format!("the Theme Editor cannot be opened here: {why}"));
+    }
+    let original = std::fs::read(
+        app.dir
+            .join("library/themes/46_2400_1080_WatchingUniverse.json"),
+    )
+    .unwrap();
+
+    // The LCD plays the document being edited, whatever the Triggers say.
+    app.wait_for("the Edit Preview", |r| {
+        r.get("preview").is_some_and(|p| p.starts_with("showing"))
+    });
+
+    // Select a layer, nudge it with the keys: 1 px, Shift 10 px.
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    if let Err(why) = ui(&["key", EDITOR_WINDOW, "Right Right Right Shift+Down"]) {
+        return skip(&format!("keys cannot be sent here: {why}"));
+    }
+    // Drag it on the canvas with the mouse, up and to the right.
+    let dragged = ui(&[
+        "drag",
+        EDITOR_WINDOW,
+        "Canvas",
+        "0.0458",
+        "0.8333",
+        "0.0958",
+        "0.7333",
+    ]);
+    if let Err(why) = dragged {
+        return skip(&format!("the mouse cannot be driven here: {why}"));
+    }
+    // Undo the drag and redo it; a lost redo would save the nudged position.
+    ui(&["key", EDITOR_WINDOW, "Ctrl+Z Ctrl+Shift+Z Ctrl+S"]).unwrap();
+
+    let copy = wait_for_copy(&app);
+    let (x, y) = item_at(&copy, "st02");
+    // 67 + 3 + 120 across, 852 + 10 - 108 up; the drag lands within a few
+    // pixels of where the pointer was released.
+    assert!((x - 190.0).abs() <= 6.0, "x = {x}");
+    assert!((y - 754.0).abs() <= 6.0, "y = {y}");
+    assert_eq!(
+        std::fs::read(
+            app.dir
+                .join("library/themes/46_2400_1080_WatchingUniverse.json")
+        )
+        .unwrap(),
+        original,
+        "the Vendor original is never written"
+    );
+    let theme = aioscreen_theme::ThemeDocument::open(&copy).unwrap();
+    let picture = theme.theme().preview.clone().unwrap();
+    assert!(app.dir.join("library").join(&picture).is_file());
+    // The picker lists the copy and its new picture.
+    ui(&["invoke", SETTINGS_WINDOW, "Edit WatchingUniverse (edited)"]).unwrap();
+
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    window_gone(EDITOR_WINDOW);
+    let r = app.wait_for("the Edit Preview to end", |r| {
+        r.get("preview").is_some_and(|p| p == "off")
+    });
+    assert_eq!(r["theme"], "WatchingUniverse", "the chosen Theme is back");
+}
+
+#[test]
+fn closing_the_theme_editor_with_unsaved_edits_asks_first() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = editor_app("editor-prompt");
+    if let Err(why) = open_editor(&app) {
+        return skip(&format!("the Theme Editor cannot be opened here: {why}"));
+    }
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    if let Err(why) = ui(&["key", EDITOR_WINDOW, "Right"]) {
+        return skip(&format!("keys cannot be sent here: {why}"));
+    }
+    if !shows(EDITOR_WINDOW, "Unsaved changes") {
+        return skip("the keys did not reach the editor (the desktop is busy)");
+    }
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        ui(&["windows"]).unwrap().contains(EDITOR_WINDOW),
+        "an unsaved edit keeps the window open"
+    );
+    assert!(names(EDITOR_WINDOW).contains("Keep editing"));
+
+    // "Keep editing" goes back; Cancel then reverts, and closing is quiet.
+    ui(&["invoke", EDITOR_WINDOW, "Keep editing"]).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, "Cancel"]).unwrap();
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    window_gone(EDITOR_WINDOW);
+    assert!(edited_copy(&app).is_none(), "nothing was saved");
+
+    // Discard: closes without saving.
+    open_editor(&app).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    ui(&["key", EDITOR_WINDOW, "Right"]).unwrap();
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    window_gone(EDITOR_WINDOW);
+    assert!(edited_copy(&app).is_none(), "discarded edits are not saved");
+
+    // Edit on another card asks first, then opens that Theme.
+    let space = format!("{EDITOR_WINDOW} · Space");
+    open_editor(&app).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    ui(&["key", EDITOR_WINDOW, "Right"]).unwrap();
+    ui(&["invoke", SETTINGS_WINDOW, "Edit Space"]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Keep editing"), "asked before leaving");
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    app.window(&space).unwrap();
+
+    // Quit from the tray asks too.
+    ui(&["invoke", SETTINGS_WINDOW, "Edit WatchingUniverse"]).unwrap();
+    app.window(&format!("{EDITOR_WINDOW} · WatchingUniverse"))
+        .unwrap();
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    ui(&["key", EDITOR_WINDOW, "Right"]).unwrap();
+    if let Err(why) = tray(&["Quit"]) {
+        return skip(&format!("the tray menu cannot be driven here: {why}"));
+    }
+    assert!(
+        shows(EDITOR_WINDOW, "Keep editing"),
+        "asked before quitting"
+    );
+    assert!(app.child.try_wait().unwrap().is_none(), "still running");
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the app is still running");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(edited_copy(&app).is_none(), "discarded edits are not saved");
+}
+
+#[test]
+fn the_theme_editor_follows_changes_on_disk() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let app = editor_app("editor-disk");
+    if let Err(why) = open_editor(&app) {
+        return skip(&format!("the Theme Editor cannot be opened here: {why}"));
+    }
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    if let Err(why) = ui(&["key", EDITOR_WINDOW, "Right Ctrl+S"]) {
+        return skip(&format!("keys cannot be sent here: {why}"));
+    }
+    let copy = wait_for_copy(&app);
+    // Our own save is not a change on disk.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!names(EDITOR_WINDOW).contains("Changed on disk"));
+
+    // `aioscreen theme move`, from outside, with nothing unsaved: reloads.
+    let outside = |x: f64, y: f64| {
+        let mut doc = aioscreen_theme::ThemeDocument::open(&copy).unwrap();
+        doc.move_item("st02", x, y).unwrap();
+        doc.save().unwrap();
+    };
+    outside(500.0, 500.0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !names(EDITOR_WINDOW).contains("Reloaded") {
+        assert!(Instant::now() < deadline, "the editor never reloaded");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // With an unsaved edit: the bar asks, and "Keep mine" keeps the edit.
+    ui(&["key", EDITOR_WINDOW, "Right"]).unwrap();
+    outside(600.0, 600.0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !names(EDITOR_WINDOW).contains("Changed on disk") {
+        assert!(Instant::now() < deadline, "the bar never showed");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    ui(&["invoke", EDITOR_WINDOW, "Keep mine"]).unwrap();
+    assert!(!names(EDITOR_WINDOW).contains("Changed on disk"));
+    ui(&["key", EDITOR_WINDOW, "Ctrl+S"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while item_at(&copy, "st02") != (501.0, 500.0) {
+        assert!(
+            Instant::now() < deadline,
+            "saved {:?}",
+            item_at(&copy, "st02")
+        );
+        std::thread::sleep(Duration::from_millis(200));
     }
 }

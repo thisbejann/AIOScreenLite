@@ -220,13 +220,57 @@ impl ThemeDocument {
         self.swap_with(false)
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// How many edits can be undone: a mark for [`merge_undo_since`], so a
+    /// drag of many small moves undoes as one.
+    ///
+    /// [`merge_undo_since`]: Self::merge_undo_since
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Folds the edits made since [`undo_depth`](Self::undo_depth) was `mark`
+    /// into one undo step back to the document as it was then.
+    pub fn merge_undo_since(&mut self, mark: usize) {
+        self.undo.truncate((mark + 1).min(self.undo.len()));
+    }
+
     /// Writes the document. A Theme that is one of ours is replaced in place.
     /// Any other becomes an Edited Copy in the same folder, "<label>
     /// (edited)", with a new id; the original file is not opened for writing.
     /// After a copy, the document is the copy and later saves go in place, but
     /// undo history ends there: it would bring back the original's identity.
     pub fn save(&mut self) -> Result<Saved, EditError> {
+        self.save_inner(None)
+    }
+
+    /// [`save`](Self::save), and a picture of the Theme as its card shows it:
+    /// `preview_jpeg` is written to `media/image/<id>.jpg` under the library
+    /// `root` first, and the Theme's `preView` points at it.
+    pub fn save_with_preview(
+        &mut self,
+        root: &Path,
+        preview_jpeg: &[u8],
+    ) -> Result<Saved, EditError> {
+        self.save_inner(Some((root, preview_jpeg)))
+    }
+
+    fn save_inner(&mut self, preview: Option<(&Path, &[u8])>) -> Result<Saved, EditError> {
         if self.is_edited_copy() {
+            if let Some((root, jpeg)) = preview {
+                let relative = write_preview(root, &self.theme.id, jpeg)?;
+                if self.json.get("preView").and_then(Value::as_str) != Some(&relative) {
+                    set_text(&mut self.json, "preView", &relative);
+                    self.theme = theme_from_value(&self.json)?;
+                }
+            }
             write_atomically(&self.path, self.to_json_string().as_bytes())?;
             return Ok(Saved {
                 path: self.path.clone(),
@@ -244,6 +288,10 @@ impl ThemeDocument {
         set_text(&mut json, "label", &label);
         if json.get("title").is_some() {
             set_text(&mut json, "title", &millis);
+        }
+        if let Some((root, jpeg)) = preview {
+            let relative = write_preview(root, &id, jpeg)?;
+            set_text(&mut json, "preView", &relative);
         }
         let root = json.as_object_mut().expect("a parsed Theme is an object");
         let marker = root
@@ -305,6 +353,34 @@ impl ThemeDocument {
         self.theme = theme;
         true
     }
+}
+
+/// Writes a Theme's picture where the Vendor App keeps them, and returns its
+/// path as `preView` stores it.
+fn write_preview(root: &Path, id: &str, jpeg: &[u8]) -> Result<String, EditError> {
+    let folder = root.join("media").join("image");
+    // The id is read from the file: one with a path in it must not place the
+    // picture elsewhere.
+    let plain = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    if id.is_empty() || !id.chars().all(plain) {
+        let why = format!("the Theme's id \"{id}\" is not a file name");
+        return Err(EditError::Io(
+            folder,
+            io::Error::new(io::ErrorKind::InvalidInput, why),
+        ));
+    }
+    fs::create_dir_all(&folder).map_err(|err| EditError::Io(folder.clone(), err))?;
+    write_atomically(&folder.join(format!("{id}.jpg")), jpeg)?;
+    Ok(format!("media/image/{id}.jpg"))
+}
+
+/// A fingerprint of a file's bytes, to tell our own save from an outside
+/// change.
+pub fn content_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hash};
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Whole numbers are written as integers, as the Vendor App writes them.

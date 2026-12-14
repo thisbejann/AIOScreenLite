@@ -3,6 +3,9 @@
 // it follows the system's light or dark mode.
 
 import { Button, ComboBox, Slider, SpinBox, ScrollView, Switch, Palette } from "std-widgets.slint";
+import { Look } from "look.slint";
+import { EditorWindow } from "editor.slint";
+export { EditorWindow }
 
 export struct ThemeCard {
     id: string,
@@ -10,6 +13,8 @@ export struct ThemeCard {
     preview: image,
     has-preview: bool,
     video: bool,
+    // The Theme Editor can open it (2400x1080).
+    editable: bool,
     // The label needs a CJK font (Segoe UI has none; the fallback misses some).
     cjk: bool,
 }
@@ -26,17 +31,6 @@ export struct RuleRow {
     action: int,
 }
 
-global Look {
-    out property <length> title: 28px;
-    out property <length> body: 14px;
-    out property <length> caption: 12px;
-    out property <color> secondary: Palette.foreground.transparentize(0.4);
-    out property <color> card: Palette.color-scheme == ColorScheme.dark ? #ffffff0d : #ffffffb3;
-    out property <color> card-border: Palette.color-scheme == ColorScheme.dark ? #0000001a : #0000000f;
-    out property <color> base: Palette.color-scheme == ColorScheme.dark ? #202020 : #f3f3f3;
-    out property <color> hover: Palette.color-scheme == ColorScheme.dark ? #ffffff0f : #0000000a;
-    out property <color> critical: Palette.color-scheme == ColorScheme.dark ? #ff99a4 : #c42b1c;
-}
 
 component Caption inherits Text {
     font-size: Look.caption;
@@ -125,6 +119,7 @@ component ThemeTile inherits Rectangle {
     in property <ThemeCard> card;
     in property <bool> selected;
     callback chosen;
+    callback edit;
     border-radius: 8px;
     background: touch.has-hover ? Look.hover : transparent;
     accessible-role: button;
@@ -183,6 +178,13 @@ component ThemeTile inherits Rectangle {
     touch := TouchArea {
         clicked => { root.chosen(); }
     }
+    if root.card.editable: Button {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        text: "Edit";
+        accessible-label: "Edit " + root.card.label;
+        clicked => { root.edit(); }
+    }
 }
 
 export component SettingsWindow inherits Window {
@@ -217,6 +219,7 @@ export component SettingsWindow inherits Window {
     in property <string> settings-path;
 
     callback choose-theme(string);
+    callback edit-theme(string);
     callback set-trigger(int, int);
     callback set-rule(int, int, int);
     callback remove-rule(int);
@@ -318,6 +321,7 @@ export component SettingsWindow inherits Window {
                             card: card;
                             selected: card.id == root.theme-id;
                             chosen => { root.choose-theme(card.id); }
+                            edit => { root.edit-theme(card.id); }
                         }
                     }
                 }
