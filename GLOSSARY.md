@@ -37,7 +37,7 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player and the window (open, select, move, undo, save) exist; the inspector, adding, deleting and the Background come next.
+Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player, the window (open, select, move, undo, save) and Theme management (New Theme, rename, delete, use) exist; the inspector, adding and removing **Items** and the Background come next.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
@@ -47,10 +47,13 @@ _Avoid_: designer, builder
 The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window, with selection boxes drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size. What the panel does not show of it is black.
 
 **Edited Copy**:
-The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" and marked as ours. Later edits save into it; the original is never written.
+The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" (or the new name, when that edit renames it) and marked as ours. Later edits save into it; the original is never written.
 
 **Edit Preview**:
 The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep. The player takes the document from the tray app (or, for a developer, from a file) and applies the newest at most four times a second; a new video **Background** builds its **Frame Cache** aside while the previous frame stays up.
+
+**Blank Theme**:
+The empty 2400×1080 **Theme** that **New Theme** writes, named "New Theme" ("New Theme 2", …) and marked as ours, so it saves in place.
 
 **Placeholder**:
 A labelled dashed box the **Theme Editor** shows for an **Item** the player cannot draw yet; it can be moved and deleted.

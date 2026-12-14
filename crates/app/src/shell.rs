@@ -508,6 +508,15 @@ impl App {
         };
         self.saved(result);
     }
+
+    /// Makes `id` the Theme the LCD plays: the tray's Theme menu and the
+    /// editor's "Use this Theme".
+    fn choose_theme(&mut self, id: &str) {
+        self.edit(|m| m.set_theme(id));
+        if let Some(window) = &self.window {
+            window.ui.set_theme_id(id.into());
+        }
+    }
 }
 
 fn on_menu(id: &str) {
@@ -522,13 +531,7 @@ fn on_menu(id: &str) {
         "quit" => editor_window::quit(),
         _ => {
             if let Some(theme) = id.strip_prefix("theme:") {
-                let theme = theme.to_owned();
-                with_app(|app| {
-                    app.edit(|m| m.set_theme(&theme));
-                    if let Some(window) = &app.window {
-                        window.ui.set_theme_id(theme.into());
-                    }
-                });
+                with_app(|app| app.choose_theme(theme));
             }
         }
     }
@@ -697,6 +700,10 @@ fn wire(ui: &SettingsWindow) {
         // After the callback returns: the editor opens its own window.
         let id = id.to_string();
         let _ = slint::invoke_from_event_loop(move || editor_window::open(Some(id)));
+    });
+    ui.on_new_theme(|| {
+        // After the callback returns: the editor opens its own window.
+        let _ = slint::invoke_from_event_loop(editor_window::new_theme);
     });
     ui.on_choose_theme(|id| {
         edit_window(|w| {
