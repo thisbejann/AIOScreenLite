@@ -220,6 +220,7 @@ export component SettingsWindow inherits Window {
 
     callback choose-theme(string);
     callback edit-theme(string);
+    callback new-theme();
     callback set-trigger(int, int);
     callback set-rule(int, int, int);
     callback remove-rule(int);
@@ -304,8 +305,17 @@ export component SettingsWindow inherits Window {
                 if root.page == 0: VerticalLayout {
                     spacing: 16px;
                     padding-top: 8px;
-                    Caption {
-                        text: "What the LCD shows. Only the Vendor App's Themes that fit the LCD are listed; make new ones there.";
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Caption {
+                            text: "What the LCD shows. Only the Themes that fit the LCD are listed.";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: "New Theme";
+                            clicked => { root.new-theme(); }
+                        }
                     }
                     gallery := Rectangle {
                         property <length> gap: 16px;

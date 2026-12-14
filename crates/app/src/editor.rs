@@ -289,6 +289,12 @@ impl Session {
         self.doc.move_item(&id, to.0, to.1).is_ok()
     }
 
+    /// Renames the Theme, to be written by the next save.
+    pub fn rename(&mut self, label: &str) -> Result<(), EditError> {
+        self.release();
+        self.doc.rename(label)
+    }
+
     pub fn undo(&mut self) -> bool {
         self.release();
         let changed = self.doc.undo();

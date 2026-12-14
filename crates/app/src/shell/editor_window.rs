@@ -7,15 +7,19 @@ use std::time::{Duration, Instant};
 
 use aioscreen_lcd::DeviceInfo;
 use aioscreen_player::{PreviewPhase, ThemeWatch, VideoOptions, PREVIEW_EVERY};
+use aioscreen_theme::ThemeDocument;
 use aioscreenlite::canvas::{Canvas, CanvasEnv, Frame};
 use aioscreenlite::editor::{DiskChange, ItemBox, Session};
-use aioscreenlite::engine::Status;
+use aioscreenlite::engine::{Status, EDITABLE_SIZE};
 use aioscreenlite::model::SettingsModel;
-use aioscreenlite::ui::{EditorBox, EditorLayer, EditorWindow};
+use aioscreenlite::recycle::recycle;
+use aioscreenlite::ui::{EditorBox, EditorDialog, EditorLayer, EditorWindow};
 use slint::{CloseRequestResponse, ComponentHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use super::{message, run_in_app, sync, with_app, App};
+
+const NO_LCD: &str = "The LCD has not answered yet; try again in a moment.";
 
 /// The Theme Editor while its window is open: dropped with it, which ends
 /// the canvas thread and the folder watch.
@@ -36,6 +40,11 @@ pub(super) struct Editor {
     problem: String,
     /// What the answer to "Save your changes?" leads to.
     after: After,
+    /// The settings' `theme`: "In use" when it is this one.
+    chosen: Option<String>,
+    /// "Use this Theme" was pressed, so a save that makes an Edited Copy
+    /// moves the choice to the copy.
+    used: bool,
     /// When the player was last sent the document, and the timer that sends
     /// the newest one once the gap has passed.
     sent: Option<Instant>,
@@ -52,6 +61,8 @@ enum After {
     Quit,
     /// Another Theme's Edit button was pressed.
     Open(String),
+    /// The picker's New Theme button was pressed.
+    New,
 }
 
 fn box_rows(boxes: &[ItemBox], selected: Option<&str>) -> Vec<EditorBox> {
@@ -77,6 +88,7 @@ impl Editor {
         let session = &self.session;
         let theme = session.theme();
         ui.set_theme_label(theme.label.clone().into());
+        ui.set_in_use(self.chosen.as_deref() == Some(theme.id.as_str()));
         ui.set_dirty(session.dirty());
         ui.set_can_undo(session.can_undo());
         ui.set_can_redo(session.can_redo());
@@ -190,11 +202,13 @@ impl App {
     /// The settings changed: the canvas follows "hide camera hole", as the
     /// LCD does.
     pub(super) fn editor_settings_saved(&mut self) {
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = &mut self.editor {
             let settings = SettingsModel::load(&self.settings_path);
             editor
                 .canvas
                 .set_screen(settings.settings().screen(&editor.device));
+            editor.chosen = settings.settings().theme.clone();
+            editor.sync(&self.shown);
         }
     }
 
@@ -235,12 +249,17 @@ impl App {
             return true;
         }
         let picture = editor.canvas.picture(editor.session.theme().clone());
+        let before = editor.session.theme().id.clone();
         let result = editor
             .session
             .save(self.library.root(), picture.as_deref().ok());
         let saved = result.is_ok();
+        let mut follow = None;
         match result {
             Ok(done) => {
+                if done.copied && editor.used && editor.chosen.as_ref() == Some(&before) {
+                    follow = Some(editor.session.theme().id.clone());
+                }
                 editor.problem.clear();
                 editor.note = if done.copied {
                     format!("Saved as \"{}\"", done.label)
@@ -258,7 +277,56 @@ impl App {
             // The copy's name and id are new; the LCD shows the same picture.
             self.editor_send_preview();
         }
+        if let Some(id) = follow {
+            self.choose_theme(&id);
+        }
         saved
+    }
+
+    /// "Use this Theme": the LCD plays it once the editor closes.
+    fn editor_use(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.used = true;
+        let id = editor.session.theme().id.clone();
+        self.choose_theme(&id);
+    }
+
+    fn editor_rename(&mut self, name: &str) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        match editor.session.rename(name) {
+            Ok(()) => {
+                editor.ui.set_dialog(EditorDialog::None);
+                self.editor_changed();
+            }
+            Err(why) => editor.ui.set_rename_problem(why.to_string().into()),
+        }
+    }
+
+    /// The Theme Editor on a new blank Theme, asking about unsaved edits
+    /// before it is made.
+    fn new_theme(&mut self) -> Result<(), String> {
+        if self.editor_asks(After::New) {
+            return Ok(());
+        }
+        // Checked first: a window that will not open leaves no stray Theme.
+        if self.engine.status().device.is_none() {
+            return Err(NO_LCD.into());
+        }
+        let (width, height) = EDITABLE_SIZE;
+        let path = self
+            .library
+            .create_theme(width, height)
+            .map_err(|e| e.to_string())?;
+        let id = ThemeDocument::open(path)
+            .map_err(|e| e.to_string())?
+            .theme()
+            .id
+            .clone();
+        self.open_editor(Some(&id))
     }
 
     fn editor_disk_changed(&mut self) {
@@ -289,7 +357,7 @@ impl App {
         }
         editor.after = after;
         editor.raise();
-        editor.ui.set_prompt(true);
+        editor.ui.set_dialog(EditorDialog::Unsaved);
         true
     }
 
@@ -317,10 +385,7 @@ impl App {
             }
         }
         let status = self.engine.status();
-        let device = status
-            .device
-            .clone()
-            .ok_or("The LCD has not answered yet; try again in a moment.")?;
+        let device = status.device.clone().ok_or(NO_LCD)?;
         let id = theme_id.unwrap_or(&status.theme_id);
         let path = self.library.theme_file(id).map_err(|e| e.to_string())?;
         let session = Session::open(&path).map_err(|e| e.to_string())?;
@@ -364,6 +429,8 @@ impl App {
             note: String::new(),
             problem: String::new(),
             after: After::Close,
+            chosen: settings.settings().theme.clone(),
+            used: false,
             sent: None,
             send_later: slint::Timer::default(),
             _watch: watch,
@@ -379,6 +446,38 @@ pub(super) fn open(theme_id: Option<String>) {
     if let Some(Err(why)) = opened {
         message(&format!("The Theme Editor would not open: {why}"), false);
     }
+}
+
+/// The picker's New Theme button.
+pub(super) fn new_theme() {
+    let made = with_app(App::new_theme);
+    if let Some(Err(why)) = made {
+        message(&format!("No new Theme: {why}"), false);
+    }
+}
+
+/// "Delete" was confirmed: the file goes to the Recycle Bin and the editor
+/// closes, with nothing to ask about.
+fn delete() {
+    let Some(path) = with_app(|app| {
+        let editor = app.editor.as_ref()?;
+        editor.ui.set_dialog(EditorDialog::None);
+        Some(editor.session.path().to_owned())
+    })
+    .flatten() else {
+        return;
+    };
+    // Not inside the app's borrow: Windows may show a box of its own.
+    let result = recycle(&path);
+    with_app(|app| match result {
+        Ok(()) => app.close_editor(),
+        Err(why) => {
+            if let Some(editor) = &mut app.editor {
+                editor.problem = format!("Not deleted: {why}");
+                editor.sync(&app.shown);
+            }
+        }
+    });
 }
 
 /// Quit, from the tray: unsaved edits are asked about first.
@@ -410,6 +509,10 @@ fn answered() {
             Some(After::Open(id)) => {
                 with_app(App::close_editor);
                 open(Some(id));
+            }
+            Some(After::New) => {
+                with_app(App::close_editor);
+                new_theme();
             }
             None => {}
         }
@@ -470,13 +573,23 @@ fn wire(ui: &EditorWindow) {
             })
         });
     });
+    ui.on_use_theme(|| {
+        with_app(App::editor_use);
+    });
+    ui.on_rename(|name| {
+        with_app(|app| app.editor_rename(&name));
+    });
+    ui.on_delete_theme(|| {
+        // After the callback returns: the window it came from closes.
+        let _ = slint::invoke_from_event_loop(delete);
+    });
     ui.on_prompt_save(|| {
         if with_app(App::editor_save) == Some(true) {
             answered();
         } else {
             with_app(|app| {
                 if let Some(editor) = &app.editor {
-                    editor.ui.set_prompt(false);
+                    editor.ui.set_dialog(EditorDialog::None);
                 }
             });
         }
