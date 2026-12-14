@@ -21,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+mod arrange;
 mod items;
 
 pub use items::{NewItem, Property, Toward, READABLE_SOURCES};
