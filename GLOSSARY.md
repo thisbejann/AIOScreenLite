@@ -52,6 +52,9 @@ The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> 
 **Edit Preview**:
 The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep. The player takes the document from the tray app (or, for a developer, from a file) and applies the newest at most four times a second; a new video **Background** builds its **Frame Cache** aside while the previous frame stays up.
 
+**Still Frame**:
+The one frame of a video or moving GIF **Background** the **Canvas** and the card picture show. The **LCD** plays the whole video.
+
 **Blank Theme**:
 The empty 2400×1080 **Theme** that **New Theme** writes, named "New Theme" ("New Theme 2", …) and marked as ours, so it saves in place.
 

@@ -554,10 +554,13 @@ fn the_covering_window_has_the_canvas_shape_and_zooms_about_its_centre() {
     assert_eq!((twice.x, twice.y), (25.0, 35.0));
     assert_eq!(twice.zoom(), 2.0);
     assert_eq!(twice.zoomed(1.0), tall);
-    assert_eq!(tall.zoomed(9.0).zoom(), 4.0);
+    // A window of the canvas's shape goes to 400%; one of another stops
+    // where its area reaches a sixteenth of the picture.
+    assert_eq!(Placement::FILL.zoomed(9.0).zoom(), 4.0);
+    assert!((tall.zoomed(9.0).zoom() - (6000.0_f64 / 625.0).sqrt()).abs() < 1e-9);
 
     // Held: a window outside the picture is brought back in, and none is
-    // narrower than a quarter of it.
+    // smaller than a sixteenth of it.
     let wild = Placement {
         x: 400.0,
         y: -400.0,
@@ -567,10 +570,30 @@ fn the_covering_window_has_the_canvas_shape_and_zooms_about_its_centre() {
     .held();
     assert_eq!(
         (wild.x, wild.y, wild.width, wild.height),
-        (0.0, 0.0, 100.0, 25.0)
+        (0.0, 0.0, 100.0, 6.25)
     );
     let pano = Placement::covering((20000, 1000), canvas);
-    assert_eq!((pano.width, pano.height, pano.x), (25.0, 100.0, 37.5));
+    assert!((pano.width - 100.0 / 9.0).abs() < 1e-9 && pano.height == 100.0);
+}
+
+#[test]
+fn zooming_keeps_the_windows_shape_so_it_can_zoom_back() {
+    let canvas = (2400, 1080);
+    // 16:9, 9:16 and a panorama: zooming all the way in and out again.
+    for media in [(1920, 1080), (1080, 1920), (20000, 1000)] {
+        let window = Placement::covering(media, canvas);
+        let shape = window.width / window.height;
+        let close = window.zoomed(4.0);
+        assert!(
+            (close.width / close.height - shape).abs() < 1e-9,
+            "{media:?}"
+        );
+        assert!(close.zoom() > 1.0, "{media:?}: {close:?}");
+        assert_eq!(close.held(), close, "what is written is what is drawn");
+        let back = close.zoomed(1.0);
+        assert!((back.width - window.width).abs() < 1e-9, "{media:?}");
+        assert!((back.height - window.height).abs() < 1e-9, "{media:?}");
+    }
 }
 
 #[test]

@@ -199,8 +199,13 @@ impl Worker {
                 }
                 Ok(Job::Screen(screen)) => self.env.screen = screen,
                 Ok(Job::Picture(theme, still, reply)) => {
+                    let was_building = self.building.is_some();
                     let _ = reply.send(self.picture(&theme, still));
-                    continue;
+                    // Drawing the picture may have taken the build's result:
+                    // the window still needs a frame that says it is done.
+                    if !was_building {
+                        continue;
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,

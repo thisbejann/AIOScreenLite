@@ -50,7 +50,7 @@ pub struct VideoBackdrop {
     jpeg: Vec<u8>,
     /// Every frame is the same picture, as ffmpeg makes of a one-frame GIF:
     /// it is shown once and never re-sent.
-    still: bool,
+    motionless: bool,
 }
 
 impl VideoBackdrop {
@@ -64,7 +64,7 @@ impl VideoBackdrop {
         // and a long cache is a video, which plays as before. A moving
         // picture differs at frame 1, so this reads one frame more.
         let mut other = Vec::new();
-        let still = cache.len() <= MAX_FPS as usize
+        let motionless = cache.len() <= MAX_FPS as usize
             && (1..cache.len()).all(|n| cache.read(n, &mut other).is_ok() && other == jpeg);
         Ok(Self {
             fps: u64::from(cache.fps()),
@@ -72,7 +72,7 @@ impl VideoBackdrop {
             picture,
             shown: 0,
             jpeg,
-            still,
+            motionless,
         })
     }
 
@@ -113,7 +113,7 @@ fn decode_frame(jpeg: &[u8]) -> Result<RgbImage, PlayerError> {
 
 impl Backdrop for VideoBackdrop {
     fn frame(&mut self, elapsed: Duration) -> (&RgbImage, u64) {
-        if self.still {
+        if self.motionless {
             return (&self.picture, 0);
         }
         let index = self.index_at(elapsed);
@@ -122,7 +122,7 @@ impl Backdrop for VideoBackdrop {
     }
 
     fn frames(&self) -> usize {
-        if self.still {
+        if self.motionless {
             1
         } else {
             self.cache.len()
@@ -130,14 +130,14 @@ impl Backdrop for VideoBackdrop {
     }
 
     fn picture_at(&mut self, n: usize) -> &RgbImage {
-        if !self.still {
+        if !self.motionless {
             self.show(n.min(self.cache.len() - 1));
         }
         &self.picture
     }
 
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
-        if self.still {
+        if self.motionless {
             return None;
         }
         let now = elapsed.as_nanos() as u64;
@@ -191,12 +191,9 @@ pub fn load_scene(
 /// 2.75 / 0 / 95.23 / 100 on a 15000×6428 picture is exactly the LCD's
 /// 2.22:1 (issue #16, compared with the Vendor App's own preview).
 fn crop_window(placement: &Placement, (fw, fh): (u32, u32)) -> (i64, i64, u32, u32) {
-    // A window under a quarter of the picture would mean scaling it up past
-    // 400%; hold it there.
-    let (cw, ch) = (
-        placement.width.clamp(25.0, 100.0),
-        placement.height.clamp(25.0, 100.0),
-    );
+    // The one place the sizes are held in bounds, shared with the editor.
+    let held = placement.held();
+    let (cw, ch) = (held.width, held.height);
     let w = (f64::from(fw) * 100.0 / cw).round().max(1.0) as u32;
     let h = (f64::from(fh) * 100.0 / ch).round().max(1.0) as u32;
     let at = |percent: f64, of: u32, room: u32| {

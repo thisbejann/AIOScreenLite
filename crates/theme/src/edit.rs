@@ -315,18 +315,29 @@ impl ThemeDocument {
         self.save_inner(None)
     }
 
+    /// The still frame of a moving Background the card picture was last
+    /// drawn with, counted from 0.
+    pub fn still_frame(&self) -> usize {
+        self.json["aioscreenlite"]["stillFrame"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0)
+    }
+
     /// [`save`](Self::save), and a picture of the Theme as its card shows it:
     /// `preview_jpeg` is written to `media/image/<id>.jpg` under the library
-    /// `root` first, and the Theme's `preView` points at it.
+    /// `root` first, and the Theme's `preView` points at it. `still_frame`,
+    /// the frame of a moving Background it shows, is kept in our marker.
     pub fn save_with_preview(
         &mut self,
         root: &Path,
         preview_jpeg: &[u8],
+        still_frame: usize,
     ) -> Result<Saved, EditError> {
-        self.save_inner(Some((root, preview_jpeg)))
+        self.save_inner(Some((root, preview_jpeg, still_frame)))
     }
 
-    fn save_inner(&mut self, preview: Option<(&Path, &[u8])>) -> Result<Saved, EditError> {
+    fn save_inner(&mut self, preview: Option<(&Path, &[u8], usize)>) -> Result<Saved, EditError> {
         if self.is_ours() {
             return self.save_in_place(preview);
         }
@@ -345,13 +356,16 @@ impl ThemeDocument {
         if json.get("title").is_some() {
             set_text(&mut json, "title", &millis);
         }
-        if let Some((root, jpeg)) = preview {
+        if let Some((root, jpeg, _)) = preview {
             let relative = write_preview(root, &id, jpeg)?;
             set_text(&mut json, "preView", &relative);
         }
         let root = json.as_object_mut().expect("a parsed Theme is an object");
         // Anything but an object there is not our marker: it is replaced.
         root.insert("aioscreenlite".into(), json!({ "editedFrom": original }));
+        if let Some((_, _, still_frame)) = preview {
+            keep_still_frame(&mut json, still_frame);
+        }
         let theme = theme_from_value(&json)?;
         let path = folder.join(file_name(taken.highest_number + 1, &theme));
         let text = serde_json::to_string_pretty(&json).expect("a Value always serializes");
@@ -371,7 +385,10 @@ impl ThemeDocument {
 
     /// Saves a Theme of ours. A rename moves the file first; if that or the
     /// write fails, the old file is left as it was.
-    fn save_in_place(&mut self, preview: Option<(&Path, &[u8])>) -> Result<Saved, EditError> {
+    fn save_in_place(
+        &mut self,
+        preview: Option<(&Path, &[u8], usize)>,
+    ) -> Result<Saved, EditError> {
         let old = self.path.clone();
         let mut new = old.clone();
         let mut moved = false;
@@ -409,8 +426,13 @@ impl ThemeDocument {
         })
     }
 
-    fn write_to(&mut self, path: &Path, preview: Option<(&Path, &[u8])>) -> Result<(), EditError> {
-        if let Some((root, jpeg)) = preview {
+    fn write_to(
+        &mut self,
+        path: &Path,
+        preview: Option<(&Path, &[u8], usize)>,
+    ) -> Result<(), EditError> {
+        if let Some((root, jpeg, still_frame)) = preview {
+            keep_still_frame(&mut self.json, still_frame);
             let relative = write_preview(root, &self.theme.id, jpeg)?;
             if self.json.get("preView").and_then(Value::as_str) != Some(&relative) {
                 set_text(&mut self.json, "preView", &relative);
@@ -537,6 +559,18 @@ impl Library {
             EditError::Io(source.to_owned(), err)
         })?;
         Ok(format!("media/{kind}/{name}"))
+    }
+}
+
+/// Notes in our marker which frame the card picture shows; the first, which
+/// is the default, is not written.
+fn keep_still_frame(json: &mut Value, frame: usize) {
+    if let Some(marker) = json["aioscreenlite"].as_object_mut() {
+        if frame == 0 {
+            marker.remove("stillFrame");
+        } else {
+            marker.insert("stillFrame".into(), frame.into());
+        }
     }
 }
 

@@ -84,15 +84,29 @@ impl Placement {
         height: 100.0,
     };
 
-    /// The narrowest window the player draws, in percent of the picture: a
-    /// narrower one would scale it up past 400%.
-    const SMALLEST: f64 = 25.0;
+    /// The smallest window the player draws, as `width × height`: a
+    /// sixteenth of the picture. A smaller one would scale the picture up
+    /// past what memory bears.
+    const SMALLEST_AREA: f64 = 625.0;
 
-    /// The values the renderer uses: the window within 25..=100 and inside
-    /// the picture.
+    /// The values the renderer uses: sides up to 100, an area of at least a
+    /// sixteenth of the picture, and the window inside the picture. A window
+    /// too small keeps its shape where it can, so what is drawn matches `x`
+    /// and `y`.
     pub fn held(self) -> Self {
-        let width = self.width.clamp(Self::SMALLEST, 100.0);
-        let height = self.height.clamp(Self::SMALLEST, 100.0);
+        // No narrower side can make the area with the other at 100.
+        let narrowest = Self::SMALLEST_AREA / 100.0;
+        let mut width = self.width.clamp(narrowest, 100.0);
+        let mut height = self.height.clamp(narrowest, 100.0);
+        if width * height < Self::SMALLEST_AREA {
+            let by = (Self::SMALLEST_AREA / (width * height)).sqrt();
+            (width, height) = (width * by, height * by);
+            if width > 100.0 {
+                (width, height) = (100.0, narrowest);
+            } else if height > 100.0 {
+                (width, height) = (narrowest, 100.0);
+            }
+        }
         Self {
             x: self.x.clamp(0.0, 100.0 - width),
             y: self.y.clamp(0.0, 100.0 - height),
@@ -112,30 +126,33 @@ impl Placement {
         } else {
             (100.0, 100.0 * theirs / ours)
         };
-        let width = width.clamp(Self::SMALLEST, 100.0);
-        let height = height.clamp(Self::SMALLEST, 100.0);
-        Self {
-            x: (100.0 - width) / 2.0,
-            y: (100.0 - height) / 2.0,
+        let window = Self {
             width,
             height,
+            ..Self::FILL
+        }
+        .held();
+        Self {
+            x: (100.0 - window.width) / 2.0,
+            y: (100.0 - window.height) / 2.0,
+            ..window
         }
     }
 
     /// How far the window is zoomed in: 1 when a side spans the picture, up
-    /// to 4.
+    /// to 4, less for a picture far from the canvas's shape.
     pub fn zoom(self) -> f64 {
         let held = self.held();
         100.0 / held.width.max(held.height)
     }
 
     /// The window at `zoom` (1 to 4) about the same centre, inside the
-    /// picture.
+    /// picture. It keeps its shape, so zooming back gives it back.
     pub fn zoomed(self, zoom: f64) -> Self {
         let held = self.held();
         let by = 100.0 / zoom.clamp(1.0, 4.0) / held.width.max(held.height);
-        let width = (held.width * by).clamp(Self::SMALLEST, 100.0);
-        let height = (held.height * by).clamp(Self::SMALLEST, 100.0);
+        let by = by.max((Self::SMALLEST_AREA / (held.width * held.height)).sqrt());
+        let (width, height) = (held.width * by, held.height * by);
         Self {
             x: held.x + (held.width - width) / 2.0,
             y: held.y + (held.height - height) / 2.0,

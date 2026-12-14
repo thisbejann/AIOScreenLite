@@ -6,7 +6,7 @@ use std::path::Path;
 use aioscreen_player::media_size;
 use aioscreen_theme::{Library, Placement};
 
-use super::{Content, Edit, Inspector, Session};
+use super::{media_of, Content, Edit, Inspector, Session, Still};
 
 /// An imported Background: its path as a Theme stores it, and its pixels.
 pub type Imported = Result<(String, (u32, u32)), String>;
@@ -34,13 +34,22 @@ impl Session {
     /// The frame of a moving Background the canvas and the card picture show,
     /// counted from 0. A Background with fewer frames shows its last.
     pub fn still_frame(&self) -> usize {
-        self.frame
+        let theme = self.theme();
+        if self.still.media == media_of(theme) {
+            self.still.frame
+        } else {
+            // Back on the saved file after trying another: its saved frame.
+            self.saved_still.on(theme)
+        }
     }
 
     /// Chooses the still frame. True when it changed.
     pub fn set_still_frame(&mut self, frame: usize) -> bool {
-        let changed = frame != self.frame;
-        self.frame = frame;
+        let changed = frame != self.still_frame();
+        self.still = Still {
+            media: media_of(self.theme()),
+            frame,
+        };
         changed
     }
 
@@ -57,7 +66,6 @@ impl Session {
         }
         self.select(None);
         self.background = true;
-        self.frame = 0;
         self.doc.undo_depth() > before
     }
 

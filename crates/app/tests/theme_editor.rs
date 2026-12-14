@@ -784,8 +784,9 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
     let size = aioscreen_player::media_size(&library.media_path(&relative), Some(&ffmpeg)).unwrap();
     assert_eq!(size, (320, 144));
     assert!(session.set_background(&relative, size));
+    // Saved while the picture could not be drawn: Save stays on offer.
     session.save(library.root(), None).unwrap();
-    assert!(!session.can_save());
+    assert!(!session.dirty() && session.can_save());
 
     let env = CanvasEnv {
         library: library.clone(),
@@ -842,6 +843,18 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
         9,
         "Cancel goes back to the saved one"
     );
+    let reopened = Session::open(session.path()).unwrap();
+    assert_eq!(reopened.still_frame(), 9, "kept in the file");
+    assert!(!reopened.dirty() && !reopened.can_save());
+
+    // The frame belongs to its file: a swap starts at the first, and undoing
+    // one leaves no trace of the frame chosen meanwhile.
+    assert!(session.set_background("media/image/other.gif", (320, 144)));
+    assert_eq!(session.still_frame(), 0);
+    session.set_still_frame(5);
+    assert!(session.undo());
+    assert_eq!(session.still_frame(), 9);
+    assert!(!session.dirty() && !session.can_save());
 }
 
 #[test]

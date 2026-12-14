@@ -158,6 +158,37 @@ struct Drag {
     mark: usize,
 }
 
+/// A still frame chosen for a moving Background. It belongs to that media
+/// file: another one, after a swap or its undo, starts at its first frame.
+#[derive(Clone)]
+struct Still {
+    media: Option<String>,
+    frame: usize,
+}
+
+impl Still {
+    /// The frame the file's card picture was saved with.
+    fn of(doc: &ThemeDocument) -> Self {
+        Self {
+            media: media_of(doc.theme()),
+            frame: doc.still_frame(),
+        }
+    }
+
+    /// The frame to show of the Background `theme` has now.
+    fn on(&self, theme: &Theme) -> usize {
+        if self.media == media_of(theme) {
+            self.frame
+        } else {
+            0
+        }
+    }
+}
+
+fn media_of(theme: &Theme) -> Option<String> {
+    theme.background.media.as_ref().map(|m| m.path.clone())
+}
+
 /// A Theme open in the editor.
 pub struct Session {
     doc: ThemeDocument,
@@ -168,11 +199,12 @@ pub struct Session {
     selected: Option<String>,
     /// The Background is selected, in place of an Item.
     background: bool,
-    /// Which frame of a moving Background the canvas and the card picture
-    /// show. The document does not keep it.
-    frame: usize,
-    /// The frame the card picture was last saved with.
-    saved_frame: usize,
+    /// The still frame chosen on the slider, and the one the card picture
+    /// was last saved with.
+    still: Still,
+    saved_still: Still,
+    /// The last save could not draw the card picture.
+    picture_stale: bool,
     drag: Option<Drag>,
     run: Option<inspector::Run>,
     conflict: bool,
@@ -183,14 +215,16 @@ impl Session {
         let path = path.into();
         let doc = ThemeDocument::open(&path)?;
         let disk = fingerprint(&path).unwrap_or(0);
+        let still = Still::of(&doc);
         Ok(Self {
             saved: doc.json().clone(),
             doc,
             disk,
             selected: None,
             background: false,
-            frame: 0,
-            saved_frame: 0,
+            still: still.clone(),
+            saved_still: still,
+            picture_stale: false,
             drag: None,
             run: None,
             conflict: false,
@@ -209,10 +243,12 @@ impl Session {
         self.doc.json() != &self.saved
     }
 
-    /// Save has something to write: an edit, or another still frame for the
-    /// card picture.
+    /// Save has something to write: an edit, another still frame for the
+    /// card picture, or a picture the last save could not draw.
     pub fn can_save(&self) -> bool {
-        self.dirty() || self.frame != self.saved_frame
+        self.dirty()
+            || self.still_frame() != self.saved_still.on(self.theme())
+            || self.picture_stale
     }
 
     pub fn can_undo(&self) -> bool {
@@ -367,15 +403,17 @@ impl Session {
             self.conflict = true;
             return Err(SaveError::ChangedOnDisk);
         }
+        let frame = self.still_frame();
         let saved = match preview_jpeg {
-            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg),
+            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg, frame),
             None => self.doc.save(),
         }
         .map_err(SaveError::Edit)?;
         self.saved = self.doc.json().clone();
         if preview_jpeg.is_some() {
-            self.saved_frame = self.frame;
+            self.saved_still = self.still.clone();
         }
+        self.picture_stale = preview_jpeg.is_none() && self.theme().background.media.is_some();
         self.disk = content_hash(self.doc.to_json_string().as_bytes());
         self.conflict = false;
         Ok(saved)
@@ -388,7 +426,8 @@ impl Session {
         self.saved = doc.json().clone();
         self.doc = doc;
         self.drag = None;
-        self.frame = self.saved_frame;
+        self.still = Still::of(&self.doc);
+        self.saved_still = self.still.clone();
         self.conflict = false;
         self.drop_gone_selection();
         Ok(())
