@@ -292,9 +292,13 @@ impl ThemeDocument {
     }
 
     /// Folds the edits made since [`undo_depth`](Self::undo_depth) was `mark`
-    /// into one undo step back to the document as it was then.
+    /// into one undo step back to the document as it was then, or into none
+    /// when they end where they began.
     pub fn merge_undo_since(&mut self, mark: usize) {
         self.undo.truncate((mark + 1).min(self.undo.len()));
+        if self.undo.len() > mark && self.undo[mark] == self.json {
+            self.undo.truncate(mark);
+        }
     }
 
     /// Writes the document. A Theme that is one of ours is replaced in place,
@@ -413,7 +417,12 @@ impl ThemeDocument {
         write_atomically(path, self.to_json_string().as_bytes())
     }
 
+    /// Makes `json` the document, as one undo step. An edit that changes
+    /// nothing is not a step, and leaves redo as it was.
     fn replace_json(&mut self, json: Value) -> Result<(), EditError> {
+        if json == self.json {
+            return Ok(());
+        }
         let theme = theme_from_value(&json)?;
         let before = std::mem::replace(&mut self.json, json);
         self.undo.push(before);

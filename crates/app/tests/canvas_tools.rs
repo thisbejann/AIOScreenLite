@@ -303,3 +303,36 @@ fn an_item_the_player_cannot_draw_moves_scales_and_deletes() {
     assert!(s.delete().unwrap());
     assert!(!order(&s).iter().any(|i| i == arc));
 }
+
+#[test]
+fn a_handle_never_jumps_and_a_small_item_can_still_be_dragged() {
+    let (_dir, _, mut s) = open("handle");
+    let boxes = boxes(&s);
+    let a = boxes[0].id.clone();
+    let at = position(&s, &a);
+    s.select(Some(a.clone()));
+    // Taken 6 px outside the corner, the size follows only what moves.
+    s.press(&boxes, (61.0, 796.0), false, 8.0);
+    assert!(!s.drag_to(61.0, 796.0, 0.0));
+    assert_eq!(scale(&s, &a), (1.0, 1.0));
+    s.release();
+    // A box smaller than the handles: its middle still drags it.
+    let small = vec![item_box(&a, 67.0, 802.0, 24.0, 24.0)];
+    s.press(&small, (79.0, 814.0), false, 19.0);
+    s.drag_to(99.0, 814.0, 0.0);
+    s.release();
+    assert_eq!(position(&s, &a), (at.0 + 20.0, at.1));
+    assert_eq!(scale(&s, &a), (1.0, 1.0));
+}
+
+#[test]
+fn a_drag_back_to_where_it_began_is_no_step() {
+    let (_dir, _, mut s) = open("nothing");
+    let boxes = boxes(&s);
+    s.press(&boxes, (100.0, 810.0), false, 0.0);
+    s.drag_to(150.0, 810.0, 0.0);
+    s.drag_to(100.0, 810.0, 0.0);
+    s.release();
+    assert!(!s.can_undo());
+    assert!(!s.dirty());
+}

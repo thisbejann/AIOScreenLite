@@ -34,8 +34,8 @@ pub(super) enum Drag {
         id: String,
         /// The Item's box centre, which scaling keeps.
         centre: (f64, f64),
-        /// How far from the centre the handle was taken.
-        reach: f64,
+        /// How far from the centre the pointer took the handle.
+        grabbed: f64,
         start: (f64, f64),
         mark: usize,
     },
@@ -139,10 +139,22 @@ impl Session {
     /// Scaling, when `at` is on a corner of the one selected Item.
     fn handle_at(&self, boxes: &[ItemBox], at: (f64, f64), handle: f64) -> Option<Drag> {
         let id = self.selected()?;
-        let bounds = boxes.iter().find(|b| b.id == id)?.bounds;
-        let corner = corners(bounds)
+        let item = boxes.iter().find(|b| b.id == id)?;
+        let bounds = item.bounds;
+        // Inside the box a handle takes no more than a quarter of it, so a
+        // small Item can still be dragged; outside it, another Item under the
+        // pointer narrows the handle to what is drawn.
+        let inside = item_at(std::slice::from_ref(item), at.0, at.1).is_some();
+        let near = if inside {
+            handle.min(bounds.width / 4.0).min(bounds.height / 4.0)
+        } else if item_at(boxes, at.0, at.1).is_some() {
+            handle * 0.6
+        } else {
+            handle
+        };
+        corners(bounds)
             .into_iter()
-            .find(|&c| distance(c, at) <= handle)?;
+            .find(|&(x, y)| (x - at.0).abs() <= near && (y - at.1).abs() <= near)?;
         let centre = (
             bounds.left + bounds.width / 2.0,
             bounds.top + bounds.height / 2.0,
@@ -151,7 +163,7 @@ impl Session {
         Some(Drag::Scale {
             id: id.to_owned(),
             centre,
-            reach: distance(corner, centre).max(1.0),
+            grabbed: distance(at, centre).max(1.0),
             start: (widget.scale, widget.scale_y),
             mark: self.doc.undo_depth(),
         })
@@ -220,13 +232,13 @@ impl Session {
             Some(Drag::Scale {
                 id,
                 centre,
-                reach,
+                grabbed,
                 start,
                 ..
             }) => {
                 let smallest = SCALE_RANGE.0 / start.0.min(start.1);
                 let largest = SCALE_RANGE.1 / start.0.max(start.1);
-                let factor = (distance((x, y), *centre) / *reach)
+                let factor = (distance((x, y), *centre) / *grabbed)
                     .max(smallest)
                     .min(largest);
                 let round = |n: f64| (n * 1000.0).round() / 1000.0;

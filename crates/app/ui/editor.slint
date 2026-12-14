@@ -159,6 +159,12 @@ component LayerRow inherits Rectangle {
             }
         }
         pointer-event(event) => {
+            // A cancel names no button.
+            if event.kind == PointerEventKind.cancel {
+                if self.dragging { root.dragged(0, true); }
+                self.dragging = false;
+                return;
+            }
             if event.button != PointerEventButton.left { return; }
             if event.kind == PointerEventKind.down {
                 self.dragging = false;
@@ -169,9 +175,6 @@ component LayerRow inherits Rectangle {
                     root.chosen(event.modifiers.control);
                 }
                 self.dragging = false;
-            } else if event.kind == PointerEventKind.cancel {
-                self.dragging = false;
-                root.dragged(0, true);
             }
         }
     }
@@ -622,10 +625,13 @@ export component EditorWindow inherits Window {
                                         (self.mouse-y - area.origin-y) / 1px / area.scale,
                                         event.modifiers.alt ? 0 : 8 / area.scale);
                                 }
-                            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
-                                if event.button == PointerEventButton.middle {
+                            } else {
+                                // Up, or a cancel, which names no button.
+                                let all = event.kind == PointerEventKind.cancel;
+                                if all || event.button == PointerEventButton.middle {
                                     self.middle = false;
-                                } else if self.left {
+                                }
+                                if self.left && (all || event.button == PointerEventButton.left) {
                                     self.left = false;
                                     root.canvas-release();
                                 }
