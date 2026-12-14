@@ -389,3 +389,18 @@ fn a_theme_file_is_found_by_id_or_label_and_unknown_names_fail() {
     assert_eq!(library.theme_file("1796860656000_SIGI").unwrap(), expected);
     assert!(library.theme_file("nothing like it").is_err());
 }
+
+#[test]
+fn a_theme_id_with_a_path_in_it_places_no_picture() {
+    let sandbox = Sandbox::with(&[WATCHING_UNIVERSE]);
+    let path = sandbox.file(WATCHING_UNIVERSE);
+    let mut json: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    json["id"] = "../../../escaped".into();
+    json["aioscreenlite"] = serde_json::json!({ "editedFrom": "x" });
+    fs::write(&path, json.to_string()).unwrap();
+
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    let saved = doc.save_with_preview(&sandbox.root, b"x");
+    assert!(matches!(saved, Err(EditError::Io(..))), "{saved:?}");
+    assert!(!sandbox.root.join("escaped.jpg").exists());
+}

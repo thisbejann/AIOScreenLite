@@ -111,7 +111,7 @@ public delegate bool EnumProc(IntPtr hwnd, IntPtr l);
     }
     # A window of the app whose title starts with $title (the editor's title carries the Theme's name).
     function Find([string]$title) {
-        $found = [IntPtr]::Zero
+        $script:found = [IntPtr]::Zero
         [AioPerf.Native]::EnumWindows({ param($h, $l)
             $owner = 0; [AioPerf.Native]::GetWindowThreadProcessId($h, [ref]$owner) | Out-Null
             if ($owner -eq $script:p.Id -and [AioPerf.Native]::IsWindowVisible($h)) {

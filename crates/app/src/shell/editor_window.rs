@@ -101,6 +101,10 @@ impl Editor {
     }
 
     fn status_line(&self, status: &Status) -> String {
+        // What the last action did comes first: a save says what it left out.
+        if !self.note.is_empty() {
+            return self.note.clone();
+        }
         if let Some(preview) = &status.preview {
             if matches!(
                 preview.phase,
@@ -109,9 +113,7 @@ impl Editor {
                 return format!("LCD: {}", preview.describe());
             }
         }
-        if !self.note.is_empty() {
-            self.note.clone()
-        } else if self.session.dirty() {
+        if self.session.dirty() {
             "Unsaved changes".into()
         } else {
             String::new()

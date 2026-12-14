@@ -80,7 +80,7 @@ Every Theme card on the Theme page has an **Edit** button (Themes made for the L
 - **Save** (Ctrl+S) writes the Theme. The first save of a Vendor App Theme makes an **Edited Copy**, "<name> (edited)", and never writes the original; later saves replace the copy. Save also draws the Theme's card picture, so the gallery shows your edit. **Cancel** goes back to the last save. Closing with unsaved edits asks, and so do the tray's Quit and **Edit** on another card.
 - If something else changes the Theme's file (`aioscreen theme move`, say), the editor reloads by itself when nothing is unsaved, and otherwise offers **Reload** or **Keep mine**. Its own saves are recognised by content, so they never raise the bar.
 
-The window exists only while it is open. It adds about 13.5 MB of private memory while it is open; closing it returns 9.8 MB, the 3.7 MB left is Slint's font index kept for the next open, and a second open and close adds 0.2 MB more (`perf.ps1 -EditorWindow`, release build). The canvas draws with the player's own readings, so it costs no second set of sensors.
+The window exists only while it is open. It adds about 14 MB of private memory while it is open and closing it returns 11 MB; about 3 MB stays, and a second open and close does not add to it (`perf.ps1 -EditorWindow`, release build). The canvas draws with the player's own readings, so it costs no second set of sensors.
 
 ## Settings reference
 

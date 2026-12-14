@@ -15,7 +15,7 @@ use aioscreen_player::{
 };
 use aioscreen_theme::{Library, ThemeDocument};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
-use aioscreenlite::editor::{DiskChange, ItemBox, Session};
+use aioscreenlite::editor::{item_boxes, DiskChange, ItemBox, SaveError, Session};
 
 mod common;
 use common::Scratch;
@@ -218,6 +218,56 @@ fn an_outside_change_with_unsaved_edits_waits_for_an_answer() {
     session.reload().unwrap();
     assert_eq!(position(&session, "st01"), (10.0, 20.0));
     assert!(!session.dirty() && !session.conflict());
+}
+
+#[test]
+fn a_save_never_writes_over_a_change_it_has_not_shown() {
+    let (dir, library) = library("unseen");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.select(Some(ST01.into()));
+    session.nudge(1, 0);
+    session.save(library.root(), None).unwrap();
+    session.nudge(1, 0);
+
+    // Changed behind the editor's back, before any watcher said so.
+    let mut other = ThemeDocument::open(session.path()).unwrap();
+    other.move_item("st01", 300.0, 400.0).unwrap();
+    other.save().unwrap();
+    let theirs = std::fs::read(session.path()).unwrap();
+
+    let refused = session.save(library.root(), None);
+    assert!(
+        matches!(refused, Err(SaveError::ChangedOnDisk)),
+        "{refused:?}"
+    );
+    assert!(session.conflict(), "the bar asks");
+    assert_eq!(std::fs::read(session.path()).unwrap(), theirs);
+
+    session.keep_mine();
+    session.save(library.root(), None).unwrap();
+    assert_ne!(std::fs::read(session.path()).unwrap(), theirs);
+}
+
+#[test]
+fn a_placeholders_box_is_scaled_and_a_group_has_none() {
+    let (dir, _) = library("placeholders");
+    let path = universe(&dir);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["children"] = serde_json::json!([
+        {"id": "1_pic1", "type": "picture", "scale": [2, 3],
+         "children": {"x": 100, "y": 200, "width": 40, "height": 40}},
+        {"id": "1_grp1", "type": "group", "children": {}},
+    ]);
+    std::fs::write(&path, json.to_string()).unwrap();
+    let session = Session::open(&path).unwrap();
+    let boxes = item_boxes(session.theme(), &[]);
+    assert_eq!(boxes.len(), 1, "{boxes:?}");
+    let b = boxes[0].bounds;
+    assert_eq!(
+        (b.left, b.top, b.width, b.height),
+        (80.0, 160.0, 80.0, 120.0)
+    );
 }
 
 #[test]

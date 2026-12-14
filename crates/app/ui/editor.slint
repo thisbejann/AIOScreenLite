@@ -137,6 +137,8 @@ export component EditorWindow inherits Window {
     keys := FocusScope {
         init => { self.focus(); }
         key-pressed(event) => {
+            // The prompt is answered with its buttons.
+            if root.prompt { return reject; }
             if event.modifiers.control {
                 // Upper case with Shift or Caps Lock.
                 let letter = event.text.to-lowercase();
@@ -148,7 +150,6 @@ export component EditorWindow inherits Window {
                 if letter == "s" || letter == "\u{13}" { root.save(); return accept; }
                 return reject;
             }
-            if root.prompt { return reject; }
             let step = event.modifiers.shift ? 10 : 1;
             if event.text == Key.LeftArrow { root.nudge(-step, 0); return accept; }
             if event.text == Key.RightArrow { root.nudge(step, 0); return accept; }

@@ -3,6 +3,7 @@
 //! do when the file changes under it. The window (`ui/editor.slint`) only
 //! shows this and sends it clicks and keys.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use aioscreen_player::Bounds;
@@ -76,14 +77,21 @@ pub fn item_boxes(theme: &Theme, drawn: &[Bounds]) -> Vec<ItemBox> {
         .widgets
         .iter()
         .filter_map(|w| {
+            // A group has no box of its own (its members have), and cannot
+            // be moved.
+            if w.item_type == "group" {
+                return None;
+            }
             let placeholder = placeholder(w);
             let mut bounds = if placeholder {
+                // Scaled about its centre, as what the player draws is.
                 let (width, height) = w.size.unwrap_or(PLACEHOLDER_BOX);
+                let (scaled_w, scaled_h) = (width * w.scale, height * w.scale_y);
                 Bounds {
-                    left: w.x,
-                    top: w.y,
-                    width,
-                    height,
+                    left: w.x + (width - scaled_w) / 2.0,
+                    top: w.y + (height - scaled_h) / 2.0,
+                    width: scaled_w,
+                    height: scaled_h,
                 }
             } else {
                 *drawn.next()?
@@ -113,6 +121,26 @@ pub enum DiskChange {
     /// An outside change while edits are unsaved: the editor offers
     /// "Reload / Keep mine".
     Conflict,
+}
+
+/// Why a save did not happen.
+#[derive(Debug)]
+pub enum SaveError {
+    /// The file holds a change the user has not answered: saving would
+    /// destroy it.
+    ChangedOnDisk,
+    Edit(EditError),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ChangedOnDisk => {
+                f.write_str("the file changed on disk. Choose Reload or Keep mine first.")
+            }
+            Self::Edit(err) => err.fmt(f),
+        }
+    }
 }
 
 struct Drag {
@@ -282,12 +310,19 @@ impl Session {
         &mut self,
         library_root: &Path,
         preview_jpeg: Option<&[u8]>,
-    ) -> Result<Saved, EditError> {
+    ) -> Result<Saved, SaveError> {
         self.release();
+        // Looked at here, not left to the watcher: it takes a moment to
+        // report, and may not be running.
+        if fingerprint(self.doc.path()).is_some_and(|now| now != self.disk) {
+            self.conflict = true;
+            return Err(SaveError::ChangedOnDisk);
+        }
         let saved = match preview_jpeg {
-            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg)?,
-            None => self.doc.save()?,
-        };
+            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg),
+            None => self.doc.save(),
+        }
+        .map_err(SaveError::Edit)?;
         self.saved = self.doc.json().clone();
         self.disk = content_hash(self.doc.to_json_string().as_bytes());
         self.conflict = false;

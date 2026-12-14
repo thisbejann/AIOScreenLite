@@ -8,12 +8,13 @@
 //! handle: dropping the editor ends it and frees its fonts, readings and
 //! pictures.
 
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aioscreen_lcd::{DeviceInfo, Screen};
 use aioscreen_player::{
-    encode_jpeg, load_backdrop, load_scene, mask_unseen, Backdrop, Clock, FontBook, Preparing,
+    encode_jpeg, load_backdrop, load_scene, mask_unseen, Backdrop, BuildProgress, Clock, FontBook,
     Renderer, Scene, SharedReadings, SystemClock, VideoOptions,
 };
 use aioscreen_theme::{Background, Library, Theme, WidgetKind};
@@ -92,15 +93,55 @@ impl Canvas {
     }
 }
 
+/// A video Background's Frame Cache being built. Dropped, with the editor or
+/// for another Background, it stops ffmpeg.
+struct Building {
+    background: Background,
+    progress: Arc<BuildProgress>,
+    done: Receiver<Result<(), String>>,
+}
+
+impl Building {
+    fn start(theme: &Theme, env: &CanvasEnv) -> Self {
+        let progress = Arc::new(BuildProgress::new());
+        let (tx, done) = mpsc::channel();
+        let (theme_, library, device, video) = (
+            theme.clone(),
+            env.library.clone(),
+            env.device.clone(),
+            env.video.clone(),
+        );
+        let reported = Arc::clone(&progress);
+        // A thread that does not start drops `tx`: the build reads as failed.
+        let _ = std::thread::Builder::new()
+            .name("editor-cache".into())
+            .spawn(move || {
+                let built =
+                    Scene::prepare_reporting(&theme_, &library, &device, &video, Some(&reported));
+                let _ = tx.send(built.map_err(|e| e.to_string()));
+            });
+        Self {
+            background: theme.background.clone(),
+            progress,
+            done,
+        }
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
+}
+
 struct Worker {
     env: CanvasEnv,
     fonts: FontBook,
     clock: SystemClock,
     /// The Background drawn under the widgets, and the Theme's it is for.
     backdrop: Option<(Background, Box<dyn Backdrop>)>,
-    /// A video Background's Frame Cache being built; the previous picture
-    /// stays until it is ready.
-    building: Option<(Background, Preparing)>,
+    /// The previous picture stays until it is ready.
+    building: Option<Building>,
     /// A Background that would not load, so it is not tried again.
     failed: Option<Background>,
 }
@@ -233,25 +274,19 @@ impl Worker {
             }
             return;
         }
-        if self.building.as_ref().is_some_and(|(bg, _)| bg != wanted) {
+        if self
+            .building
+            .as_ref()
+            .is_some_and(|b| b.background != *wanted)
+        {
             self.building = None;
         }
-        if self.building.is_none() {
-            let done = Scene::prepare_off_thread(
-                theme,
-                &self.env.library,
-                &self.env.device,
-                self.env.video.clone(),
-                || {},
-            );
-            self.building = Some((wanted.clone(), done));
-        }
-        let Some((_, done)) = &self.building else {
-            return;
-        };
-        match done.result() {
-            None => {}
-            Some(Ok(())) => {
+        let building = self
+            .building
+            .get_or_insert_with(|| Building::start(theme, &self.env));
+        match building.done.try_recv() {
+            Err(TryRecvError::Empty) => {}
+            Ok(Ok(())) => {
                 self.building = None;
                 match load_backdrop(
                     theme,
@@ -264,7 +299,7 @@ impl Worker {
                     Err(_) => self.failed = Some(wanted.clone()),
                 }
             }
-            Some(Err(_)) => {
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                 self.building = None;
                 self.failed = Some(wanted.clone());
             }

@@ -213,6 +213,12 @@ switch ($Command) {
         $to = & $point $Arg5 $Arg6
         [AioUi.Native]::SetCursorPos([int]$from.X, [int]$from.Y) | Out-Null
         Start-Sleep -Milliseconds 150
+        # Press only on the app's own window: another one over it must not get the drag.
+        $pt = New-Object AioUi.Native+POINT
+        $pt.X = [int]$from.X; $pt.Y = [int]$from.Y
+        $under = 0
+        [AioUi.Native]::GetWindowThreadProcessId([AioUi.Native]::WindowFromPoint($pt), [ref]$under) | Out-Null
+        if ((Get-Pids) -notcontains $under) { throw "'$Arg2' is covered by another window; not dragging" }
         [AioUi.Native]::mouse_event(0x2, 0, 0, 0, [IntPtr]::Zero)
         $steps = 12
         for ($i = 1; $i -le $steps; $i++) {

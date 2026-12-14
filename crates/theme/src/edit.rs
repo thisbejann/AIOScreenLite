@@ -359,6 +359,16 @@ impl ThemeDocument {
 /// path as `preView` stores it.
 fn write_preview(root: &Path, id: &str, jpeg: &[u8]) -> Result<String, EditError> {
     let folder = root.join("media").join("image");
+    // The id is read from the file: one with a path in it must not place the
+    // picture elsewhere.
+    let plain = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    if id.is_empty() || !id.chars().all(plain) {
+        let why = format!("the Theme's id \"{id}\" is not a file name");
+        return Err(EditError::Io(
+            folder,
+            io::Error::new(io::ErrorKind::InvalidInput, why),
+        ));
+    }
     fs::create_dir_all(&folder).map_err(|err| EditError::Io(folder.clone(), err))?;
     write_atomically(&folder.join(format!("{id}.jpg")), jpeg)?;
     Ok(format!("media/image/{id}.jpg"))
