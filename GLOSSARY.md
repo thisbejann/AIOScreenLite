@@ -37,14 +37,14 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player, the window (open, select, move, undo, save, the inspector, adding readings and texts), Theme management (New Theme, rename, delete, use) and Background editing (swap, position, zoom, still frame) exist; removing **Items** comes next.
+Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player, the window (open, select, move, scale, duplicate, copy, delete, reorder, undo, save, the inspector, adding readings and texts), Theme management (New Theme, rename, delete, use) and Background editing (swap, position, zoom, still frame) exist.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
 _Avoid_: designer, builder
 
 **Canvas**:
-The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window, with selection boxes drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size. What the panel does not show of it is black.
+The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window (Ctrl+wheel zooms, a middle drag pans), with selection boxes, scale handles, snap guides and, with "Hide the camera hole" on, the hidden strip, the margin and the hole drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size. What the panel does not show of it is black.
 
 **Edited Copy**:
 The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" (or the new name, when that edit renames it) and marked as ours. Later edits save into it; the original is never written.

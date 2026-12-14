@@ -101,11 +101,11 @@ fn dragging_an_item_moves_it_and_undoes_as_one_step() {
     let mut session = Session::open(universe(&dir)).unwrap();
     assert!(!session.dirty());
 
-    session.press(&boxes(), 80.0, 810.0);
+    session.press(&boxes(), (80.0, 810.0), false, 0.0);
     assert_eq!(session.selected(), Some(ST01));
     for step in 1..=5 {
         let at = f64::from(step) * 10.0;
-        assert!(session.drag_to(80.0 + at, 810.0 + at / 2.0));
+        assert!(session.drag_to(80.0 + at, 810.0 + at / 2.0, 0.0));
     }
     session.release();
 
@@ -124,7 +124,7 @@ fn a_click_on_nothing_selects_nothing() {
     let (dir, _) = library("click");
     let mut session = Session::open(universe(&dir)).unwrap();
     session.select(Some(ST01.into()));
-    session.press(&boxes(), 1000.0, 100.0);
+    session.press(&boxes(), (1000.0, 100.0), false, 0.0);
     session.release();
     assert_eq!(session.selected(), None);
     assert!(!session.dirty());
@@ -629,10 +629,10 @@ fn a_picked_font_changes_the_frame() {
 fn a_fields_late_commit_does_not_end_the_drag_that_took_its_focus() {
     let (dir, _) = library("late-commit");
     let mut session = Session::open(universe(&dir)).unwrap();
-    session.press(&boxes(), 80.0, 810.0);
+    session.press(&boxes(), (80.0, 810.0), false, 0.0);
     session.commit();
-    assert!(session.drag_to(90.0, 810.0));
-    assert!(session.drag_to(100.0, 810.0));
+    assert!(session.drag_to(90.0, 810.0, 0.0));
+    assert!(session.drag_to(100.0, 810.0, 0.0));
     session.release();
     assert!(session.undo());
     assert_eq!(position(&session, "st01"), (67.0, 802.0));
@@ -683,7 +683,7 @@ fn a_blank_theme_opens_draws_on_the_canvas_and_saves() {
 fn a_click_on_empty_canvas_selects_the_background_and_its_fields() {
     let (dir, _) = library("bg-select");
     let mut session = Session::open(universe(&dir)).unwrap();
-    session.press(&boxes(), 1000.0, 100.0);
+    session.press(&boxes(), (1000.0, 100.0), false, 0.0);
     session.release();
     assert!(session.background_selected() && session.selected().is_none());
     let shown = session.inspector().unwrap();
@@ -697,16 +697,23 @@ fn a_click_on_empty_canvas_selects_the_background_and_its_fields() {
     assert_eq!((shown.x, shown.y, zoom), (0.0, 0.0, 1.0));
     assert!(!session.dirty());
 
-    session.press(&boxes(), 80.0, 810.0);
+    session.press(&boxes(), (80.0, 810.0), false, 0.0);
     assert!(!session.background_selected(), "an Item takes its place");
     session.release();
+
+    // A box dragged over empty canvas selects Items, not the Background.
+    session.press(&boxes(), (1000.0, 100.0), false, 0.0);
+    session.drag_to(1200.0, 200.0, 0.0);
+    session.release();
+    assert!(!session.background_selected());
 
     // A Theme with none says so.
     let path = Library::new(dir.to_path_buf())
         .create_theme(2400, 1080)
         .unwrap();
     let mut blank = Session::open(path).unwrap();
-    blank.press(&[], 5.0, 5.0);
+    blank.press(&[], (5.0, 5.0), false, 0.0);
+    blank.release();
     assert!(matches!(
         blank.inspector().unwrap().content,
         Content::Background { file: None, .. }

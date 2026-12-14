@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use aioscreen_player::FontBook;
 use aioscreen_theme::{Align, NewItem, Property, Rgba, SourceGroup, SOURCES};
-use aioscreenlite::editor::{source_label, time_formats, Content, Edit, Inspector};
+use aioscreenlite::editor::{source_label, time_formats, Content, Edit, Inspector, Mixed};
 use aioscreenlite::ui::{
     EditorWindow, FontRow, InspectorField, InspectorFields, InspectorKind, InspectorPicker,
     InspectorState, InspectorToggle, SourceRow,
@@ -137,7 +137,12 @@ impl Column {
         };
         match &inspector.content {
             Content::Reading { source, format, .. } => {
-                sync(state.get_sources(), source_rows(source, true), |m| {
+                let current = if inspector.mixed.contains(&Mixed::Source) {
+                    ""
+                } else {
+                    source
+                };
+                sync(state.get_sources(), source_rows(current, true), |m| {
                     state.set_sources(m)
                 });
                 let formats = format
@@ -148,7 +153,12 @@ impl Column {
                 sync(state.get_formats(), formats, |m| state.set_formats(m));
             }
             Content::Bar { source } => {
-                sync(state.get_sources(), source_rows(source, false), |m| {
+                let current = if inspector.mixed.contains(&Mixed::Source) {
+                    ""
+                } else {
+                    source
+                };
+                sync(state.get_sources(), source_rows(current, false), |m| {
                     state.set_sources(m)
                 });
             }
@@ -158,7 +168,8 @@ impl Column {
             return;
         };
         if let Some(fonts) = &self.fonts {
-            fonts.mark(&style.font);
+            let shared = !inspector.mixed.contains(&Mixed::Font);
+            fonts.mark(if shared { &style.font } else { "" });
         }
         // The shadow was undone: nothing is left for its picker to change.
         if state.get_picker() == InspectorPicker::ShadowColour && style.shadow.is_none() {
@@ -169,7 +180,17 @@ impl Column {
             _ => style.color,
         };
         state.set_colour(slint_colour(colour));
-        state.set_hex(hex(colour).into());
+        let differs = if state.get_picker() == InspectorPicker::ShadowColour {
+            Mixed::ShadowColor
+        } else {
+            Mixed::Color
+        };
+        let shown = if inspector.mixed.contains(&differs) {
+            String::new()
+        } else {
+            hex(colour)
+        };
+        state.set_hex(shown.into());
         // Only when the colour came from elsewhere: a grey keeps the hue the
         // user is on.
         if self.colour.get() != Some(colour) {
@@ -252,7 +273,32 @@ fn fields(i: &Inspector) -> InspectorFields {
             f.shadow_color = slint_colour(shadow.color);
         }
     }
+    for field in &i.mixed {
+        blank(&mut f, *field);
+    }
     f
+}
+
+/// Empties what the selected Items do not agree on.
+fn blank(f: &mut InspectorFields, field: Mixed) {
+    match field {
+        Mixed::X => f.x = Default::default(),
+        Mixed::Y => f.y = Default::default(),
+        Mixed::Scale => f.scale = Default::default(),
+        Mixed::Source => f.source_label = Default::default(),
+        Mixed::Text => f.text = Default::default(),
+        Mixed::Format => f.format = Default::default(),
+        Mixed::Decimals => f.decimals = -1,
+        // Already off.
+        Mixed::HideUnit | Mixed::Bold => {}
+        Mixed::Font => f.font = Default::default(),
+        Mixed::Size => f.size = Default::default(),
+        Mixed::Color => f.color = Color::default(),
+        Mixed::Align => f.align = -1,
+        Mixed::ShadowX => f.shadow_x = Default::default(),
+        Mixed::ShadowY => f.shadow_y = Default::default(),
+        Mixed::ShadowColor => f.shadow_color = Color::default(),
+    }
 }
 
 /// The source picker's rows. A bar reads a number, so no clocks for it.

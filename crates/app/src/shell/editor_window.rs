@@ -7,14 +7,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aioscreen_lcd::DeviceInfo;
-use aioscreen_player::{PreviewPhase, ThemeWatch, VideoOptions, PREVIEW_EVERY};
-use aioscreen_theme::ThemeDocument;
+use aioscreen_player::{
+    panel_marks, Bounds, PreviewPhase, Settings, ThemeWatch, VideoOptions, PREVIEW_EVERY,
+};
+use aioscreen_theme::{EditError, Theme, ThemeDocument, Toward};
 use aioscreenlite::canvas::{Canvas, CanvasEnv, Frame};
 use aioscreenlite::editor::{DiskChange, ItemBox, Session};
 use aioscreenlite::engine::{Status, EDITABLE_SIZE};
 use aioscreenlite::model::SettingsModel;
 use aioscreenlite::recycle::recycle;
-use aioscreenlite::ui::{EditorBox, EditorDialog, EditorLayer, EditorWindow};
+use aioscreenlite::ui::{
+    EditorBox, EditorDialog, EditorGuide, EditorLayer, EditorPanel, EditorRect, EditorWindow,
+};
 use slint::{CloseRequestResponse, ComponentHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
@@ -78,7 +82,41 @@ enum After {
     New,
 }
 
-fn box_rows(boxes: &[ItemBox], selected: Option<&str>) -> Vec<EditorBox> {
+fn rect(b: Bounds) -> EditorRect {
+    EditorRect {
+        x: b.left as f32,
+        y: b.top as f32,
+        w: b.width as f32,
+        h: b.height as f32,
+    }
+}
+
+/// What the LCD hides of `theme`'s canvas with these settings, in the
+/// Theme's own pixels.
+fn panel_of(theme: &Theme, device: &DeviceInfo, settings: &Settings) -> EditorPanel {
+    let Some(screen) = settings.screen(device) else {
+        return EditorPanel::default();
+    };
+    let marks = panel_marks(device, screen);
+    let ratio = f64::from(theme.width) / f64::from(device.canvas_size().0);
+    let scaled = |b: Bounds| {
+        rect(Bounds {
+            left: b.left * ratio,
+            top: b.top * ratio,
+            width: b.width * ratio,
+            height: b.height * ratio,
+        })
+    };
+    EditorPanel {
+        shown: true,
+        cut: scaled(marks.cut),
+        margin: scaled(marks.margin),
+        hole_x: (marks.hole.0 * ratio) as f32,
+        hole_y: (marks.hole.1 * ratio) as f32,
+    }
+}
+
+fn box_rows(boxes: &[ItemBox], selected: &[String]) -> Vec<EditorBox> {
     boxes
         .iter()
         .map(|b| EditorBox {
@@ -88,7 +126,7 @@ fn box_rows(boxes: &[ItemBox], selected: Option<&str>) -> Vec<EditorBox> {
             y: b.bounds.top as f32,
             w: b.bounds.width as f32,
             h: b.bounds.height as f32,
-            selected: selected == Some(b.id.as_str()),
+            selected: selected.contains(&b.id),
             placeholder: b.placeholder,
         })
         .collect()
@@ -111,12 +149,19 @@ impl Editor {
         ui.set_disk_changed(session.conflict());
         ui.set_problem(self.problem.clone().into());
         ui.set_status(self.status_line(status).into());
-        let selected = session.selected();
+        let selected = session.selection();
+        ui.set_selected_count(selected.len() as i32);
+        ui.set_marquee(session.marquee().map(rect).unwrap_or_default());
+        let guides = session.guides().iter().map(|g| EditorGuide {
+            vertical: g.vertical,
+            at: g.at as f32,
+        });
+        sync(ui.get_guides(), guides.collect(), |m| ui.set_guides(m));
         let layers: Vec<EditorLayer> = session
             .layers()
             .into_iter()
             .map(|l| EditorLayer {
-                selected: selected == Some(l.id.as_str()),
+                selected: selected.contains(&l.id),
                 id: l.id.into(),
                 label: l.label.into(),
                 placeholder: l.placeholder,
@@ -243,6 +288,11 @@ impl App {
                 .canvas
                 .set_screen(settings.settings().screen(&editor.device));
             editor.chosen = settings.settings().theme.clone();
+            editor.ui.set_panel(panel_of(
+                editor.session.theme(),
+                &editor.device,
+                settings.settings(),
+            ));
             editor.sync(&self.shown);
         }
     }
@@ -258,6 +308,35 @@ impl App {
         } else {
             editor.sync(&self.shown);
         }
+    }
+
+    /// An edit of the selection, which may be refused in part: the toolbar
+    /// then says why.
+    fn editor_try(&mut self, f: impl FnOnce(&mut Session) -> Result<bool, EditError>) {
+        let mut refused = None;
+        self.editor_edit(|s, _| match f(s) {
+            Ok(changed) => changed,
+            Err(why) => {
+                refused = Some(why);
+                true
+            }
+        });
+        if let (Some(why), Some(editor)) = (refused, &mut self.editor) {
+            editor.problem = why.to_string();
+            editor.sync(&self.shown);
+        }
+    }
+
+    fn editor_copy(&mut self) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        editor.note = match editor.session.copy() {
+            0 => return,
+            1 => "Copied 1 Item".into(),
+            n => format!("Copied {n} Items"),
+        };
+        editor.sync(&self.shown);
     }
 
     /// Cancel and Reload: the file as it is on disk replaces the document.
@@ -457,6 +536,7 @@ impl App {
         ui.set_canvas_w(width as f32);
         ui.set_canvas_h(height as f32);
         wire(&ui);
+        ui.set_panel(panel_of(session.theme(), &device, settings.settings()));
         inspector::wire(&ui);
         let watch = ThemeWatch::start(&self.library, || {
             let _ = slint::invoke_from_event_loop(|| run_in_app(App::editor_disk_changed));
@@ -595,24 +675,61 @@ fn wire(ui: &EditorWindow) {
     ui.on_redo(|| {
         with_app(|app| app.editor_edit(|s, _| s.redo()));
     });
-    ui.on_select_layer(|id| {
+    ui.on_select_layer(|id, ctrl| {
         with_app(|app| {
             app.editor_edit(|s, _| {
-                s.select(Some(id.to_string()));
+                if ctrl {
+                    s.toggle(&id);
+                } else {
+                    s.select(Some(id.to_string()));
+                }
                 false
             })
         });
     });
-    ui.on_canvas_press(|x, y| {
+    ui.on_deselect(|| {
+        with_app(|app| {
+            app.editor_edit(|s, _| {
+                s.release();
+                s.select(None);
+                false
+            })
+        });
+    });
+    ui.on_canvas_press(|x, y, ctrl, handle| {
         with_app(|app| {
             app.editor_edit(|s, boxes| {
-                s.press(boxes, f64::from(x), f64::from(y));
+                let at = (f64::from(x), f64::from(y));
+                s.press(boxes, at, ctrl, f64::from(handle));
                 false
             })
         });
     });
-    ui.on_canvas_drag(|x, y| {
-        with_app(|app| app.editor_edit(|s, _| s.drag_to(f64::from(x), f64::from(y))));
+    ui.on_canvas_drag(|x, y, snap| {
+        with_app(|app| {
+            app.editor_edit(|s, _| s.drag_to(f64::from(x), f64::from(y), f64::from(snap)))
+        });
+    });
+    ui.on_duplicate(|| {
+        with_app(|app| app.editor_try(Session::duplicate));
+    });
+    ui.on_paste(|| {
+        with_app(|app| app.editor_try(Session::paste));
+    });
+    ui.on_remove_items(|| {
+        with_app(|app| app.editor_try(Session::delete));
+    });
+    ui.on_copy(|| {
+        with_app(App::editor_copy);
+    });
+    ui.on_bring_forward(|| {
+        with_app(|app| app.editor_edit(|s, _| s.reorder(Toward::Front)));
+    });
+    ui.on_send_back(|| {
+        with_app(|app| app.editor_edit(|s, _| s.reorder(Toward::Back)));
+    });
+    ui.on_move_layer(|id, row| {
+        with_app(|app| app.editor_edit(|s, _| s.move_layer(&id, row.max(0) as usize)));
     });
     ui.on_canvas_release(|| {
         with_app(|app| {

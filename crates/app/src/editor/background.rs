@@ -28,7 +28,7 @@ pub fn import_background(library: &Library, source: &Path, ffmpeg: Option<&Path>
 impl Session {
     /// The Background is selected, rather than an Item or nothing.
     pub fn background_selected(&self) -> bool {
-        self.background
+        self.background && self.selected.is_empty()
     }
 
     /// The frame of a moving Background the canvas and the card picture show,
@@ -86,6 +86,7 @@ impl Session {
                 zoom: window.zoom(),
             },
             style: None,
+            mixed: Vec::new(),
         }
     }
 

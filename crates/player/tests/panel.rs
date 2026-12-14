@@ -5,7 +5,7 @@
 
 mod common;
 
-use aioscreen_player::{mask_unseen, to_panel, Settings};
+use aioscreen_player::{mask_unseen, panel_marks, to_panel, Settings};
 use common::*;
 use image::{Rgb, RgbImage};
 
@@ -134,4 +134,42 @@ fn masking_a_canvas_hides_exactly_what_the_panel_does_not_show() {
     let shown = lit(&white_frame(&settings));
     assert_eq!(lit(&masked), shown);
     assert_eq!(lit(&frame(masked, &settings)), shown);
+}
+
+#[test]
+fn the_marks_are_the_strip_the_mask_blacks_out_and_the_margin_is_across_from_it() {
+    let lcd = connected_lcd();
+    let mut info = lcd.info().clone();
+    let settings = Settings::default();
+    let screen = settings.screen(&info).expect("a panel with a camera hole");
+    for angle in [0, 90, 180, 270] {
+        info.angle = angle;
+        let (w, h) = info.canvas_size();
+        let white = RgbImage::from_pixel(w, h, WHITE);
+        let masked = mask_unseen(white, &info, screen);
+        let marks = panel_marks(&info, screen);
+        // The middle of each edge, clear of the rounded corners.
+        for (x, y) in [(w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2)] {
+            let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let cut = marks.cut;
+            let inside = px > cut.left
+                && px < cut.left + cut.width
+                && py > cut.top
+                && py < cut.top + cut.height;
+            assert_eq!(dark(&masked, x, y), inside, "angle {angle} at {x},{y}");
+        }
+        // The margin is outside the canvas, on the other side from the cut.
+        let (hx, hy) = marks.hole;
+        let off = hx < 0.0 || hy < 0.0 || hx > f64::from(w) || hy > f64::from(h);
+        assert!(off, "angle {angle}: the hole at {hx},{hy}");
+        let across = (
+            f64::from(w) - (marks.cut.left + marks.cut.width / 2.0),
+            f64::from(h) - (marks.cut.top + marks.cut.height / 2.0),
+        );
+        let toward = |a: f64, b: f64, mid: f64| (a - mid) * (b - mid) >= 0.0;
+        assert!(
+            toward(hx, across.0, f64::from(w) / 2.0) && toward(hy, across.1, f64::from(h) / 2.0),
+            "angle {angle}: the hole is not across from the cut"
+        );
+    }
 }
