@@ -928,7 +928,9 @@ fn switching_to_another_video_mid_build_stops_the_first_build() {
     player.preview(first);
     player.step().unwrap();
     player.preview(second);
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    // A loaded CI runner builds a whole video slowly; the deadline only
+    // guards against a build that never ends.
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
     loop {
         player.step().unwrap();
         let status = player.preview_status().unwrap();

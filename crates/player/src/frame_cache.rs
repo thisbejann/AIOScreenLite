@@ -198,11 +198,18 @@ impl FrameCacheStore {
     ) -> Result<(), PlayerError> {
         let tmp = build_dir(dir);
         let _ = fs::remove_dir_all(&tmp);
+        if progress.is_some_and(BuildProgress::is_cancelled) {
+            return Err(media("the build was cancelled".to_owned()));
+        }
         let mut writer = FrameCacheWriter::create(&tmp, request.fps)?;
         if let Some(progress) = progress {
             progress.done.store(0, Ordering::Relaxed);
             let frames = probe_frames(ffmpeg, request.video, request.fps);
             progress.total.store(frames.unwrap_or(0), Ordering::Relaxed);
+            if progress.is_cancelled() {
+                let _ = fs::remove_dir_all(&tmp);
+                return Err(media("the build was cancelled".to_owned()));
+            }
         }
         let decoded = run_ffmpeg(ffmpeg, request, |jpeg| {
             if progress.is_some_and(BuildProgress::is_cancelled) {
