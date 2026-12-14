@@ -515,6 +515,8 @@ where
                     themes = now;
                     shared.update(|s| s.themes = entries(&themes, &options.library));
                     deleted = playing.deleted(&themes);
+                    // One that would not load may now.
+                    unloadable.clear();
                     // A rename moved the file: remember where it is now.
                     if themes.iter().any(|t| t.id == playing.id) {
                         playing = Playing::new(&options.library, &playing.id);
