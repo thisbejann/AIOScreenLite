@@ -379,13 +379,13 @@ impl ThemeDocument {
     }
 }
 
-fn items_mut(json: &mut Value) -> Result<&mut Vec<Value>, EditError> {
+pub(super) fn items_mut(json: &mut Value) -> Result<&mut Vec<Value>, EditError> {
     json.get_mut("children")
         .and_then(Value::as_array_mut)
         .ok_or_else(|| EditError::Theme(crate::ThemeError::Invalid("no children list".into())))
 }
 
-fn index_of(items: &[Value], id: &str) -> Result<usize, EditError> {
+pub(super) fn index_of(items: &[Value], id: &str) -> Result<usize, EditError> {
     items
         .iter()
         .position(|item| item.get("id").and_then(Value::as_str) == Some(id))

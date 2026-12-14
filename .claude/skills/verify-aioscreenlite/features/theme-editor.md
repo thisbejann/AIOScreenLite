@@ -7,8 +7,14 @@ The Edit button on a Theme card in the settings window opens the Theme Editor: l
 - `editor-open` Edit shows only on 2400x1080 Themes; the window is titled `AIOScreenLite Theme Editor · <label>`.
 - `editor-canvas` the canvas is the Frame Tap frame for the same document (same Background, fonts, readings).
 - `editor-move` click or layer selects; drag, arrow keys (1 px, Shift 10 px), Ctrl+Z / Ctrl+Y.
-- `editor-inspector` Position, Content and Style fields for the selected Item; source, time format, font and colour pickers take the column over (Back or Escape returns). Fields apply as typed; arrow keys in a field do not move the Item.
+- `editor-inspector` Position, Content and Style fields for the selected Item, or those the selected Items share, blank where they differ; source, time format, font and colour pickers take the column over (Back or Escape returns). Fields apply as typed; arrow keys in a field do not move the Item.
 - `editor-add` Add reading / Add text put a new Item at the middle of the canvas, selected.
+- `editor-scale` dragging a corner handle of the one selected Item scales it about its centre.
+- `editor-snap` a dragged Item snaps to canvas edges, centre and other Items, with guide lines; Alt turns it off.
+- `editor-select` Ctrl+click (canvas or layer) and a box dragged from empty canvas select several Items, which move together.
+- `editor-arrange` Ctrl+D, Ctrl+C / Ctrl+V, Delete (or the buttons beside "Layers"), Bring forward / Send back, and a dragged layer row.
+- `editor-view` Ctrl+wheel zooms at the pointer, a middle drag pans, Ctrl+0 fits again.
+- `editor-panel` with Hide the camera hole on, the margin and hole sit left of the canvas and the hidden strip is shaded on its right.
 - `editor-save` Save (Ctrl+S) makes or updates the Edited Copy and `media/image/<id>.jpg`; the gallery card shows it.
 - `editor-cancel-close` Cancel reverts to the last save; closing with unsaved edits asks (Save / Discard / Keep editing), and so do tray Quit and Edit on another card.
 - `editor-disk` a change on disk reloads a clean editor, or shows "Changed on disk" with Reload / Keep mine; our own saves do not.

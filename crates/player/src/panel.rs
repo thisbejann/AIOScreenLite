@@ -4,6 +4,8 @@
 use aioscreen_lcd::{DeviceInfo, Screen};
 use image::{imageops, RgbImage};
 
+use crate::Bounds;
+
 /// The Vendor App never drives the panel at full level: it scales the user's
 /// brightness by 0.8 (`brightnessRatio`) and applies it to the pixels.
 const BRIGHTNESS_RATIO: f32 = 0.8;
@@ -39,6 +41,44 @@ pub fn to_panel(
         }
     }
     frame
+}
+
+/// What the panel does with a canvas's edge through a `screen`, in canvas
+/// pixels: for an editor to draw over its picture of the canvas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelMarks {
+    /// The strip of the canvas the panel does not show.
+    pub cut: Bounds,
+    /// The black margin the panel shows instead, beyond the opposite edge.
+    pub margin: Bounds,
+    /// The middle of the camera hole, inside the margin.
+    pub hole: (f64, f64),
+}
+
+/// [`PanelMarks`] for a panel mounted at `info.angle`. The margin lies along
+/// the panel's own top edge, where the camera hole is.
+pub fn panel_marks(info: &DeviceInfo, screen: Screen) -> PanelMarks {
+    let (w, h) = info.canvas_size();
+    let (w, h) = (f64::from(w), f64::from(h));
+    let m = f64::from(screen.margin_top);
+    let strip = |left, top, width, height| Bounds {
+        left,
+        top,
+        width,
+        height,
+    };
+    // Which canvas edge is the panel's top.
+    let (cut, margin) = match info.angle {
+        90 => (strip(w - m, 0.0, m, h), strip(-m, 0.0, m, h)),
+        180 => (strip(0.0, 0.0, w, m), strip(0.0, h, w, m)),
+        270 => (strip(0.0, 0.0, m, h), strip(w, 0.0, m, h)),
+        _ => (strip(0.0, h - m, w, m), strip(0.0, -m, w, m)),
+    };
+    let hole = (
+        margin.left + margin.width / 2.0,
+        margin.top + margin.height / 2.0,
+    );
+    PanelMarks { cut, margin, hole }
 }
 
 /// Blacks out, on a canvas, what the panel does not show of it through

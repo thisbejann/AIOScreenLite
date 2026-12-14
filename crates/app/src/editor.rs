@@ -11,8 +11,12 @@ use aioscreen_theme::{content_hash, EditError, Saved, Theme, ThemeDocument, Widg
 use serde_json::Value;
 
 mod inspector;
+mod snap;
+mod tools;
 
-pub use inspector::{source_label, time_formats, Content, Edit, Inspector, Style};
+pub use inspector::{source_label, time_formats, Content, Edit, Inspector, Mixed, Style};
+pub use snap::Guide;
+use tools::Drag;
 
 /// An Item's box on the Theme's canvas, in the Theme's own pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -147,15 +151,6 @@ impl fmt::Display for SaveError {
     }
 }
 
-struct Drag {
-    id: String,
-    /// Where the pointer was, and the Item, when the drag began.
-    grab: (f64, f64),
-    origin: (f64, f64),
-    /// The undo depth before the drag, so it undoes as one step.
-    mark: usize,
-}
-
 /// A Theme open in the editor.
 pub struct Session {
     doc: ThemeDocument,
@@ -163,8 +158,13 @@ pub struct Session {
     saved: Value,
     /// The fingerprint of the file as we last wrote or read it.
     disk: u64,
-    selected: Option<String>,
+    /// The selected Items' ids.
+    selected: Vec<String>,
     drag: Option<Drag>,
+    guides: Vec<Guide>,
+    /// What Ctrl+C copied, and how often it has been pasted since.
+    clipboard: Vec<Value>,
+    pastes: u32,
     run: Option<inspector::Run>,
     conflict: bool,
 }
@@ -178,8 +178,11 @@ impl Session {
             saved: doc.json().clone(),
             doc,
             disk,
-            selected: None,
+            selected: Vec::new(),
             drag: None,
+            guides: Vec::new(),
+            clipboard: Vec::new(),
+            pastes: 0,
             run: None,
             conflict: false,
         })
@@ -210,13 +213,43 @@ impl Session {
         self.conflict
     }
 
+    /// The selected Item, when it is the only one.
     pub fn selected(&self) -> Option<&str> {
-        self.selected.as_deref()
+        match &self.selected[..] {
+            [id] => Some(id),
+            _ => None,
+        }
     }
 
+    /// Every selected Item's id.
+    pub fn selection(&self) -> &[String] {
+        &self.selected
+    }
+
+    /// Selects one Item alone, or nothing.
     pub fn select(&mut self, id: Option<String>) {
         self.run = None;
-        self.selected = id.filter(|id| self.widget(id).is_some());
+        self.selected = id
+            .into_iter()
+            .filter(|id| self.widget(id).is_some())
+            .collect();
+    }
+
+    /// Adds an Item to the selection, or takes it out.
+    pub fn toggle(&mut self, id: &str) {
+        self.run = None;
+        if let Some(at) = self.selected.iter().position(|s| s == id) {
+            self.selected.remove(at);
+        } else if self.widget(id).is_some() {
+            self.selected.push(id.to_owned());
+        }
+    }
+
+    /// Drops from the selection what the document no longer has.
+    fn keep_existing(&mut self) {
+        let mut selected = std::mem::take(&mut self.selected);
+        selected.retain(|id| self.widget(id).is_some());
+        self.selected = selected;
     }
 
     fn widget(&self, id: &str) -> Option<&Widget> {
@@ -239,64 +272,6 @@ impl Session {
             .collect()
     }
 
-    /// The pointer went down at `(x, y)`: select what is there and start
-    /// dragging it, or select nothing.
-    pub fn press(&mut self, boxes: &[ItemBox], x: f64, y: f64) {
-        self.release();
-        let hit = item_at(boxes, x, y).map(|b| b.id.clone());
-        self.select(hit);
-        let Some(id) = self.selected.clone() else {
-            return;
-        };
-        if let Some(widget) = self.widget(&id) {
-            self.drag = Some(Drag {
-                origin: (widget.x, widget.y),
-                grab: (x, y),
-                mark: self.doc.undo_depth(),
-                id,
-            });
-        }
-    }
-
-    /// The pointer moved to `(x, y)` with the button down: the Item follows,
-    /// to the pixel. True when the document changed.
-    pub fn drag_to(&mut self, x: f64, y: f64) -> bool {
-        let Some(drag) = &self.drag else {
-            return false;
-        };
-        let target = (
-            (drag.origin.0 + x - drag.grab.0).round(),
-            (drag.origin.1 + y - drag.grab.1).round(),
-        );
-        let current = self.widget(&drag.id).map(|w| (w.x, w.y));
-        if current == Some(target) {
-            return false;
-        }
-        let id = drag.id.clone();
-        self.doc.move_item(&id, target.0, target.1).is_ok()
-    }
-
-    /// The pointer went up: the drag so far is one step to undo.
-    pub fn release(&mut self) {
-        self.run = None;
-        if let Some(drag) = self.drag.take() {
-            self.doc.merge_undo_since(drag.mark);
-        }
-    }
-
-    /// Moves the selected Item by whole pixels. True when it moved.
-    pub fn nudge(&mut self, dx: i32, dy: i32) -> bool {
-        self.release();
-        let Some(id) = self.selected.clone() else {
-            return false;
-        };
-        let Some(widget) = self.widget(&id) else {
-            return false;
-        };
-        let to = (widget.x + f64::from(dx), widget.y + f64::from(dy));
-        self.doc.move_item(&id, to.0, to.1).is_ok()
-    }
-
     /// The name the file has: Delete asks about that one.
     pub fn saved_label(&self) -> &str {
         self.doc.saved_label()
@@ -311,14 +286,14 @@ impl Session {
     pub fn undo(&mut self) -> bool {
         self.release();
         let changed = self.doc.undo();
-        self.select(self.selected.clone());
+        self.keep_existing();
         changed
     }
 
     pub fn redo(&mut self) -> bool {
         self.release();
         let changed = self.doc.redo();
-        self.select(self.selected.clone());
+        self.keep_existing();
         changed
     }
 
@@ -357,8 +332,7 @@ impl Session {
         self.drag = None;
         self.run = None;
         self.conflict = false;
-        let selected = self.selected.clone();
-        self.select(selected);
+        self.keep_existing();
         Ok(())
     }
 
