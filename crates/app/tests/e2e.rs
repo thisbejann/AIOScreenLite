@@ -480,7 +480,7 @@ fn the_theme_editor_opens_moves_saves_and_closes() {
 #[test]
 fn closing_the_theme_editor_with_unsaved_edits_asks_first() {
     let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
-    let app = editor_app("editor-prompt");
+    let mut app = editor_app("editor-prompt");
     if let Err(why) = open_editor(&app) {
         return skip(&format!("the Theme Editor cannot be opened here: {why}"));
     }
@@ -513,6 +513,38 @@ fn closing_the_theme_editor_with_unsaved_edits_asks_first() {
     ui(&["close", EDITOR_WINDOW]).unwrap();
     ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
     window_gone(EDITOR_WINDOW);
+    assert!(edited_copy(&app).is_none(), "discarded edits are not saved");
+
+    // Edit on another card asks first, then opens that Theme.
+    let space = format!("{EDITOR_WINDOW} · Space");
+    open_editor(&app).unwrap();
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    ui(&["key", EDITOR_WINDOW, "Right"]).unwrap();
+    ui(&["invoke", SETTINGS_WINDOW, "Edit Space"]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Keep editing"), "asked before leaving");
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    app.window(&space).unwrap();
+
+    // Quit from the tray asks too.
+    ui(&["invoke", SETTINGS_WINDOW, "Edit WatchingUniverse"]).unwrap();
+    app.window(&format!("{EDITOR_WINDOW} · WatchingUniverse"))
+        .unwrap();
+    ui(&["invoke", EDITOR_WINDOW, TEMPERATURE]).unwrap();
+    ui(&["key", EDITOR_WINDOW, "Right"]).unwrap();
+    if let Err(why) = tray(&["Quit"]) {
+        return skip(&format!("the tray menu cannot be driven here: {why}"));
+    }
+    assert!(
+        shows(EDITOR_WINDOW, "Keep editing"),
+        "asked before quitting"
+    );
+    assert!(app.child.try_wait().unwrap().is_none(), "still running");
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the app is still running");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     assert!(edited_copy(&app).is_none(), "discarded edits are not saved");
 }
 

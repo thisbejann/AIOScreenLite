@@ -11,7 +11,7 @@ use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_lcd::protocol::{encode_command, Command};
 use aioscreen_lcd::{DeviceInfo, Lcd};
 use aioscreen_player::{
-    load_scene, Clock, FontBook, Renderer, SharedReadings, SystemClock, VideoOptions,
+    load_scene, Bounds, Clock, FontBook, Renderer, SharedReadings, SystemClock, VideoOptions,
 };
 use aioscreen_theme::{Library, ThemeDocument};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
@@ -73,10 +73,12 @@ fn boxes() -> Vec<ItemBox> {
     vec![ItemBox {
         id: ST01.into(),
         label: "Text \"CPU\" (st01)".into(),
-        left: 67.0,
-        top: 802.0,
-        width: 100.0,
-        height: 50.0,
+        bounds: Bounds {
+            left: 67.0,
+            top: 802.0,
+            width: 100.0,
+            height: 50.0,
+        },
         placeholder: false,
     }]
 }
@@ -147,7 +149,7 @@ fn the_first_save_makes_an_edited_copy_with_a_picture_and_later_saves_replace_it
     session.nudge(5, 0);
 
     let jpeg = b"\xff\xd8not really a picture";
-    let first = session.save(library.root(), jpeg).unwrap();
+    let first = session.save(library.root(), Some(jpeg)).unwrap();
     assert!(first.copied);
     assert_eq!(first.label, "WatchingUniverse (edited)");
     assert_eq!(std::fs::read(universe(&dir)).unwrap(), original);
@@ -158,7 +160,7 @@ fn the_first_save_makes_an_edited_copy_with_a_picture_and_later_saves_replace_it
     assert!(picture.contains(&session.theme().id));
 
     session.nudge(5, 0);
-    let second = session.save(library.root(), jpeg).unwrap();
+    let second = session.save(library.root(), Some(jpeg)).unwrap();
     assert!(!second.copied);
     assert_eq!(second.path, first.path);
     let reopened = Session::open(&second.path).unwrap();
@@ -171,7 +173,7 @@ fn our_own_save_is_not_a_change_on_disk_but_an_outside_one_is() {
     let mut session = Session::open(universe(&dir)).unwrap();
     session.select(Some(ST01.into()));
     session.nudge(1, 0);
-    session.save(library.root(), b"x").unwrap();
+    session.save(library.root(), Some(b"x")).unwrap();
     assert_eq!(session.disk_changed(), DiskChange::None, "our own save");
 
     // `aioscreen theme move`, from outside.
@@ -189,7 +191,7 @@ fn an_outside_change_with_unsaved_edits_waits_for_an_answer() {
     let mut session = Session::open(universe(&dir)).unwrap();
     session.select(Some(ST01.into()));
     session.nudge(1, 0);
-    session.save(library.root(), b"x").unwrap();
+    session.save(library.root(), Some(b"x")).unwrap();
     session.nudge(0, 1);
     assert!(session.dirty());
 
@@ -204,6 +206,10 @@ fn an_outside_change_with_unsaved_edits_waits_for_an_answer() {
     assert!(!session.conflict());
     assert_eq!(session.disk_changed(), DiskChange::None, "asked once");
     assert!(session.dirty());
+    // Undoing every edit of mine is not "saved": the file holds theirs.
+    while session.undo() {}
+    assert!(session.dirty(), "mine can still be saved over theirs");
+    session.redo();
 
     // The other answer: take the file's.
     other.move_item("st01", 10.0, 20.0).unwrap();
@@ -220,14 +226,14 @@ fn cancel_goes_back_to_the_last_save() {
     let mut session = Session::open(universe(&dir)).unwrap();
     session.select(Some(ST01.into()));
     session.nudge(10, 0);
-    session.cancel().unwrap();
+    session.reload().unwrap();
     assert_eq!(position(&session, "st01"), (67.0, 802.0));
     assert!(!session.dirty());
 
     session.nudge(10, 0);
-    session.save(library.root(), b"x").unwrap();
+    session.save(library.root(), Some(b"x")).unwrap();
     session.nudge(10, 0);
-    session.cancel().unwrap();
+    session.reload().unwrap();
     assert_eq!(position(&session, "st01"), (77.0, 802.0));
 }
 
@@ -272,8 +278,8 @@ fn the_canvas_is_the_players_render_of_the_document() {
 
     // The boxes are in the Theme's pixels: "CPU" is drawn at (67, 802).
     let cpu = frame.boxes.iter().find(|b| b.id == ST01).unwrap();
-    assert!((cpu.left - 67.0).abs() < 1.0 && (cpu.top - 802.0).abs() < 1.0);
-    assert!(cpu.width > 20.0 && cpu.height > 20.0);
+    assert!((cpu.bounds.left - 67.0).abs() < 1.0 && (cpu.bounds.top - 802.0).abs() < 1.0);
+    assert!(cpu.bounds.width > 20.0 && cpu.bounds.height > 20.0);
     assert!(frame.boxes.iter().any(|b| b.id.ends_with("st02")));
 
     // The card's picture is the same frame, as a JPEG.

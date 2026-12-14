@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use aioscreen_player::Bounds;
 use aioscreen_theme::{content_hash, EditError, Saved, Theme, ThemeDocument, Widget, WidgetKind};
 use serde_json::Value;
 
@@ -13,20 +14,15 @@ use serde_json::Value;
 pub struct ItemBox {
     pub id: String,
     pub label: String,
-    pub left: f64,
-    pub top: f64,
-    pub width: f64,
-    pub height: f64,
+    pub bounds: Bounds,
     /// The player cannot draw this Item: the canvas shows a labelled box.
     pub placeholder: bool,
 }
 
 impl ItemBox {
     fn contains(&self, x: f64, y: f64) -> bool {
-        x >= self.left
-            && x <= self.left + self.width
-            && y >= self.top
-            && y <= self.top + self.height
+        let b = self.bounds;
+        x >= b.left && x <= b.left + b.width && y >= b.top && y <= b.top + b.height
     }
 }
 
@@ -55,6 +51,16 @@ pub fn item_label(widget: &Widget) -> String {
     format!("{} ({short})", what.trim())
 }
 
+/// An Item the player cannot draw.
+fn placeholder(widget: &Widget) -> bool {
+    widget.kind == WidgetKind::Other
+}
+
+/// The Item on top at a point of the canvas.
+pub fn item_at(boxes: &[ItemBox], x: f64, y: f64) -> Option<&ItemBox> {
+    boxes.iter().rev().find(|b| b.contains(x, y))
+}
+
 /// A hit box for an Item whose text is empty or that has no size to speak of.
 const MIN_BOX: f64 = 24.0;
 
@@ -64,31 +70,33 @@ const PLACEHOLDER_BOX: (f64, f64) = (160.0, 60.0);
 /// The boxes of a Theme's Items in drawing order, from the renderer's
 /// bounds for the Items it draws (`drawn`, in their own order) and the
 /// Item's own size for the ones it does not.
-pub fn item_boxes(theme: &Theme, drawn: &[aioscreen_player::Bounds]) -> Vec<ItemBox> {
+pub fn item_boxes(theme: &Theme, drawn: &[Bounds]) -> Vec<ItemBox> {
     let mut drawn = drawn.iter();
     theme
         .widgets
         .iter()
         .filter_map(|w| {
-            let placeholder = w.kind == WidgetKind::Other;
-            let (left, top, width, height) = if placeholder {
+            let placeholder = placeholder(w);
+            let mut bounds = if placeholder {
                 let (width, height) = w.size.unwrap_or(PLACEHOLDER_BOX);
-                (w.x, w.y, width, height)
+                Bounds {
+                    left: w.x,
+                    top: w.y,
+                    width,
+                    height,
+                }
             } else {
-                let b = drawn.next()?;
-                (b.left, b.top, b.width, b.height)
+                *drawn.next()?
             };
             if w.id.is_empty() {
                 return None;
             }
-            let (width, height) = (width.max(MIN_BOX), height.max(MIN_BOX));
+            bounds.width = bounds.width.max(MIN_BOX);
+            bounds.height = bounds.height.max(MIN_BOX);
             Some(ItemBox {
                 id: w.id.clone(),
                 label: item_label(w),
-                left,
-                top,
-                width,
-                height,
+                bounds,
                 placeholder,
             })
         })
@@ -173,7 +181,11 @@ impl Session {
     }
 
     pub fn select(&mut self, id: Option<String>) {
-        self.selected = id.filter(|id| self.doc.theme().widgets.iter().any(|w| &w.id == id));
+        self.selected = id.filter(|id| self.widget(id).is_some());
+    }
+
+    fn widget(&self, id: &str) -> Option<&Widget> {
+        self.doc.theme().widgets.iter().find(|w| w.id == id)
     }
 
     /// The Items from the top of the Theme down, for the layer list.
@@ -187,26 +199,21 @@ impl Session {
             .map(|w| Layer {
                 id: w.id.clone(),
                 label: item_label(w),
-                placeholder: w.kind == WidgetKind::Other,
+                placeholder: placeholder(w),
             })
             .collect()
-    }
-
-    /// The Item on top at a point of the canvas.
-    pub fn item_at(boxes: &[ItemBox], x: f64, y: f64) -> Option<&ItemBox> {
-        boxes.iter().rev().find(|b| b.contains(x, y))
     }
 
     /// The pointer went down at `(x, y)`: select what is there and start
     /// dragging it, or select nothing.
     pub fn press(&mut self, boxes: &[ItemBox], x: f64, y: f64) {
         self.release();
-        let hit = Self::item_at(boxes, x, y).map(|b| b.id.clone());
+        let hit = item_at(boxes, x, y).map(|b| b.id.clone());
         self.select(hit);
         let Some(id) = self.selected.clone() else {
             return;
         };
-        if let Some(widget) = self.doc.theme().widgets.iter().find(|w| w.id == id) {
+        if let Some(widget) = self.widget(&id) {
             self.drag = Some(Drag {
                 origin: (widget.x, widget.y),
                 grab: (x, y),
@@ -226,13 +233,7 @@ impl Session {
             (drag.origin.0 + x - drag.grab.0).round(),
             (drag.origin.1 + y - drag.grab.1).round(),
         );
-        let current = self
-            .doc
-            .theme()
-            .widgets
-            .iter()
-            .find(|w| w.id == drag.id)
-            .map(|w| (w.x, w.y));
+        let current = self.widget(&drag.id).map(|w| (w.x, w.y));
         if current == Some(target) {
             return false;
         }
@@ -253,7 +254,7 @@ impl Session {
         let Some(id) = self.selected.clone() else {
             return false;
         };
-        let Some(widget) = self.doc.theme().widgets.iter().find(|w| w.id == id) else {
+        let Some(widget) = self.widget(&id) else {
             return false;
         };
         let to = (widget.x + f64::from(dx), widget.y + f64::from(dy));
@@ -274,15 +275,18 @@ impl Session {
         changed
     }
 
-    /// Writes the document, and `preview_jpeg` as the picture of it the
+    /// Writes the document, and `preview_jpeg`, when there is one, as the picture of it the
     /// Theme picker shows. The first save of a Vendor App Theme makes an
     /// Edited Copy (ADR 0005); the session continues on the copy.
-    pub fn save(&mut self, library_root: &Path, preview_jpeg: &[u8]) -> Result<Saved, EditError> {
+    pub fn save(
+        &mut self,
+        library_root: &Path,
+        preview_jpeg: Option<&[u8]>,
+    ) -> Result<Saved, EditError> {
         self.release();
-        let saved = if preview_jpeg.is_empty() {
-            self.doc.save()?
-        } else {
-            self.doc.save_with_preview(library_root, preview_jpeg)?
+        let saved = match preview_jpeg {
+            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg)?,
+            None => self.doc.save()?,
         };
         self.saved = self.doc.json().clone();
         self.disk = content_hash(self.doc.to_json_string().as_bytes());
@@ -290,13 +294,7 @@ impl Session {
         Ok(saved)
     }
 
-    /// Throws the edits away: the Theme as it was last saved.
-    pub fn cancel(&mut self) -> Result<(), EditError> {
-        self.release();
-        self.reload()
-    }
-
-    /// Reads the file again, dropping what was edited.
+    /// Reads the file again, dropping what was edited (Cancel and Reload).
     pub fn reload(&mut self) -> Result<(), EditError> {
         let doc = ThemeDocument::open(self.doc.path())?;
         self.disk = fingerprint(self.doc.path()).unwrap_or(self.disk);
@@ -312,6 +310,11 @@ impl Session {
     /// "Keep mine": the file's current content is seen and ignored; the next
     /// save replaces it.
     pub fn keep_mine(&mut self) {
+        // Unsaved is now measured against their file, so undoing every edit
+        // still leaves Save enabled.
+        if let Ok(theirs) = ThemeDocument::open(self.doc.path()) {
+            self.saved = theirs.json().clone();
+        }
         self.disk = fingerprint(self.doc.path()).unwrap_or(self.disk);
         self.conflict = false;
     }

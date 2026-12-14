@@ -78,7 +78,7 @@ impl Canvas {
             .send(Job::Picture(Box::new(theme), reply))
             .map_err(|_| "the canvas stopped".to_owned())?;
         answer
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(Duration::from_secs(3))
             .map_err(|_| "drawing the picture took too long".to_owned())?
     }
 }
@@ -130,7 +130,6 @@ impl Worker {
             match job {
                 Ok(Job::Draw(theme)) => {
                     wanted = Some(*theme);
-                    // A burst: only the newest is drawn.
                     while let Ok(job) = rx.try_recv() {
                         match job {
                             Job::Draw(theme) => wanted = Some(*theme),
@@ -162,6 +161,19 @@ impl Worker {
 
     fn picture(&mut self, theme: &Theme) -> Result<Vec<u8>, String> {
         let (image, _) = self.draw(theme);
+        // A card must not show the black, or the old picture, that stands in.
+        if theme.background.media.is_some()
+            && !self
+                .backdrop
+                .as_ref()
+                .is_some_and(|(bg, _)| *bg == theme.background)
+        {
+            return Err(if self.failed.as_ref() == Some(&theme.background) {
+                "the Background would not load".into()
+            } else {
+                "the Background is still being prepared".into()
+            });
+        }
         encode_jpeg(&image, PICTURE_BYTES).map_err(|e| e.to_string())
     }
 

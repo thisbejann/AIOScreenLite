@@ -26,10 +26,43 @@ export struct EditorLayer {
     placeholder: bool,
 }
 
+// A Placeholder's outline. Slint has no dashed border.
+component Dashes inherits Rectangle {
+    clip: true;
+    for i in Math.ceil(root.width / 8px) : Rectangle {
+        x: i * 8px;
+        y: 0;
+        width: 4px;
+        height: 1px;
+        background: #ffffffb3;
+    }
+    for i in Math.ceil(root.width / 8px) : Rectangle {
+        x: i * 8px;
+        y: root.height - 1px;
+        width: 4px;
+        height: 1px;
+        background: #ffffffb3;
+    }
+    for i in Math.ceil(root.height / 8px) : Rectangle {
+        x: 0;
+        y: i * 8px;
+        width: 1px;
+        height: 4px;
+        background: #ffffffb3;
+    }
+    for i in Math.ceil(root.height / 8px) : Rectangle {
+        x: root.width - 1px;
+        y: i * 8px;
+        width: 1px;
+        height: 4px;
+        background: #ffffffb3;
+    }
+}
+
 component LayerRow inherits Rectangle {
     in property <EditorLayer> layer;
     callback chosen;
-    height: 32px;
+    height: 28px;
     border-radius: 4px;
     background: root.layer.selected ? Palette.accent-background.transparentize(0.75) : touch.has-hover ? Look.hover : transparent;
     accessible-role: button;
@@ -128,7 +161,6 @@ export component EditorWindow inherits Window {
             padding: 8px;
             spacing: 8px;
 
-            // Toolbar
             HorizontalLayout {
                 spacing: 8px;
                 height: 32px;
@@ -211,7 +243,7 @@ export component EditorWindow inherits Window {
                         }
                         ScrollView {
                             VerticalLayout {
-                                spacing: 2px;
+                                spacing: 4px;
                                 for layer in root.layers: LayerRow {
                                     layer: layer;
                                     chosen => { root.select-layer(layer.id); }
@@ -221,7 +253,6 @@ export component EditorWindow inherits Window {
                     }
                 }
 
-                // Canvas
                 area := Rectangle {
                     horizontal-stretch: 1;
                     clip: true;
@@ -247,8 +278,12 @@ export component EditorWindow inherits Window {
                             width: box.w * area.fit * 1px;
                             height: box.h * area.fit * 1px;
                             background: box.placeholder ? #ffffff26 : transparent;
-                            border-width: box.selected ? 2px : box.placeholder ? 1px : 0px;
-                            border-color: box.selected ? Palette.accent-background : #ffffffb3;
+                            border-width: box.selected ? 2px : 0px;
+                            border-color: Palette.accent-background;
+                            if box.placeholder && !box.selected: Dashes {
+                                width: parent.width;
+                                height: parent.height;
+                            }
                             if box.placeholder: Text {
                                 text: box.label;
                                 color: #ffffff;
@@ -260,9 +295,12 @@ export component EditorWindow inherits Window {
                             }
                         }
                         TouchArea {
+                            // A click selects; only a real movement drags.
+                            property <bool> dragging;
                             pointer-event(event) => {
                                 if event.button == PointerEventButton.left {
                                     if event.kind == PointerEventKind.down {
+                                        self.dragging = false;
                                         keys.focus();
                                         root.canvas-press(self.mouse-x / 1px / area.fit, self.mouse-y / 1px / area.fit);
                                     } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
@@ -271,7 +309,8 @@ export component EditorWindow inherits Window {
                                 }
                             }
                             moved => {
-                                if self.pressed {
+                                if self.pressed && (self.dragging || abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
+                                    self.dragging = true;
                                     root.canvas-drag(self.mouse-x / 1px / area.fit, self.mouse-y / 1px / area.fit);
                                 }
                             }

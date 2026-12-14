@@ -92,6 +92,18 @@ pub struct Bounds {
     pub height: f64,
 }
 
+/// Where a bar sits on the Theme's canvas: like text, the box is scaled
+/// about its centre.
+fn bar_box(w: &Widget, bar: &Bar) -> Bounds {
+    let (width, height) = (bar.width * w.scale, bar.height * w.scale_y);
+    Bounds {
+        left: w.x + bar.width / 2.0 - width / 2.0,
+        top: w.y + bar.height / 2.0 - height / 2.0,
+        width,
+        height,
+    }
+}
+
 struct TextPlace {
     size: f32,
     origin: (f64, f64),
@@ -224,13 +236,8 @@ impl Renderer {
                 let w = &drawn.widget;
                 let (left, top, width, height) = match (&w.kind, sample, &drawn.font) {
                     (WidgetKind::Progress(bar), _, _) => {
-                        let (bw, bh) = (bar.width * w.scale, bar.height * w.scale_y);
-                        (
-                            w.x + bar.width / 2.0 - bw / 2.0,
-                            w.y + bar.height / 2.0 - bh / 2.0,
-                            bw,
-                            bh,
-                        )
+                        let b = bar_box(w, bar);
+                        (b.left, b.top, b.width, b.height)
                     }
                     (_, Sample::Text(text), Some(font)) => {
                         let p = self.place_text(w, font, text);
@@ -266,9 +273,9 @@ impl Renderer {
     fn draw_bar(&self, frame: &mut RgbImage, w: &Widget, bar: &Bar, share: f64) {
         let k = self.ratio * w.scale;
         let ky = self.ratio * w.scale_y;
-        let (width, height) = (bar.width * k, bar.height * ky);
-        let left = (w.x + bar.width / 2.0) * self.ratio - width / 2.0;
-        let top = (w.y + bar.height / 2.0) * self.ratio - height / 2.0;
+        let b = bar_box(w, bar);
+        let (left, top) = (b.left * self.ratio, b.top * self.ratio);
+        let (width, height) = (b.width * self.ratio, b.height * self.ratio);
         // A non-uniform scale makes CSS corners elliptical; the smaller
         // axis keeps them inside the box.
         let radius = bar.radius * k.min(ky);

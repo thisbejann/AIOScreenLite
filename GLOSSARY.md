@@ -30,7 +30,7 @@ _Avoid_: overlay, gauge (unless it is literally a gauge)
 
 **Item**:
 Any element of a **Theme**'s `children[]`: a **Sensor Widget**, a fixed text, or a kind the player does not draw yet (bar, arc, picture, group).
-_Avoid_: element, layer, node
+_Avoid_: element, layer, node (the **Theme Editor**'s "layer list" is its list of **Items**)
 
 **Item id**:
 The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_st02`. Tools name an **Item** by any unique ending of it (`st02`).

@@ -8,7 +8,7 @@ The Edit button on a Theme card in the settings window opens the Theme Editor: l
 - `editor-canvas` the canvas is the Frame Tap frame for the same document (same Background, fonts, readings).
 - `editor-move` click or layer selects; drag, arrow keys (1 px, Shift 10 px), Ctrl+Z / Ctrl+Y.
 - `editor-save` Save (Ctrl+S) makes or updates the Edited Copy and `media/image/<id>.jpg`; the gallery card shows it.
-- `editor-cancel-close` Cancel reverts to the last save; closing with unsaved edits asks (Save / Discard / Keep editing).
+- `editor-cancel-close` Cancel reverts to the last save; closing with unsaved edits asks (Save / Discard / Keep editing), and so do tray Quit and Edit on another card.
 - `editor-disk` a change on disk reloads a clean editor, or shows "Changed on disk" with Reload / Keep mine; our own saves do not.
 - `editor-preview` Diag says `preview=showing "<label>"` while it is open and `preview=off` after.
 - `editor-memory` the window adds no measurable memory after it closes.
@@ -22,8 +22,8 @@ Left-click the tray icon, open the Theme page, press **Edit** on a card.
 Start the app on a scratch copy of the library (the editor writes Edited Copies):
 
 ```powershell
-$app = 'targeteleaseioscreenlite.exe'
-& $app --dry-run --test-ui --diag-pipe aioscreenlite-verify --tap $env:TEMPioscreenlite-verify	ap --library <scratch library> --settings <settings.toml> --cache <cache> --open-settings
+$app = 'target\release\aioscreenlite.exe'
+& $app --dry-run --test-ui --diag-pipe aioscreenlite-verify --tap $env:TEMP\aioscreenlite-verify\tap --library <scratch library> --settings <settings.toml> --cache <cache> --open-settings
 ```
 
 All by name, never by coordinates:
