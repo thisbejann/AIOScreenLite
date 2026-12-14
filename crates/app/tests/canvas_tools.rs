@@ -367,3 +367,21 @@ fn the_inspector_blanks_what_differs_and_edits_every_selected_item() {
     assert!(mixed.style.is_some());
     assert!(mixed.mixed.contains(&Mixed::Size));
 }
+
+#[test]
+fn scale_is_blank_when_only_the_heights_differ() {
+    let (dir, _library, session) = open("mixed-scale");
+    let (one, two) = (id(&session, "st01"), id(&session, "st07"));
+    let path = dir.join("themes").join(UNIVERSE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let items = json["children"].as_array_mut().unwrap();
+    items.iter_mut().find(|i| i["id"] == two.as_str()).unwrap()["scale"] =
+        serde_json::json!([1, 2]);
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let mut session = Session::open(path).unwrap();
+    session.select(Some(one.clone()));
+    session.toggle(&two);
+    assert!(session.inspector().unwrap().mixed.contains(&Mixed::Scale));
+}
