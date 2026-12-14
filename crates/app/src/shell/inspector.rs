@@ -152,7 +152,7 @@ impl Column {
                     state.set_sources(m)
                 });
             }
-            Content::Text(_) | Content::None => {}
+            Content::Text(_) | Content::None | Content::Background { .. } => {}
         }
         let Some(style) = &inspector.style else {
             return;
@@ -227,7 +227,7 @@ fn fields(i: &Inspector) -> InspectorFields {
             f.kind = InspectorKind::Bar;
             f.source_label = source_label(source).into();
         }
-        Content::None => {}
+        Content::None | Content::Background { .. } => {}
     }
     if let Some(style) = &i.style {
         f.has_style = true;

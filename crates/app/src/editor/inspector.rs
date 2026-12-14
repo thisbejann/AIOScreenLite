@@ -39,6 +39,14 @@ pub enum Content {
     },
     /// A Placeholder: position and scale only.
     None,
+    /// The Background: its x and y are those of its crop window, in percent
+    /// of the picture.
+    Background {
+        /// The media's file name; `None` when the Theme has no Background.
+        file: Option<String>,
+        /// 1 to 4.
+        zoom: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +64,8 @@ pub struct Style {
 pub enum Edit {
     X(f64),
     Y(f64),
+    /// The Background's zoom, 1 to 4.
+    Zoom(f64),
     Set(Property),
     Shadow(bool),
     ShadowX(f64),
@@ -172,6 +182,9 @@ fn style(widget: &Widget) -> Option<Style> {
 impl Session {
     /// `None` when nothing is selected, or a group, which has no fields.
     pub fn inspector(&self) -> Option<Inspector> {
+        if self.background {
+            return Some(self.background_inspector());
+        }
         let widget = self.widget(self.selected.as_deref()?)?;
         (widget.item_type != "group").then(|| Inspector {
             id: widget.id.clone(),
@@ -183,12 +196,15 @@ impl Session {
         })
     }
 
-    /// Changes one field of the selected Item. Edits of the same field of
+    /// Changes one field of the selected Item or Background. Edits of the same field of
     /// the same Item in a row are one undo step, until [`commit`](Self::commit)
     /// or another operation. True when the document changed.
     pub fn edit(&mut self, edit: Edit) -> bool {
-        let Some(id) = self.selected.clone() else {
-            return false;
+        // The Background has no Item id: no Item's is empty.
+        let id = match &self.selected {
+            _ if self.background => String::new(),
+            Some(id) => id.clone(),
+            None => return false,
         };
         let field = field(&edit);
         let same = self
@@ -209,6 +225,9 @@ impl Session {
 
     /// Writes one edit into the document. A refused value changes nothing.
     fn apply(&mut self, id: &str, edit: Edit) {
+        if self.background {
+            return self.apply_background(edit);
+        }
         let Some(widget) = self.widget(id) else {
             return;
         };
@@ -222,6 +241,8 @@ impl Session {
                 let _ = self.doc.move_item(id, x, to);
                 return;
             }
+            // Only the Background zooms.
+            Edit::Zoom(_) => return,
             Edit::Set(property) => property,
             Edit::Shadow(on) if on == shadow.is_some() => return,
             Edit::Shadow(on) => Property::Shadow(on.then_some(NEW_SHADOW)),

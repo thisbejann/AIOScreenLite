@@ -10,6 +10,7 @@ use aioscreen_player::Bounds;
 use aioscreen_theme::{content_hash, EditError, Saved, Theme, ThemeDocument, Widget, WidgetKind};
 use serde_json::Value;
 
+mod background;
 mod inspector;
 
 pub use inspector::{source_label, time_formats, Content, Edit, Inspector, Style};
@@ -164,6 +165,13 @@ pub struct Session {
     /// The fingerprint of the file as we last wrote or read it.
     disk: u64,
     selected: Option<String>,
+    /// The Background is selected, in place of an Item.
+    background: bool,
+    /// Which frame of a moving Background the canvas and the card picture
+    /// show. The document does not keep it.
+    frame: usize,
+    /// The frame the card picture was last saved with.
+    saved_frame: usize,
     drag: Option<Drag>,
     run: Option<inspector::Run>,
     conflict: bool,
@@ -179,6 +187,9 @@ impl Session {
             doc,
             disk,
             selected: None,
+            background: false,
+            frame: 0,
+            saved_frame: 0,
             drag: None,
             run: None,
             conflict: false,
@@ -195,6 +206,12 @@ impl Session {
 
     pub fn dirty(&self) -> bool {
         self.doc.json() != &self.saved
+    }
+
+    /// Save has something to write: an edit, or another still frame for the
+    /// card picture.
+    pub fn can_save(&self) -> bool {
+        self.dirty() || self.frame != self.saved_frame
     }
 
     pub fn can_undo(&self) -> bool {
@@ -216,6 +233,7 @@ impl Session {
 
     pub fn select(&mut self, id: Option<String>) {
         self.run = None;
+        self.background = false;
         self.selected = id.filter(|id| self.widget(id).is_some());
     }
 
@@ -239,12 +257,23 @@ impl Session {
             .collect()
     }
 
+    /// Forgets a selected Item that an undo or a reload took away.
+    fn drop_gone_selection(&mut self) {
+        self.run = None;
+        let gone = self.selected.as_deref();
+        if gone.is_some_and(|id| self.widget(id).is_none()) {
+            self.selected = None;
+        }
+    }
+
     /// The pointer went down at `(x, y)`: select what is there and start
-    /// dragging it, or select nothing.
+    /// dragging it, or select the Background.
     pub fn press(&mut self, boxes: &[ItemBox], x: f64, y: f64) {
         self.release();
         let hit = item_at(boxes, x, y).map(|b| b.id.clone());
+        let empty = hit.is_none();
         self.select(hit);
+        self.background = empty;
         let Some(id) = self.selected.clone() else {
             return;
         };
@@ -311,14 +340,14 @@ impl Session {
     pub fn undo(&mut self) -> bool {
         self.release();
         let changed = self.doc.undo();
-        self.select(self.selected.clone());
+        self.drop_gone_selection();
         changed
     }
 
     pub fn redo(&mut self) -> bool {
         self.release();
         let changed = self.doc.redo();
-        self.select(self.selected.clone());
+        self.drop_gone_selection();
         changed
     }
 
@@ -343,6 +372,9 @@ impl Session {
         }
         .map_err(SaveError::Edit)?;
         self.saved = self.doc.json().clone();
+        if preview_jpeg.is_some() {
+            self.saved_frame = self.frame;
+        }
         self.disk = content_hash(self.doc.to_json_string().as_bytes());
         self.conflict = false;
         Ok(saved)
@@ -355,10 +387,9 @@ impl Session {
         self.saved = doc.json().clone();
         self.doc = doc;
         self.drag = None;
-        self.run = None;
+        self.frame = self.saved_frame;
         self.conflict = false;
-        let selected = self.selected.clone();
-        self.select(selected);
+        self.drop_gone_selection();
         Ok(())
     }
 

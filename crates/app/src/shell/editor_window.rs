@@ -178,7 +178,9 @@ impl App {
         };
         editor.note.clear();
         editor.problem.clear();
-        editor.canvas.draw(editor.session.theme().clone());
+        editor
+            .canvas
+            .draw(editor.session.theme().clone(), editor.session.still_frame());
         editor.sync(&self.shown);
     }
 
@@ -250,10 +252,12 @@ impl App {
             return false;
         };
         // Nothing to save: a Vendor Theme must not grow a copy nobody edited.
-        if !editor.session.dirty() {
+        if !editor.session.can_save() {
             return true;
         }
-        let picture = editor.canvas.picture(editor.session.theme().clone());
+        let picture = editor
+            .canvas
+            .picture(editor.session.theme().clone(), editor.session.still_frame());
         let before = editor.session.theme().id.clone();
         let result = editor
             .session
