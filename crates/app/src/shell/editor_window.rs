@@ -15,13 +15,14 @@ use aioscreenlite::ui::{EditorBox, EditorLayer, EditorWindow};
 use slint::{CloseRequestResponse, ComponentHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+use super::inspector::{self, Column};
 use super::{message, run_in_app, sync, with_app, App};
 
 /// The Theme Editor while its window is open: dropped with it, which ends
 /// the canvas thread and the folder watch.
 pub(super) struct Editor {
-    ui: EditorWindow,
-    session: Session,
+    pub(super) ui: EditorWindow,
+    pub(super) session: Session,
     canvas: Canvas,
     device: DeviceInfo,
     /// The newest frame this editor's canvas drew and the window has not
@@ -31,6 +32,8 @@ pub(super) struct Editor {
     frames: Arc<Mutex<Option<Frame>>>,
     /// The Items' boxes in the newest frame the canvas drew.
     boxes: Vec<ItemBox>,
+    /// The inspector column.
+    pub(super) column: Column,
     /// What the last action did, shown in the toolbar until the next edit.
     note: String,
     problem: String,
@@ -98,6 +101,7 @@ impl Editor {
         sync(ui.get_boxes(), box_rows(&self.boxes, selected), |m| {
             ui.set_boxes(m)
         });
+        self.column.sync(ui, session.inspector());
     }
 
     fn status_line(&self, status: &Status) -> String {
@@ -200,7 +204,7 @@ impl App {
 
     /// Runs an edit on the open session; `f` says whether the document
     /// changed.
-    fn editor_edit(&mut self, f: impl FnOnce(&mut Session, &[ItemBox]) -> bool) {
+    pub(super) fn editor_edit(&mut self, f: impl FnOnce(&mut Session, &[ItemBox]) -> bool) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -349,6 +353,7 @@ impl App {
         ui.set_canvas_w(width as f32);
         ui.set_canvas_h(height as f32);
         wire(&ui);
+        inspector::wire(&ui);
         let watch = ThemeWatch::start(&self.library, || {
             let _ = slint::invoke_from_event_loop(|| run_in_app(App::editor_disk_changed));
         })
@@ -361,6 +366,7 @@ impl App {
             device,
             frames,
             boxes: Vec::new(),
+            column: Column::default(),
             note: String::new(),
             problem: String::new(),
             after: After::Close,

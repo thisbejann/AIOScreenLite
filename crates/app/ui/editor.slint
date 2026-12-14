@@ -1,10 +1,12 @@
-// The Theme Editor window: a toolbar, the layer list, the canvas and an
-// empty inspector column. The canvas is a picture the player's own renderer
-// drew; this window draws only the selection boxes over it. Same type scale
+// The Theme Editor window: a toolbar, the layer list, the canvas and the
+// inspector column (inspector.slint). The canvas is a picture the player's own
+// renderer drew; this window draws only the selection boxes over it. Same type scale
 // and palette as the settings window (look.slint).
 
 import { Button, Palette, ScrollView } from "std-widgets.slint";
 import { Look } from "look.slint";
+import { InspectorPanel, InspectorPicker, InspectorState } from "inspector.slint";
+export { InspectorState }
 
 // A box on the canvas, in the Theme's own pixels.
 export struct EditorBox {
@@ -126,6 +128,8 @@ export component EditorWindow inherits Window {
     callback keep-mine();
     callback prompt-save();
     callback prompt-discard();
+    callback add-reading();
+    callback add-text();
 
     icon: @image-url("icon.png");
 
@@ -139,6 +143,10 @@ export component EditorWindow inherits Window {
         key-pressed(event) => {
             // The prompt is answered with its buttons.
             if root.prompt { return reject; }
+            if event.text == Key.Escape && InspectorState.picker != InspectorPicker.none {
+                inspector.back();
+                return accept;
+            }
             if event.modifiers.control {
                 // Upper case with Shift or Caps Lock.
                 let letter = event.text.to-lowercase();
@@ -186,6 +194,15 @@ export component EditorWindow inherits Window {
                     text: "Redo";
                     enabled: root.can-redo;
                     clicked => { root.redo(); }
+                }
+                Rectangle { width: 8px; }
+                Button {
+                    text: "Add reading";
+                    clicked => { keys.focus(); root.add-reading(); }
+                }
+                Button {
+                    text: "Add text";
+                    clicked => { keys.focus(); root.add-text(); }
                 }
                 Text {
                     text: root.problem != "" ? root.problem : root.status;
@@ -247,7 +264,7 @@ export component EditorWindow inherits Window {
                                 spacing: 4px;
                                 for layer in root.layers: LayerRow {
                                     layer: layer;
-                                    chosen => { root.select-layer(layer.id); }
+                                    chosen => { keys.focus(); root.select-layer(layer.id); }
                                 }
                             }
                         }
@@ -319,20 +336,9 @@ export component EditorWindow inherits Window {
                     }
                 }
 
-                // Inspector: empty until Items have properties to show.
-                Rectangle {
+                inspector := InspectorPanel {
                     width: 280px;
-                    border-radius: 8px;
-                    background: Look.card;
-                    border-width: 1px;
-                    border-color: Look.card-border;
-                    Text {
-                        x: 8px;
-                        y: 8px;
-                        text: "Inspector";
-                        font-weight: 600;
-                        accessible-role: text;
-                    }
+                    done => { keys.focus(); }
                 }
             }
         }

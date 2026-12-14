@@ -196,7 +196,7 @@ impl Session {
             .as_ref()
             .is_some_and(|run| run.id == id && run.field == field);
         if !same {
-            self.commit();
+            self.release();
         }
         let before = self.doc.undo_depth();
         let mark = self.run.as_ref().map_or(before, |run| run.mark);
@@ -241,14 +241,16 @@ impl Session {
         let _ = self.doc.set(id, &[property]);
     }
 
-    /// Ends the current undo step.
+    /// Ends the undo step being typed or dragged in the inspector. A drag on
+    /// the canvas goes on: a field reports losing focus only after the press
+    /// that took it, which may have begun one.
     pub fn commit(&mut self) {
-        self.release();
+        self.run = None;
     }
 
     /// Adds an Item on top, about the middle of the canvas, and selects it.
     pub fn add(&mut self, item: NewItem) -> bool {
-        self.commit();
+        self.release();
         // The session has no fonts: the Vendor default is 24 px Arial, which
         // is about half its size wide per character.
         let characters = match &item {

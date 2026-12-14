@@ -600,3 +600,17 @@ fn a_picked_font_changes_the_frame() {
     let cpu = |f: &image::RgbImage| image::imageops::crop_imm(f, 67, 802, 100, 50).to_image();
     assert_ne!(cpu(&before), cpu(&after));
 }
+
+#[test]
+fn a_fields_late_commit_does_not_end_the_drag_that_took_its_focus() {
+    let (dir, _) = library("late-commit");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.press(&boxes(), 80.0, 810.0);
+    session.commit();
+    assert!(session.drag_to(90.0, 810.0));
+    assert!(session.drag_to(100.0, 810.0));
+    session.release();
+    assert!(session.undo());
+    assert_eq!(position(&session, "st01"), (67.0, 802.0));
+    assert!(!session.can_undo(), "the drag was one undo step");
+}

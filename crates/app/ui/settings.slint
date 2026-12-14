@@ -4,8 +4,12 @@
 
 import { Button, ComboBox, Slider, SpinBox, ScrollView, Switch, Palette } from "std-widgets.slint";
 import { Look } from "look.slint";
-import { EditorWindow } from "editor.slint";
-export { EditorWindow }
+import { EditorWindow, InspectorState } from "editor.slint";
+export { EditorWindow, InspectorState }
+export {
+    FontRow, InspectorField, InspectorFields, InspectorKind, InspectorPicker, InspectorToggle,
+    SourceRow,
+} from "inspector.slint";
 
 export struct ThemeCard {
     id: string,

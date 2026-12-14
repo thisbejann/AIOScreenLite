@@ -21,6 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 use crate::Args;
 
 mod editor_window;
+mod inspector;
 
 use editor_window::Editor;
 
