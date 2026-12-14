@@ -1,0 +1,635 @@
+// The Theme Editor's inspector column: the selected Item's fields, and the
+// pickers that take the column over. The state comes from Rust
+// (src/shell/inspector.rs), which also applies every change.
+
+import { LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { Look } from "look.slint";
+
+// What the column shows in place of the fields.
+export enum InspectorPicker { none, source, format, font, text-colour, shadow-colour }
+
+export enum InspectorField { x, y, scale, text, size, shadow-x, shadow-y, hex }
+
+export enum InspectorToggle { bold, hide-unit, shadow }
+
+export enum InspectorKind { reading, text, bar, placeholder }
+
+export struct InspectorFields {
+    shown: bool,
+    id: string,
+    x: string,
+    y: string,
+    scale: string,
+    kind: InspectorKind,
+    source-label: string,
+    text: string,
+    has-format: bool,
+    format: string,
+    has-number: bool,
+    decimals: int,
+    hide-unit: bool,
+    has-style: bool,
+    font: string,
+    size: string,
+    color: color,
+    bold: bool,
+    // 0 left, 1 centre, 2 right.
+    align: int,
+    shadow: bool,
+    shadow-x: string,
+    shadow-y: string,
+    shadow-color: color,
+}
+
+export struct SourceRow {
+    // A group's header, not a source.
+    header: bool,
+    label: string,
+    source: string,
+    current: bool,
+}
+
+export struct FontRow {
+    name: string,
+    // The name drawn in the family itself, as coverage in the alpha channel.
+    sample: image,
+    current: bool,
+}
+
+export global InspectorState {
+    in property <InspectorFields> fields;
+    in property <[SourceRow]> sources;
+    in property <[string]> formats;
+    in property <[FontRow]> fonts;
+    // The colour the colour picker is on.
+    in property <color> colour;
+    in property <string> hex;
+    in-out property <float> hue;
+    in-out property <float> saturation;
+    in-out property <float> value;
+    in-out property <float> opacity;
+    in property <color> hue-colour;
+    in-out property <InspectorPicker> picker;
+    // The colour picker is being dragged: a field it took the focus from must
+    // not end the drag's undo step.
+    in-out property <bool> dragging;
+
+    callback field(InspectorField, string);
+    callback commit();
+    callback toggle(InspectorToggle);
+    callback decimals(int);
+    callback align(int);
+    callback open(InspectorPicker);
+    callback choose-source(string);
+    callback choose-format(string);
+    callback choose-font(string);
+    callback search(string);
+    // The colour picker moved hue, saturation, value or opacity.
+    callback hsv();
+    callback swatch(color);
+}
+
+// A button that can show itself as the current choice.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> label: self.text;
+    in property <bool> checkable;
+    in property <bool> checked;
+    in property <bool> swatched;
+    in property <color> swatch;
+    callback clicked;
+    height: 28px;
+    min-width: 28px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.checked ? Palette.accent-background : Look.card-border;
+    background: root.checked ? Palette.accent-background.transparentize(0.75) : touch.has-hover ? Look.hover : Look.card;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
+    if root.swatched: Rectangle {
+        x: 8px;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: #808080;
+        background: root.swatch;
+    }
+    Text {
+        x: root.swatched ? 32px : 8px;
+        width: parent.width - self.x - 8px;
+        height: parent.height;
+        text: root.text;
+        font-size: Look.body;
+        overflow: elide;
+        horizontal-alignment: root.swatched ? left : center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Keeps the arrow keys with the text field inside it: none reaches the canvas.
+component KeepArrows inherits FocusScope {
+    height: 32px;
+    focus-on-click: false;
+    key-pressed(event) => {
+        if event.text == Key.LeftArrow || event.text == Key.RightArrow || event.text == Key.UpArrow || event.text == Key.DownArrow {
+            return accept;
+        }
+        reject
+    }
+}
+
+// A text field that follows the model except while it is being typed in.
+component Field inherits KeepArrows {
+    in property <string> label;
+    in property <string> value;
+    callback edited(string);
+    horizontal-stretch: 1;
+    input := LineEdit {
+        width: parent.width;
+        accessible-label: root.label;
+        init => { self.text = root.value; }
+        edited(typed) => { root.edited(typed); }
+        accepted => {
+            InspectorState.commit();
+            self.text = root.value;
+        }
+        changed has-focus => {
+            if !self.has-focus {
+                if !InspectorState.dragging { InspectorState.commit(); }
+                self.text = root.value;
+            }
+        }
+    }
+    changed value => {
+        if !input.has-focus {
+            input.text = root.value;
+        }
+    }
+}
+
+component Labelled inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 8px;
+    Text {
+        width: 64px;
+        text: root.label;
+        font-size: Look.caption;
+        color: Look.secondary;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+component Section inherits Text {
+    font-weight: 600;
+    height: 24px;
+    vertical-alignment: bottom;
+    accessible-role: text;
+}
+
+component Fields inherits VerticalLayout {
+    property <InspectorFields> f: InspectorState.fields;
+    callback open(InspectorPicker);
+    padding: 8px;
+    spacing: 8px;
+    alignment: start;
+
+    Section { text: "Position"; }
+    Labelled {
+        label: "X";
+        Field {
+            label: "X";
+            value: f.x;
+            edited(t) => { InspectorState.field(InspectorField.x, t); }
+        }
+    }
+    Labelled {
+        label: "Y";
+        Field {
+            label: "Y";
+            value: f.y;
+            edited(t) => { InspectorState.field(InspectorField.y, t); }
+        }
+    }
+    Labelled {
+        label: "Scale";
+        Field {
+            label: "Scale";
+            value: f.scale;
+            edited(t) => { InspectorState.field(InspectorField.scale, t); }
+        }
+    }
+
+    if f.kind != InspectorKind.placeholder: Section { text: "Content"; }
+    if f.kind == InspectorKind.reading || f.kind == InspectorKind.bar: Chip {
+        text: f.source-label;
+        label: "Source: " + f.source-label;
+        clicked => { root.open(InspectorPicker.source); }
+    }
+    if f.kind == InspectorKind.text: Labelled {
+        label: "Text";
+        Field {
+            label: "Text";
+            value: f.text;
+            edited(t) => { InspectorState.field(InspectorField.text, t); }
+        }
+    }
+    if f.has-format: Chip {
+        text: f.format;
+        label: "Time format: " + f.format;
+        clicked => { root.open(InspectorPicker.format); }
+    }
+    if f.has-number: Labelled {
+        label: "Decimals";
+        for n in [0, 1, 2, 3]: Chip {
+            text: n;
+            label: "Decimals " + n;
+            checkable: true;
+            checked: f.decimals == n;
+            horizontal-stretch: 1;
+            clicked => { InspectorState.decimals(n); }
+        }
+    }
+    if f.has-number: Chip {
+        text: "Hide unit";
+        checkable: true;
+        checked: f.hide-unit;
+        clicked => { InspectorState.toggle(InspectorToggle.hide-unit); }
+    }
+
+    if f.has-style: Section { text: "Style"; }
+    if f.has-style: Chip {
+        text: f.font;
+        label: "Font: " + f.font;
+        clicked => { root.open(InspectorPicker.font); }
+    }
+    if f.has-style: Labelled {
+        label: "Size";
+        Field {
+            label: "Size";
+            value: f.size;
+            edited(t) => { InspectorState.field(InspectorField.size, t); }
+        }
+    }
+    if f.has-style: HorizontalLayout {
+        spacing: 8px;
+        Chip {
+            text: "Text colour";
+            swatched: true;
+            swatch: f.color;
+            horizontal-stretch: 1;
+            clicked => { root.open(InspectorPicker.text-colour); }
+        }
+        Chip {
+            text: "Bold";
+            width: 64px;
+            checkable: true;
+            checked: f.bold;
+            clicked => { InspectorState.toggle(InspectorToggle.bold); }
+        }
+    }
+    if f.has-style: Labelled {
+        label: "Align";
+        for name[i] in ["Left", "Centre", "Right"]: Chip {
+            text: name;
+            label: "Align " + name;
+            checkable: true;
+            checked: f.align == i;
+            horizontal-stretch: 1;
+            clicked => { InspectorState.align(i); }
+        }
+    }
+    if f.has-style: Chip {
+        text: "Shadow";
+        checkable: true;
+        checked: f.shadow;
+        clicked => { InspectorState.toggle(InspectorToggle.shadow); }
+    }
+    if f.has-style && f.shadow: Labelled {
+        label: "Offset X";
+        Field {
+            label: "Shadow offset X";
+            value: f.shadow-x;
+            edited(t) => { InspectorState.field(InspectorField.shadow-x, t); }
+        }
+    }
+    if f.has-style && f.shadow: Labelled {
+        label: "Offset Y";
+        Field {
+            label: "Shadow offset Y";
+            value: f.shadow-y;
+            edited(t) => { InspectorState.field(InspectorField.shadow-y, t); }
+        }
+    }
+    if f.has-style && f.shadow: Chip {
+        text: "Shadow colour";
+        swatched: true;
+        swatch: f.shadow-color;
+        clicked => { root.open(InspectorPicker.shadow-colour); }
+    }
+}
+
+// A bar of the colour picker, dragged to a fraction of its width and height.
+component Drag inherits Rectangle {
+    in property <string> label;
+    in property <float> at-x;
+    in property <float> at-y: 0.5;
+    callback moved-to(float, float);
+    callback take-focus();
+    border-radius: 4px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    @children
+    Rectangle {
+        x: root.at-x * parent.width - self.width / 2;
+        y: root.at-y * parent.height - self.height / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        border-width: 2px;
+        border-color: #ffffff;
+        drop-shadow-color: #000000;
+        drop-shadow-blur: 2px;
+    }
+    TouchArea {
+        function follow() {
+            root.moved-to(clamp(self.mouse-x / self.width, 0, 1), clamp(self.mouse-y / self.height, 0, 1));
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    // The hex field follows the drag, and what was typed
+                    // there is a step of its own.
+                    InspectorState.commit();
+                    InspectorState.dragging = true;
+                    root.take-focus();
+                    self.follow();
+                } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                    InspectorState.dragging = false;
+                    InspectorState.commit();
+                }
+            }
+        }
+        moved => {
+            if self.pressed { self.follow(); }
+        }
+    }
+}
+
+component Swatch inherits Rectangle {
+    in property <color> colour;
+    in property <string> label;
+    callback take-focus();
+    height: 24px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: #808080;
+    background: root.colour;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.take-focus();
+        InspectorState.swatch(root.colour);
+    }
+    TouchArea {
+        clicked => {
+            root.take-focus();
+            InspectorState.swatch(root.colour);
+        }
+    }
+}
+
+component ColourPicker inherits VerticalLayout {
+    callback take-focus();
+    padding: 8px;
+    spacing: 12px;
+    alignment: start;
+    Drag {
+        label: "Saturation and brightness";
+        take-focus => { root.take-focus(); }
+        height: 180px;
+        at-x: InspectorState.saturation;
+        at-y: 1 - InspectorState.value;
+        background: InspectorState.hue-colour;
+        moved-to(x, y) => {
+            InspectorState.saturation = x;
+            InspectorState.value = 1 - y;
+            InspectorState.hsv();
+        }
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+    }
+    Drag {
+        label: "Hue";
+        take-focus => { root.take-focus(); }
+        height: 16px;
+        at-x: InspectorState.hue;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
+        moved-to(x) => {
+            InspectorState.hue = x;
+            InspectorState.hsv();
+        }
+    }
+    Drag {
+        label: "Opacity";
+        take-focus => { root.take-focus(); }
+        height: 16px;
+        at-x: InspectorState.opacity;
+        background: @linear-gradient(90deg, InspectorState.colour.with-alpha(0) 0%, InspectorState.colour.with-alpha(1) 100%);
+        border-width: 1px;
+        border-color: Look.card-border;
+        moved-to(x) => {
+            InspectorState.opacity = x;
+            InspectorState.hsv();
+        }
+    }
+    Labelled {
+        label: "Hex";
+        Field {
+            label: "Hex colour";
+            value: InspectorState.hex;
+            edited(t) => { InspectorState.field(InspectorField.hex, t); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Swatch { colour: #ffffff; label: "White"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #000000; label: "Black"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #ff4d4f; label: "Red"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #fa8c16; label: "Orange"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #fadb14; label: "Yellow"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #52c41a; label: "Green"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #13c2c2; label: "Cyan"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #1677ff; label: "Blue"; take-focus => { root.take-focus(); } }
+    }
+}
+
+export component InspectorPanel inherits Rectangle {
+    // Focus goes back to the window's keys: a picker opened or closed.
+    callback done();
+    border-radius: 8px;
+    background: Look.card;
+    border-width: 1px;
+    border-color: Look.card-border;
+    clip: true;
+
+    function open(picker: InspectorPicker) {
+        root.done();
+        InspectorState.open(picker);
+    }
+    public function back() {
+        InspectorState.commit();
+        InspectorState.picker = InspectorPicker.none;
+        root.done();
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 8px;
+            padding-bottom: 0px;
+            spacing: 8px;
+            height: 36px;
+            if InspectorState.picker != InspectorPicker.none: Chip {
+                text: "Back";
+                width: 64px;
+                clicked => { root.back(); }
+            }
+            Text {
+                text: InspectorState.picker == InspectorPicker.source ? "Source" : InspectorState.picker == InspectorPicker.format ? "Time format" : InspectorState.picker == InspectorPicker.font ? "Font" : InspectorState.picker == InspectorPicker.text-colour ? "Text colour" : InspectorState.picker == InspectorPicker.shadow-colour ? "Shadow colour" : "Inspector";
+                font-weight: 600;
+                vertical-alignment: center;
+                accessible-role: text;
+            }
+        }
+
+        if !InspectorState.fields.shown: VerticalLayout {
+            padding: 8px;
+            alignment: start;
+            Text {
+                text: "Select an Item to change it.";
+                color: Look.secondary;
+                wrap: word-wrap;
+            }
+        }
+        if InspectorState.fields.shown && InspectorState.picker == InspectorPicker.none: fields-view := ScrollView {
+            content-height: all-fields.preferred-height;
+            all-fields := Fields {
+                width: fields-view.visible-width;
+                open(picker) => { root.open(picker); }
+            }
+        }
+        if InspectorState.picker == InspectorPicker.source: source-view := ScrollView {
+            content-height: source-rows.preferred-height;
+            source-rows := VerticalLayout {
+                width: source-view.visible-width;
+                padding: 8px;
+                spacing: 4px;
+                alignment: start;
+                for row in InspectorState.sources: Rectangle {
+                    height: row.header ? 24px : 28px;
+                    if row.header: Text {
+                        text: row.label;
+                        font-size: Look.caption;
+                        color: Look.secondary;
+                        vertical-alignment: bottom;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    if !row.header: Chip {
+                        width: parent.width;
+                        text: row.label;
+                        checkable: true;
+                        checked: row.current;
+                        clicked => {
+                            InspectorState.choose-source(row.source);
+                            root.back();
+                        }
+                    }
+                }
+            }
+        }
+        if InspectorState.picker == InspectorPicker.format: format-view := ScrollView {
+            content-height: format-rows.preferred-height;
+            format-rows := VerticalLayout {
+                width: format-view.visible-width;
+                padding: 8px;
+                spacing: 4px;
+                alignment: start;
+                for format in InspectorState.formats: Chip {
+                    text: format;
+                    checkable: true;
+                    checked: format == InspectorState.fields.format;
+                    clicked => {
+                        InspectorState.choose-format(format);
+                        root.back();
+                    }
+                }
+            }
+        }
+        if InspectorState.picker == InspectorPicker.font: VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            KeepArrows {
+                LineEdit {
+                    width: parent.width;
+                    placeholder-text: "Search fonts";
+                    accessible-label: "Search fonts";
+                    init => { self.focus(); }
+                    edited(typed) => { InspectorState.search(typed); }
+                }
+            }
+            ListView {
+                for row in InspectorState.fonts: Rectangle {
+                    height: 52px;
+                    border-radius: 4px;
+                    clip: true;
+                    background: row.current ? Palette.accent-background.transparentize(0.75) : pick.has-hover ? Look.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: row.name;
+                    accessible-checkable: true;
+                    accessible-checked: row.current;
+                    accessible-action-default => {
+                        InspectorState.choose-font(row.name);
+                        root.back();
+                    }
+                    Image {
+                        x: 8px;
+                        y: 4px;
+                        source: row.sample;
+                        // Drawn at the screen's scale: one pixel each.
+                        width: self.source.width * 1phx;
+                        height: self.source.height * 1phx;
+                        colorize: Palette.foreground;
+                    }
+                    Text {
+                        x: 8px;
+                        y: parent.height - self.height - 4px;
+                        width: parent.width - 16px;
+                        text: row.name;
+                        font-size: Look.caption;
+                        color: Look.secondary;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                    pick := TouchArea {
+                        clicked => {
+                            InspectorState.choose-font(row.name);
+                            root.back();
+                        }
+                    }
+                }
+            }
+        }
+        if InspectorState.picker == InspectorPicker.text-colour || InspectorState.picker == InspectorPicker.shadow-colour: ColourPicker {
+            take-focus => { root.done(); }
+        }
+    }
+}

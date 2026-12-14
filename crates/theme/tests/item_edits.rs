@@ -509,3 +509,34 @@ fn every_alpha_reads_back_as_it_was_set() {
         assert_eq!(doc.item("st02").unwrap().color, color);
     }
 }
+
+#[test]
+fn a_theme_with_no_items_list_gets_one_when_an_item_is_added() {
+    // "Space" has no `children` at all.
+    let space = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../player/tests/fixtures/library/themes/41_2400_1080_Space.json");
+    let mut doc = ThemeDocument::open(space).unwrap();
+    assert!(doc.json().get("children").is_none());
+
+    let id = doc.add(NewItem::Text("Hi".into()), 5.0, 6.0).unwrap();
+    assert_eq!(ids(&doc), [id]);
+    assert!(doc.undo());
+    assert!(doc.json().get("children").is_none());
+}
+
+#[test]
+fn an_edit_that_changes_nothing_is_not_an_undo_step() {
+    let mut doc = watching_universe();
+    doc.set("st02", &[Property::Size(30.0)]).unwrap();
+    assert!(doc.undo());
+    let before = doc.json().clone();
+
+    // The value the file already holds.
+    let held = doc.item("st02").unwrap().clone();
+    doc.set("st02", &[Property::Source(held.source.unwrap())])
+        .unwrap();
+    doc.move_item("st02", held.x, held.y).unwrap();
+    assert_eq!(doc.json(), &before);
+    assert!(!doc.can_undo());
+    assert!(doc.can_redo(), "redo is not lost");
+}

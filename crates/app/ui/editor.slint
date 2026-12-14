@@ -1,10 +1,12 @@
-// The Theme Editor window: a toolbar, the layer list, the canvas and an
-// empty inspector column. The canvas is a picture the player's own renderer
-// drew; this window draws only the selection boxes over it. Same type scale
+// The Theme Editor window: a toolbar, the layer list, the canvas and the
+// inspector column (inspector.slint). The canvas is a picture the player's own
+// renderer drew; this window draws only the selection boxes over it. Same type scale
 // and palette as the settings window (look.slint).
 
 import { Button, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 import { Look } from "look.slint";
+import { InspectorPanel, InspectorPicker, InspectorState } from "inspector.slint";
+export { InspectorState }
 
 // A box on the canvas, in the Theme's own pixels.
 export struct EditorBox {
@@ -159,6 +161,8 @@ export component EditorWindow inherits Window {
     callback keep-mine();
     callback prompt-save();
     callback prompt-discard();
+    callback add-reading();
+    callback add-text();
     callback use-theme();
     callback rename(string);
     callback delete-theme();
@@ -177,6 +181,19 @@ export component EditorWindow inherits Window {
 
     keys := FocusScope {
         init => { self.focus(); }
+        // Before a text field sees them: undo and redo are the document's,
+        // also while one is being typed in.
+        capture-key-pressed(event) => {
+            if root.dialog != EditorDialog.none || !event.modifiers.control { return reject; }
+            // Upper case with Shift or Caps Lock.
+            let letter = event.text.to-lowercase();
+            let undo = letter == "z" || letter == "\u{1a}";
+            if !undo && letter != "y" && letter != "\u{19}" { return reject; }
+            // The field lets go, and shows what the document then holds.
+            self.focus();
+            if undo && !event.modifiers.shift { root.undo(); } else { root.redo(); }
+            accept
+        }
         key-pressed(event) => {
             // A dialog takes the keys: no shortcuts, and Escape closes it.
             if root.dialog != EditorDialog.none {
@@ -186,14 +203,12 @@ export component EditorWindow inherits Window {
                 }
                 return reject;
             }
+            if event.text == Key.Escape && InspectorState.picker != InspectorPicker.none {
+                inspector.back();
+                return accept;
+            }
             if event.modifiers.control {
-                // Upper case with Shift or Caps Lock.
                 let letter = event.text.to-lowercase();
-                if letter == "z" || letter == "\u{1a}" {
-                    if event.modifiers.shift { root.redo(); } else { root.undo(); }
-                    return accept;
-                }
-                if letter == "y" || letter == "\u{19}" { root.redo(); return accept; }
                 if letter == "s" || letter == "\u{13}" { root.save(); return accept; }
                 return reject;
             }
@@ -216,23 +231,32 @@ export component EditorWindow inherits Window {
                     text: "Save";
                     primary: true;
                     enabled: root.dirty;
-                    clicked => { root.save(); }
+                    clicked => { keys.focus(); root.save(); }
                 }
                 Button {
                     text: "Cancel";
                     enabled: root.dirty;
-                    clicked => { root.cancel(); }
+                    clicked => { keys.focus(); root.cancel(); }
                 }
                 Rectangle { width: 8px; }
                 Button {
                     text: "Undo";
                     enabled: root.can-undo;
-                    clicked => { root.undo(); }
+                    clicked => { keys.focus(); root.undo(); }
                 }
                 Button {
                     text: "Redo";
                     enabled: root.can-redo;
-                    clicked => { root.redo(); }
+                    clicked => { keys.focus(); root.redo(); }
+                }
+                Rectangle { width: 8px; }
+                Button {
+                    text: "Add reading";
+                    clicked => { keys.focus(); root.add-reading(); }
+                }
+                Button {
+                    text: "Add text";
+                    clicked => { keys.focus(); root.add-text(); }
                 }
                 Text {
                     text: root.problem != "" ? root.problem : root.status;
@@ -311,7 +335,7 @@ export component EditorWindow inherits Window {
                                 spacing: 4px;
                                 for layer in root.layers: LayerRow {
                                     layer: layer;
-                                    chosen => { root.select-layer(layer.id); }
+                                    chosen => { keys.focus(); root.select-layer(layer.id); }
                                 }
                             }
                         }
@@ -383,20 +407,9 @@ export component EditorWindow inherits Window {
                     }
                 }
 
-                // Inspector: empty until Items have properties to show.
-                Rectangle {
+                inspector := InspectorPanel {
                     width: 280px;
-                    border-radius: 8px;
-                    background: Look.card;
-                    border-width: 1px;
-                    border-color: Look.card-border;
-                    Text {
-                        x: 8px;
-                        y: 8px;
-                        text: "Inspector";
-                        font-weight: 600;
-                        accessible-role: text;
-                    }
+                    done => { keys.focus(); }
                 }
             }
         }
