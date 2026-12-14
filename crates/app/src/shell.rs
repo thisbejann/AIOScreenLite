@@ -1073,6 +1073,7 @@ impl App {
         let settings = SettingsModel::load(&self.settings_path);
         let env = CanvasEnv {
             library: self.library.clone(),
+            readings: self.engine.readings(),
             device,
             video: VideoOptions {
                 ffmpeg: self.ffmpeg.clone(),

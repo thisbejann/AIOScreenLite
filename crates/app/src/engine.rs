@@ -12,8 +12,8 @@ use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Preparing, PreviewHost,
-    PreviewStatus, Scene, Settings, SettingsFile, SystemClock, ThemeWatch, TriggerAction,
-    VideoOptions,
+    PreviewStatus, Scene, Settings, SettingsFile, SharedReadings, SystemClock, ThemeWatch,
+    TriggerAction, VideoOptions,
 };
 use aioscreen_theme::{Library, Theme};
 
@@ -91,6 +91,7 @@ pub struct Engine {
     tx: Sender<Command>,
     waker: Arc<Mutex<Option<aioscreen_player::Waker>>>,
     status: Arc<Mutex<Status>>,
+    readings: SharedReadings,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -106,7 +107,9 @@ impl Engine {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let waker = Arc::new(Mutex::new(None));
+        let readings = SharedReadings::new();
         let shared = Shared {
+            readings: readings.clone(),
             status: Arc::clone(&status),
             waker: Arc::clone(&waker),
             changed: Box::new(changed),
@@ -119,6 +122,7 @@ impl Engine {
             tx,
             waker,
             status,
+            readings,
             thread: Some(thread),
         }
     }
@@ -140,6 +144,12 @@ impl Engine {
         };
         self.send(Command::Hold(held));
         held
+    }
+
+    /// The readings the LCD shows, for the Theme Editor's canvas to draw
+    /// with: the one set of sensors is the player's.
+    pub fn readings(&self) -> SharedReadings {
+        self.readings.clone()
     }
 
     pub fn status(&self) -> Status {
@@ -174,6 +184,7 @@ impl Engine {
 }
 
 struct Shared {
+    readings: SharedReadings,
     status: Arc<Mutex<Status>>,
     waker: Arc<Mutex<Option<aioscreen_player::Waker>>>,
     changed: Box<dyn Fn() + Send>,
@@ -395,7 +406,7 @@ where
         lcd,
         scene.renderer,
         scene.backdrop,
-        LiveSensors::start(),
+        LiveSensors::start().publishing_to(shared.readings.clone()),
         SystemClock::new(),
     )
     .with_loader(scene.loader)

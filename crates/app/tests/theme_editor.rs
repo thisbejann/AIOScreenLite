@@ -11,7 +11,7 @@ use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_lcd::protocol::{encode_command, Command};
 use aioscreen_lcd::{DeviceInfo, Lcd};
 use aioscreen_player::{
-    load_scene, Clock, FontBook, NoSensors, Renderer, SystemClock, VideoOptions,
+    load_scene, Clock, FontBook, Renderer, SharedReadings, SystemClock, VideoOptions,
 };
 use aioscreen_theme::{Library, ThemeDocument};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
@@ -235,15 +235,19 @@ fn cancel_goes_back_to_the_last_save() {
 fn the_canvas_is_the_players_render_of_the_document() {
     let (dir, library) = library("canvas");
     let mut doc = ThemeDocument::open(universe(&dir)).unwrap();
-    // The clock moves between two renders; the readings are "--" in the
-    // canvas's first frame, as with no sensors.
+    // The clock moves between two renders.
     doc.remove("st21").unwrap();
     doc.remove("st22").unwrap();
     let theme = doc.theme().clone();
 
     let device = device();
+    // The player's readings, as the canvas is handed them.
+    let readings = SharedReadings::new();
+    readings.set("cpuLayout_temperature", 55.0);
+    readings.set("graphics_utilization", 12.0);
     let env = CanvasEnv {
         library: library.clone(),
+        readings: readings.clone(),
         device: device.clone(),
         video: VideoOptions {
             ffmpeg: None,
@@ -262,7 +266,7 @@ fn the_canvas_is_the_players_render_of_the_document() {
     let size = device.canvas_size();
     let backdrop = load_scene(&theme, &library, size).unwrap();
     let renderer = Renderer::new(&theme, size.0, &mut FontBook::system());
-    let samples = renderer.samples(&SystemClock::new().local_time(), &mut NoSensors);
+    let samples = renderer.samples(&SystemClock::new().local_time(), &mut readings.clone());
     let expected = renderer.draw(&backdrop.0, &samples);
     assert_eq!(frame.pixels.as_bytes(), expected.as_raw().as_slice());
 

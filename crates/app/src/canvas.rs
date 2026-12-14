@@ -9,12 +9,12 @@
 //! pictures.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use aioscreen_lcd::DeviceInfo;
 use aioscreen_player::{
-    encode_jpeg, load_backdrop, load_scene, Backdrop, Clock, FontBook, LiveSensors, NoSensors,
-    Preparing, Renderer, Scene, SensorSource, SystemClock, VideoOptions,
+    encode_jpeg, load_backdrop, load_scene, Backdrop, Clock, FontBook, Preparing, Renderer, Scene,
+    SharedReadings, SystemClock, VideoOptions,
 };
 use aioscreen_theme::{Background, Library, Theme, WidgetKind};
 use image::RgbImage;
@@ -34,6 +34,9 @@ pub struct CanvasEnv {
     pub library: Library,
     pub device: DeviceInfo,
     pub video: VideoOptions,
+    /// The readings the LCD shows: the player's, shared (see
+    /// [`Engine::readings`](crate::engine::Engine::readings)).
+    pub readings: SharedReadings,
 }
 
 enum Job {
@@ -84,9 +87,6 @@ struct Worker {
     env: CanvasEnv,
     fonts: FontBook,
     clock: SystemClock,
-    /// Started after the first frame, which does not wait for it.
-    sensors: Option<LiveSensors>,
-    refreshed: Option<Instant>,
     /// The Background drawn under the widgets, and the Theme's it is for.
     backdrop: Option<(Background, Box<dyn Backdrop>)>,
     /// A video Background's Frame Cache being built; the previous picture
@@ -101,8 +101,6 @@ impl Worker {
         Self {
             fonts: FontBook::system(),
             clock: SystemClock::new(),
-            sensors: None,
-            refreshed: None,
             backdrop: None,
             building: None,
             failed: None,
@@ -112,16 +110,13 @@ impl Worker {
 
     fn run(mut self, rx: &Receiver<Job>, on_frame: &impl Fn(Frame)) {
         let mut wanted: Option<Theme> = None;
-        let mut redraw = false;
         loop {
             let moving = wanted.as_ref().is_some_and(|t| {
                 t.widgets
                     .iter()
                     .any(|w| matches!(w.kind, WidgetKind::Data | WidgetKind::Progress(_)))
             });
-            let wait = if redraw {
-                Some(Duration::ZERO)
-            } else if self.building.is_some() {
+            let wait = if self.building.is_some() {
                 Some(Duration::from_millis(200))
             } else if moving {
                 Some(TICK)
@@ -132,7 +127,6 @@ impl Worker {
                 Some(wait) => rx.recv_timeout(wait),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
-            redraw = false;
             match job {
                 Ok(Job::Draw(theme)) => {
                     wanted = Some(*theme);
@@ -163,12 +157,6 @@ impl Worker {
                 ),
                 boxes,
             });
-            // The readings start after the first frame, then draw again
-            // with them.
-            if self.sensors.is_none() && theme_reads_sensors(theme) {
-                self.sensors = Some(LiveSensors::start());
-                redraw = true;
-            }
         }
     }
 
@@ -183,20 +171,7 @@ impl Worker {
         self.load_background(theme, size);
         let renderer = Renderer::new(theme, size.0, &mut self.fonts);
         let time = self.clock.local_time();
-        let sample = |worker: &mut Self| {
-            let sensors: &mut dyn SensorSource = match &mut worker.sensors {
-                Some(live) => {
-                    if worker.refreshed.is_none_or(|at| at.elapsed() >= TICK) {
-                        live.refresh();
-                        worker.refreshed = Some(Instant::now());
-                    }
-                    live
-                }
-                None => &mut NoSensors,
-            };
-            renderer.samples(&time, sensors)
-        };
-        let samples = sample(self);
+        let samples = renderer.samples(&time, &mut self.env.readings);
         let black;
         let background = match &mut self.backdrop {
             Some((_, backdrop)) => backdrop.frame(Duration::ZERO).0,
@@ -269,11 +244,4 @@ impl Worker {
             }
         }
     }
-}
-
-fn theme_reads_sensors(theme: &Theme) -> bool {
-    theme
-        .widgets
-        .iter()
-        .any(|w| matches!(w.kind, WidgetKind::Data | WidgetKind::Progress(_)))
 }

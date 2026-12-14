@@ -52,8 +52,8 @@ pub use render::{sample, widget_text, Bounds, Renderer, Sample};
 pub use scene::{Preparing, Scene};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
-    LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SmnPort,
-    SystemPort, THM_TCON_CUR_TMP,
+    LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SharedReadings,
+    SmnPort, SystemPort, THM_TCON_CUR_TMP,
 };
 pub use settings::{
     AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_BRIGHTNESS,
