@@ -160,6 +160,10 @@ impl Column {
         if let Some(fonts) = &self.fonts {
             fonts.mark(&style.font);
         }
+        // The shadow was undone: nothing is left for its picker to change.
+        if state.get_picker() == InspectorPicker::ShadowColour && style.shadow.is_none() {
+            state.set_picker(InspectorPicker::None);
+        }
         let colour = match state.get_picker() {
             InspectorPicker::ShadowColour => style.shadow.map_or(style.color, |s| s.color),
             _ => style.color,
@@ -339,7 +343,6 @@ fn typed(field: InspectorField, text: &str, opacity: u8, shadow: bool) -> Option
         InspectorField::Size => Edit::Set(Property::Size(number()?)),
         InspectorField::ShadowX => Edit::ShadowX(number()?),
         InspectorField::ShadowY => Edit::ShadowY(number()?),
-        InspectorField::Text if text.is_empty() => return None,
         InspectorField::Text => Edit::Set(Property::Text(text.to_owned())),
         InspectorField::Hex => coloured(parse_hex(text, opacity)?, shadow),
     })
@@ -528,7 +531,11 @@ mod tests {
         for text in ["", "-", "abc", "inf", "nan"] {
             assert_eq!(typed(InspectorField::X, text, 255, false), None, "{text}");
         }
-        assert_eq!(typed(InspectorField::Text, "", 255, false), None);
+        // An emptied text is what the field shows, so it is what the LCD shows.
+        assert_eq!(
+            typed(InspectorField::Text, "", 255, false),
+            Some(Edit::Set(Property::Text(String::new())))
+        );
         assert_eq!(
             typed(InspectorField::Size, " 40 ", 255, false),
             Some(Edit::Set(Property::Size(40.0)))

@@ -140,6 +140,19 @@ export component EditorWindow inherits Window {
 
     keys := FocusScope {
         init => { self.focus(); }
+        // Before a text field sees them: undo and redo are the document's,
+        // also while one is being typed in.
+        capture-key-pressed(event) => {
+            if root.prompt || !event.modifiers.control { return reject; }
+            // Upper case with Shift or Caps Lock.
+            let letter = event.text.to-lowercase();
+            let undo = letter == "z" || letter == "\u{1a}";
+            if !undo && letter != "y" && letter != "\u{19}" { return reject; }
+            // The field lets go, and shows what the document then holds.
+            self.focus();
+            if undo && !event.modifiers.shift { root.undo(); } else { root.redo(); }
+            accept
+        }
         key-pressed(event) => {
             // The prompt is answered with its buttons.
             if root.prompt { return reject; }
@@ -148,13 +161,7 @@ export component EditorWindow inherits Window {
                 return accept;
             }
             if event.modifiers.control {
-                // Upper case with Shift or Caps Lock.
                 let letter = event.text.to-lowercase();
-                if letter == "z" || letter == "\u{1a}" {
-                    if event.modifiers.shift { root.redo(); } else { root.undo(); }
-                    return accept;
-                }
-                if letter == "y" || letter == "\u{19}" { root.redo(); return accept; }
                 if letter == "s" || letter == "\u{13}" { root.save(); return accept; }
                 return reject;
             }

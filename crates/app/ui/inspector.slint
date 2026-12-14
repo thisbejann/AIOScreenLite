@@ -70,6 +70,9 @@ export global InspectorState {
     in-out property <float> opacity;
     in property <color> hue-colour;
     in-out property <InspectorPicker> picker;
+    // The colour picker is being dragged: a field it took the focus from must
+    // not end the drag's undo step.
+    in-out property <bool> dragging;
 
     callback field(InspectorField, string);
     callback commit();
@@ -107,7 +110,7 @@ component Chip inherits Rectangle {
     accessible-checked: root.checked;
     accessible-action-default => { root.clicked(); }
     if root.swatched: Rectangle {
-        x: 6px;
+        x: 8px;
         width: 16px;
         height: 16px;
         border-radius: 3px;
@@ -116,7 +119,7 @@ component Chip inherits Rectangle {
         background: root.swatch;
     }
     Text {
-        x: root.swatched ? 28px : 8px;
+        x: root.swatched ? 32px : 8px;
         width: parent.width - self.x - 8px;
         height: parent.height;
         text: root.text;
@@ -160,7 +163,7 @@ component Field inherits KeepArrows {
         }
         changed has-focus => {
             if !self.has-focus {
-                InspectorState.commit();
+                if !InspectorState.dragging { InspectorState.commit(); }
                 self.text = root.value;
             }
         }
@@ -340,6 +343,7 @@ component Drag inherits Rectangle {
     in property <float> at-x;
     in property <float> at-y: 0.5;
     callback moved-to(float, float);
+    callback take-focus();
     border-radius: 4px;
     accessible-role: slider;
     accessible-label: root.label;
@@ -362,8 +366,14 @@ component Drag inherits Rectangle {
         pointer-event(event) => {
             if event.button == PointerEventButton.left {
                 if event.kind == PointerEventKind.down {
+                    // The hex field follows the drag, and what was typed
+                    // there is a step of its own.
+                    InspectorState.commit();
+                    InspectorState.dragging = true;
+                    root.take-focus();
                     self.follow();
                 } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                    InspectorState.dragging = false;
                     InspectorState.commit();
                 }
             }
@@ -377,6 +387,7 @@ component Drag inherits Rectangle {
 component Swatch inherits Rectangle {
     in property <color> colour;
     in property <string> label;
+    callback take-focus();
     height: 24px;
     border-radius: 4px;
     border-width: 1px;
@@ -384,18 +395,26 @@ component Swatch inherits Rectangle {
     background: root.colour;
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { InspectorState.swatch(root.colour); }
+    accessible-action-default => {
+        root.take-focus();
+        InspectorState.swatch(root.colour);
+    }
     TouchArea {
-        clicked => { InspectorState.swatch(root.colour); }
+        clicked => {
+            root.take-focus();
+            InspectorState.swatch(root.colour);
+        }
     }
 }
 
 component ColourPicker inherits VerticalLayout {
+    callback take-focus();
     padding: 8px;
     spacing: 12px;
     alignment: start;
     Drag {
         label: "Saturation and brightness";
+        take-focus => { root.take-focus(); }
         height: 180px;
         at-x: InspectorState.saturation;
         at-y: 1 - InspectorState.value;
@@ -410,6 +429,7 @@ component ColourPicker inherits VerticalLayout {
     }
     Drag {
         label: "Hue";
+        take-focus => { root.take-focus(); }
         height: 16px;
         at-x: InspectorState.hue;
         background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
@@ -420,6 +440,7 @@ component ColourPicker inherits VerticalLayout {
     }
     Drag {
         label: "Opacity";
+        take-focus => { root.take-focus(); }
         height: 16px;
         at-x: InspectorState.opacity;
         background: @linear-gradient(90deg, InspectorState.colour.with-alpha(0) 0%, InspectorState.colour.with-alpha(1) 100%);
@@ -440,14 +461,14 @@ component ColourPicker inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 4px;
-        Swatch { colour: #ffffff; label: "White"; }
-        Swatch { colour: #000000; label: "Black"; }
-        Swatch { colour: #ff4d4f; label: "Red"; }
-        Swatch { colour: #fa8c16; label: "Orange"; }
-        Swatch { colour: #fadb14; label: "Yellow"; }
-        Swatch { colour: #52c41a; label: "Green"; }
-        Swatch { colour: #13c2c2; label: "Cyan"; }
-        Swatch { colour: #1677ff; label: "Blue"; }
+        Swatch { colour: #ffffff; label: "White"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #000000; label: "Black"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #ff4d4f; label: "Red"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #fa8c16; label: "Orange"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #fadb14; label: "Yellow"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #52c41a; label: "Green"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #13c2c2; label: "Cyan"; take-focus => { root.take-focus(); } }
+        Swatch { colour: #1677ff; label: "Blue"; take-focus => { root.take-focus(); } }
     }
 }
 
@@ -567,7 +588,7 @@ export component InspectorPanel inherits Rectangle {
             }
             ListView {
                 for row in InspectorState.fonts: Rectangle {
-                    height: 48px;
+                    height: 52px;
                     border-radius: 4px;
                     clip: true;
                     background: row.current ? Palette.accent-background.transparentize(0.75) : pick.has-hover ? Look.hover : transparent;
@@ -590,7 +611,7 @@ export component InspectorPanel inherits Rectangle {
                     }
                     Text {
                         x: 8px;
-                        y: parent.height - self.height - 2px;
+                        y: parent.height - self.height - 4px;
                         width: parent.width - 16px;
                         text: row.name;
                         font-size: Look.caption;
@@ -607,6 +628,8 @@ export component InspectorPanel inherits Rectangle {
                 }
             }
         }
-        if InspectorState.picker == InspectorPicker.text-colour || InspectorState.picker == InspectorPicker.shadow-colour: ColourPicker { }
+        if InspectorState.picker == InspectorPicker.text-colour || InspectorState.picker == InspectorPicker.shadow-colour: ColourPicker {
+            take-focus => { root.done(); }
+        }
     }
 }
