@@ -599,6 +599,44 @@ fn the_theme_editor_follows_changes_on_disk() {
     }
 }
 
+#[test]
+fn the_theme_editor_inspector_restyles_an_item_and_adds_a_text() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    let app = editor_app("editor-inspector");
+    if let Err(why) = open_editor(&app) {
+        return skip(&format!("the Theme Editor cannot be opened here: {why}"));
+    }
+    let press = |name: &str| ui(&["invoke", EDITOR_WINDOW, name]).unwrap();
+    let set = |name: &str, value: &str| ui(&["set", EDITOR_WINDOW, name, value]).unwrap();
+
+    press(TEMPERATURE);
+    press("Source: CPU temperature");
+    press("GPU load");
+    press("Font: Cascadia Mono");
+    set("Search fonts", "Segoe UI");
+    press("Segoe UI");
+    press("Text colour");
+    set("Hex colour", "#ff0000");
+    press("Back");
+    press("Add text");
+    set("Text", "Hello");
+    // The button, not Ctrl+S: it needs no foreground, so the edits are
+    // checked even where keys cannot be sent.
+    press("Save");
+
+    let copy = wait_for_copy(&app);
+    let doc = aioscreen_theme::ThemeDocument::open(&copy).unwrap();
+    let restyled = doc.item("st02").unwrap();
+    assert_eq!(restyled.source.as_deref(), Some("graphics_utilization"));
+    assert_eq!(restyled.font_families, ["Segoe UI"]);
+    assert_eq!(
+        (restyled.color.r, restyled.color.g, restyled.color.b),
+        (255, 0, 0)
+    );
+    let added = doc.theme().widgets.last().unwrap();
+    assert_eq!(added.text, "Hello");
+}
+
 /// The file of the Theme named `label`, if the library has one.
 fn theme_file(app: &App, label: &str) -> Option<PathBuf> {
     let part = format!("_{label}_");

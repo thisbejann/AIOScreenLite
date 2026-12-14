@@ -1,16 +1,18 @@
 # Theme Editor
 
-The Edit button on a Theme card in the settings window opens the Theme Editor: layer list, canvas drawn by the player's own renderer with selection boxes on top, and an empty inspector. Items are selected by click or by layer, moved by drag or arrow keys, undone, and saved (an Edited Copy on the first save, with a new card picture). While it is open the LCD plays the unsaved document (Edit Preview); closing returns the chosen Theme. **New Theme** on the picker makes a blank one; the toolbar's **Use this Theme**, **Rename…** and **Delete Theme…** manage the open one.
+The Edit button on a Theme card in the settings window opens the Theme Editor: layer list, canvas drawn by the player's own renderer with selection boxes on top, and an inspector for the selected Item. Items are selected by click or by layer, moved by drag or arrow keys, undone, and saved (an Edited Copy on the first save, with a new card picture). While it is open the LCD plays the unsaved document (Edit Preview); closing returns the chosen Theme. **New Theme** on the picker makes a blank one; the toolbar's **Use this Theme**, **Rename…** and **Delete Theme…** manage the open one.
 
 ## Sub-features
 
 - `editor-open` Edit shows only on 2400x1080 Themes; the window is titled `AIOScreenLite Theme Editor · <label>`.
 - `editor-canvas` the canvas is the Frame Tap frame for the same document (same Background, fonts, readings).
 - `editor-move` click or layer selects; drag, arrow keys (1 px, Shift 10 px), Ctrl+Z / Ctrl+Y.
+- `editor-inspector` Position, Content and Style fields for the selected Item, or those the selected Items share, blank where they differ; source, time format, font and colour pickers take the column over (Back or Escape returns). Fields apply as typed; arrow keys in a field do not move the Item.
+- `editor-add` Add reading / Add text put a new Item at the middle of the canvas, selected.
 - `editor-scale` dragging a corner handle of the one selected Item scales it about its centre.
 - `editor-snap` a dragged Item snaps to canvas edges, centre and other Items, with guide lines; Alt turns it off.
 - `editor-select` Ctrl+click (canvas or layer) and a box dragged from empty canvas select several Items, which move together.
-- `editor-arrange` Ctrl+D, Ctrl+C / Ctrl+V, Delete (or the buttons under the layers), Bring forward / Send back, and a dragged layer row.
+- `editor-arrange` Ctrl+D, Ctrl+C / Ctrl+V, Delete (or the buttons beside "Layers"), Bring forward / Send back, and a dragged layer row.
 - `editor-view` Ctrl+wheel zooms at the pointer, a middle drag pans, Ctrl+0 fits again.
 - `editor-panel` with Hide the camera hole on, the margin and hole sit left of the canvas and the hidden strip is shaded on its right.
 - `editor-save` Save (Ctrl+S) makes or updates the Edited Copy and `media/image/<id>.jpg`; the gallery card shows it.
@@ -41,13 +43,14 @@ All by name, never by coordinates:
 - Open: `ui.ps1 invoke "AIOScreenLite settings" "Edit <Theme label>"`; the window is `"AIOScreenLite Theme Editor"`.
 - Select: `ui.ps1 invoke "AIOScreenLite Theme Editor" "cpuLayout_temperature (st02)"` (layers are named `<source or text> (<short id>)`; a row scrolled out of view is not in the tree).
 - Move: `ui.ps1 key "AIOScreenLite Theme Editor" "Right Right Shift+Down"`, `ui.ps1 key ... "Ctrl+Z"`, or with the mouse `ui.ps1 drag "AIOScreenLite Theme Editor" Canvas <x1> <y1> <x2> <y2>` (fractions of the canvas, 0 to 1, so they are Theme pixels over 2400 and 1080).
+- Inspector: controls are `X`, `Y`, `Scale`, `Text`, `Size`, `Shadow offset X|Y` (`ui.ps1 set` types into them); `Source: <name>`, `Time format: <format>`, `Font: <family>`, `Text colour`, `Shadow colour` open pickers; `Decimals 0`-`3`, `Hide unit`, `Bold`, `Align Left|Centre|Right`, `Shadow`. In a picker: the source or format by name, `Search fonts` then the family name, `Hex colour` or a swatch (`Red`, `Blue`, …), and `Back`. The toolbar has `Add reading` and `Add text`.
 - Save, close: `ui.ps1 key ... "Ctrl+S"`, `ui.ps1 close "AIOScreenLite Theme Editor"`; the prompt's buttons are `Save`, `Discard` and `Keep editing`; the bar's are `Reload` and `Keep mine`.
 - Manage: `ui.ps1 invoke "AIOScreenLite settings" "New Theme"`; in the editor `invoke … "Rename…"`, `ui.ps1 set … "Theme name" "Night Clock"`, `invoke … "Rename"`, `invoke … "Save"`; `invoke … "Use this Theme"`; `invoke … "Delete Theme…"` then `"Delete"`. Delete really moves the scratch file to the Recycle Bin.
 - Outside change: `aioscreen theme move <theme> <item> <x> <y> --library <scratch>` (on the Edited Copy).
 - Proof: `aioscreen diag --pipe aioscreenlite-verify` (`preview=`), the Theme files, the Frame Tap for the LCD, `capture.py window "AIOScreenLite Theme Editor" w.png` and `window-gif` for the desktop.
 - RAM: `perf.ps1 -EditorWindow -Library <scratch>`.
 
-`cargo test -p aioscreenlite --test e2e` repeats open, move (keys and mouse), save, close, the close prompt, the disk-change bar, and New Theme, Rename and Use this Theme (Delete only with `CI` set).
+`cargo test -p aioscreenlite --test e2e` repeats open, move (keys and mouse), the inspector (source, font, colour, add text), save, close, the close prompt, the disk-change bar, and New Theme, Rename and Use this Theme (Delete only with `CI` set).
 
 ## Gotchas
 

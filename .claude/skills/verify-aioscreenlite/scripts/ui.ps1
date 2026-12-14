@@ -180,7 +180,8 @@ switch ($Command) {
     'key' {
         # Keys go to whatever has the foreground, so only while the app's own window does.
         $w = Find-Window $Arg1
-        $w.SetFocus()
+        # Refused while a text field in the window has the focus; the check below still guards the keys.
+        try { $w.SetFocus() } catch { }
         Start-Sleep -Milliseconds 200
         $fg = [AioUi.Native]::GetForegroundWindow(); $fgPid = 0
         [AioUi.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid) | Out-Null

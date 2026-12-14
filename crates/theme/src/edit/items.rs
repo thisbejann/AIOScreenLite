@@ -6,26 +6,36 @@ use serde_json::{json, Map, Value};
 use super::{json_number, new_id, EditError, ThemeDocument};
 use crate::{Align, MediaKind, Placement, Rgba, TextShadow};
 
-/// The data sources the player reads (docs/sensors.md). `set` refuses any
-/// other, so an edit never points a widget at a reading that shows `--`.
-pub const READABLE_SOURCES: &[&str] = &[
-    "cpuLayout_temperature",
-    "cpuLayout_utilization",
-    "graphics_temperature",
-    "graphics_utilization",
-    "graphics_powerDraw",
-    "memLayout_utilization",
-    "memLayout_used",
-    "memLayout_total",
-    "time_current",
-    "time_current_12h",
+/// What a data source reads, for a picker's headers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceGroup {
+    Cpu,
+    Gpu,
+    Ram,
+    Time,
+}
+
+/// The data sources the player reads (docs/sensors.md): group, `dataSource`
+/// and the name to show. `set` refuses any other, so an edit never points a
+/// widget at a reading that shows `--`.
+pub const SOURCES: &[(SourceGroup, &str, &str)] = &[
+    (SourceGroup::Cpu, "cpuLayout_temperature", "CPU temperature"),
+    (SourceGroup::Cpu, "cpuLayout_utilization", "CPU load"),
+    (SourceGroup::Gpu, "graphics_temperature", "GPU temperature"),
+    (SourceGroup::Gpu, "graphics_utilization", "GPU load"),
+    (SourceGroup::Gpu, "graphics_powerDraw", "GPU power"),
+    (SourceGroup::Ram, "memLayout_utilization", "RAM load"),
+    (SourceGroup::Ram, "memLayout_used", "RAM used"),
+    (SourceGroup::Ram, "memLayout_total", "RAM total"),
+    (SourceGroup::Time, "time_current", "Clock (24-hour)"),
+    (SourceGroup::Time, "time_current_12h", "Clock (12-hour)"),
 ];
 
 /// One property of an Item, as `set` changes it. Each touches only its own
 /// fields of the Item's JSON.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Property {
-    /// `dataSource`: one of [`READABLE_SOURCES`].
+    /// `dataSource`: one of [`SOURCES`].
     Source(String),
     /// A `text` Item's fixed `text`.
     Text(String),
@@ -86,7 +96,7 @@ impl Property {
     fn check(&self) -> Result<(), EditError> {
         let bad = |why: &str| Err(EditError::BadValue(format!("{}: {why}", self.name())));
         match self {
-            Self::Source(source) if !READABLE_SOURCES.contains(&source.as_str()) => {
+            Self::Source(source) if !SOURCES.iter().any(|(_, name, _)| name == source) => {
                 Err(EditError::UnknownSource(source.clone()))
             }
             Self::Decimals(n) if *n > 3 => bad("0 to 3"),
@@ -157,7 +167,7 @@ impl Property {
 /// What `add` makes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NewItem {
-    /// A `data` Item showing one of [`READABLE_SOURCES`].
+    /// A `data` Item showing one of [`SOURCES`].
     Reading(String),
     /// A `text` Item with fixed text.
     Text(String),
@@ -261,6 +271,10 @@ impl ThemeDocument {
             "scale": [1, 1],
         });
         let mut json = self.json.clone();
+        // A Theme with no Items may have no `children` list at all.
+        if json.get("children").is_none_or(Value::is_null) {
+            json["children"] = Value::Array(Vec::new());
+        }
         items_mut(&mut json)?.push(entry);
         self.replace_json(json)?;
         Ok(id)

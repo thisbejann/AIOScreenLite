@@ -4,6 +4,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use ab_glyph::{FontArc, FontVec, VariableFont};
+use image::GrayImage;
+
+use crate::render::text_image;
 
 mod sfnt;
 
@@ -83,6 +86,19 @@ impl FontBook {
         None
     }
 
+    /// `text` in an installed family's regular face, `size` pixels high, as
+    /// coverage (0 none, 255 full) for the caller to tint; `None` when the
+    /// family is not installed, as no fallback stands in. The font is not
+    /// kept, so a picker can show every family without holding every file.
+    pub fn sample(&mut self, family: &str, text: &str, size: f32) -> Option<GrayImage> {
+        let choice = self.index().choose(family, 400)?;
+        let font = match self.loaded.get(&choice) {
+            Some(loaded) => loaded.clone()?,
+            None => choice.read()?,
+        };
+        text_image(&font, size, text)
+    }
+
     /// The installed family names, sorted, without duplicates.
     pub fn families(&mut self) -> &[String] {
         &self.index().names
@@ -99,15 +115,21 @@ impl FontBook {
         if let Some(cached) = self.loaded.get(&choice) {
             return cached.clone();
         }
-        let font = std::fs::read(&choice.path).ok().and_then(|bytes| {
-            let mut font = FontVec::try_from_vec_and_index(bytes, choice.index).ok()?;
-            if let Some(weight) = choice.weight {
-                font.set_variation(b"wght", f32::from(weight));
-            }
-            Some(FontArc::new(font))
-        });
+        let font = choice.read();
         self.loaded.insert(choice, font.clone());
         font
+    }
+}
+
+impl Choice {
+    /// Reads the whole font file.
+    fn read(&self) -> Option<FontArc> {
+        let bytes = std::fs::read(&self.path).ok()?;
+        let mut font = FontVec::try_from_vec_and_index(bytes, self.index).ok()?;
+        if let Some(weight) = self.weight {
+            font.set_variation(b"wght", f32::from(weight));
+        }
+        Some(FontArc::new(font))
     }
 }
 

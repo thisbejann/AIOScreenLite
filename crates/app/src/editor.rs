@@ -10,9 +10,11 @@ use aioscreen_player::Bounds;
 use aioscreen_theme::{content_hash, EditError, Saved, Theme, ThemeDocument, Widget, WidgetKind};
 use serde_json::Value;
 
+mod inspector;
 mod snap;
 mod tools;
 
+pub use inspector::{source_label, time_formats, Content, Edit, Inspector, Mixed, Style};
 pub use snap::Guide;
 use tools::Drag;
 
@@ -163,6 +165,7 @@ pub struct Session {
     /// What Ctrl+C copied, and how often it has been pasted since.
     clipboard: Vec<Value>,
     pastes: u32,
+    run: Option<inspector::Run>,
     conflict: bool,
 }
 
@@ -180,6 +183,7 @@ impl Session {
             guides: Vec::new(),
             clipboard: Vec::new(),
             pastes: 0,
+            run: None,
             conflict: false,
         })
     }
@@ -224,6 +228,7 @@ impl Session {
 
     /// Selects one Item alone, or nothing.
     pub fn select(&mut self, id: Option<String>) {
+        self.run = None;
         self.selected = id
             .into_iter()
             .filter(|id| self.widget(id).is_some())
@@ -232,6 +237,7 @@ impl Session {
 
     /// Adds an Item to the selection, or takes it out.
     pub fn toggle(&mut self, id: &str) {
+        self.run = None;
         if let Some(at) = self.selected.iter().position(|s| s == id) {
             self.selected.remove(at);
         } else if self.widget(id).is_some() {
@@ -324,6 +330,7 @@ impl Session {
         self.saved = doc.json().clone();
         self.doc = doc;
         self.drag = None;
+        self.run = None;
         self.conflict = false;
         self.keep_existing();
         Ok(())
@@ -332,6 +339,7 @@ impl Session {
     /// "Keep mine": the file's current content is seen and ignored; the next
     /// save replaces it.
     pub fn keep_mine(&mut self) {
+        self.commit();
         // Unsaved is now measured against their file, so undoing every edit
         // still leaves Save enabled.
         if let Ok(theirs) = ThemeDocument::open(self.doc.path()) {

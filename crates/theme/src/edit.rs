@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 mod arrange;
 mod items;
 
-pub use items::{NewItem, Property, Toward, READABLE_SOURCES};
+pub use items::{NewItem, Property, SourceGroup, Toward, SOURCES};
 
 use crate::parse::theme_from_value;
 use crate::{file_number, parse_theme, Library, Theme, ThemeError, Widget};
@@ -79,7 +79,11 @@ impl fmt::Display for EditError {
             Self::UnknownSource(source) => write!(
                 f,
                 "data source \"{source}\" is not one the player reads: {}",
-                READABLE_SOURCES.join(", ")
+                SOURCES
+                    .iter()
+                    .map(|(_, name, _)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Self::BadValue(why) => f.write_str(why),
             Self::NotApplicable {

@@ -252,6 +252,7 @@ impl Session {
 
     /// The pointer went up: the drag so far is one step to undo.
     pub fn release(&mut self) {
+        self.run = None;
         self.guides.clear();
         match self.drag.take() {
             Some(Drag::Move {

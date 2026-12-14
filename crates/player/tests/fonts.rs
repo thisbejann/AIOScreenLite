@@ -66,6 +66,21 @@ fn no_font_folders_means_no_font() {
     assert!(book.families().is_empty());
 }
 
+#[test]
+fn a_sample_is_drawn_in_the_family_asked_for() {
+    let mut book = fonts();
+    let code = book.sample("Source Code Pro", "Ag 12", 24.0).unwrap();
+    let mono = book.sample("Cascadia Mono", "Ag 12", 24.0).unwrap();
+    assert!(code.width() > 0 && code.pixels().any(|p| p.0[0] == 255));
+    assert_ne!(code, mono);
+}
+
+#[test]
+fn a_family_that_is_not_installed_has_no_sample() {
+    // No fallback: the picker must not show one face under another's name.
+    assert!(fonts().sample("Arial", "Ag", 24.0).is_none());
+}
+
 /// Windows families whose file names are nothing like their names:
 /// SegUIVar.ttf and bahnschrift.ttf set a weight axis for bold; Segoe UI and
 /// Arial keep bold in a file of its own (segoeuib.ttf, arialbd.ttf). Skipped

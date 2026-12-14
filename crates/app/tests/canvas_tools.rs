@@ -4,8 +4,8 @@
 mod common;
 
 use aioscreen_player::Bounds;
-use aioscreen_theme::{Library, ThemeDocument, Toward};
-use aioscreenlite::editor::{Guide, ItemBox, Session};
+use aioscreen_theme::{Library, Property, ThemeDocument, Toward};
+use aioscreenlite::editor::{Content, Edit, Guide, ItemBox, Mixed, Session};
 use common::Scratch;
 
 const UNIVERSE: &str = "46_2400_1080_WatchingUniverse.json";
@@ -335,4 +335,35 @@ fn a_drag_back_to_where_it_began_is_no_step() {
     s.release();
     assert!(!s.can_undo());
     assert!(!s.dirty());
+}
+
+#[test]
+fn the_inspector_blanks_what_differs_and_edits_every_selected_item() {
+    let (_dir, _, mut s) = open("shared");
+    // st01 is the text "CPU", st07 the text "GPU": same style, x apart.
+    let (one, two) = (id(&s, "st01"), id(&s, "st07"));
+    s.select(Some(one.clone()));
+    s.toggle(&two);
+    let both = s.inspector().unwrap();
+    assert!(both.mixed.contains(&Mixed::X) && both.mixed.contains(&Mixed::Text));
+    assert!(!both.mixed.contains(&Mixed::Y) && !both.mixed.contains(&Mixed::Size));
+    assert!(matches!(both.content, Content::Text(_)));
+
+    assert!(s.edit(Edit::Set(Property::Size(50.0))));
+    assert!(s.edit(Edit::Set(Property::Size(60.0))));
+    let size = |s: &Session, id: &str| {
+        let w = s.theme().widgets.iter().find(|w| w.id == id).unwrap();
+        w.font_size
+    };
+    assert_eq!((size(&s, &one), size(&s, &two)), (60.0, 60.0));
+    assert!(!s.inspector().unwrap().mixed.contains(&Mixed::Size));
+    assert!(s.undo());
+    assert!(!s.can_undo(), "one step for both Items and both keystrokes");
+
+    // A reading and a text share position and style, not content.
+    s.toggle(&id(&s, "st02"));
+    let mixed = s.inspector().unwrap();
+    assert_eq!(mixed.content, Content::None);
+    assert!(mixed.style.is_some());
+    assert!(mixed.mixed.contains(&Mixed::Size));
 }
