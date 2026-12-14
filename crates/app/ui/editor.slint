@@ -177,23 +177,23 @@ export component EditorWindow inherits Window {
                     text: "Save";
                     primary: true;
                     enabled: root.dirty;
-                    clicked => { root.save(); }
+                    clicked => { keys.focus(); root.save(); }
                 }
                 Button {
                     text: "Cancel";
                     enabled: root.dirty;
-                    clicked => { root.cancel(); }
+                    clicked => { keys.focus(); root.cancel(); }
                 }
                 Rectangle { width: 8px; }
                 Button {
                     text: "Undo";
                     enabled: root.can-undo;
-                    clicked => { root.undo(); }
+                    clicked => { keys.focus(); root.undo(); }
                 }
                 Button {
                     text: "Redo";
                     enabled: root.can-redo;
-                    clicked => { root.redo(); }
+                    clicked => { keys.focus(); root.redo(); }
                 }
                 Rectangle { width: 8px; }
                 Button {

@@ -20,7 +20,7 @@ use slint::{
 
 use super::{sync, with_app, App};
 
-/// The height the font picker's samples are drawn at.
+/// The height of the font picker's samples, before the screen's scale.
 const SAMPLE_SIZE: f32 = 22.0;
 
 /// The installed families for the font picker, each drawn in its own face
@@ -32,11 +32,13 @@ pub(super) struct FontList {
     shown: RefCell<Vec<usize>>,
     current: RefCell<String>,
     samples: RefCell<HashMap<usize, Image>>,
+    /// The samples' height in screen pixels.
+    size: f32,
     notify: ModelNotify,
 }
 
 impl FontList {
-    fn new() -> Self {
+    fn new(scale: f32) -> Self {
         let mut fonts = FontBook::system();
         let names = fonts.families().to_vec();
         Self {
@@ -45,6 +47,7 @@ impl FontList {
             names,
             current: RefCell::default(),
             samples: RefCell::default(),
+            size: SAMPLE_SIZE * scale,
             notify: ModelNotify::default(),
         }
     }
@@ -70,7 +73,7 @@ impl FontList {
             .entry(index)
             .or_insert_with(|| {
                 let name = &self.names[index];
-                let drawn = self.fonts.borrow_mut().sample(name, name, SAMPLE_SIZE);
+                let drawn = self.fonts.borrow_mut().sample(name, name, self.size);
                 let Some(coverage) = drawn else {
                     return Image::default();
                 };
@@ -448,7 +451,9 @@ pub(super) fn wire(ui: &EditorWindow) {
                 let list = editor
                     .column
                     .fonts
-                    .get_or_insert_with(|| Rc::new(FontList::new()))
+                    .get_or_insert_with(|| {
+                        Rc::new(FontList::new(editor.ui.window().scale_factor()))
+                    })
                     .clone();
                 list.search("");
                 state.set_fonts(ModelRc::from(list));

@@ -583,8 +583,9 @@ export component InspectorPanel inherits Rectangle {
                         x: 8px;
                         y: 4px;
                         source: row.sample;
-                        width: self.source.width * 1px;
-                        height: self.source.height * 1px;
+                        // Drawn at the screen's scale: one pixel each.
+                        width: self.source.width * 1phx;
+                        height: self.source.height * 1phx;
                         colorize: Palette.foreground;
                     }
                     Text {
