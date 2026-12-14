@@ -14,7 +14,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub use edit::{
-    content_hash, EditError, NewItem, Property, Saved, SourceGroup, ThemeDocument, Toward, SOURCES,
+    content_hash, EditError, NewItem, Property, Saved, SourceGroup, ThemeDocument, Toward,
+    PICTURE_EXTENSIONS, SOURCES, VIDEO_EXTENSIONS,
 };
 pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
@@ -64,7 +65,9 @@ pub struct Media {
     pub kind: MediaKind,
 }
 
-/// Where the Background sits on the Theme's canvas, in percent of the canvas.
+/// The Background's crop window on its picture, as the Vendor App keeps it:
+/// `width` and `height` are the window's size in percent of the picture, `x`
+/// and `y` its offset. The player scales the window to fill the LCD.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub x: f64,
@@ -80,6 +83,67 @@ impl Placement {
         width: 100.0,
         height: 100.0,
     };
+
+    /// The narrowest window the player draws, in percent of the picture: a
+    /// narrower one would scale it up past 400%.
+    const SMALLEST: f64 = 25.0;
+
+    /// The values the renderer uses: the window within 25..=100 and inside
+    /// the picture.
+    pub fn held(self) -> Self {
+        let width = self.width.clamp(Self::SMALLEST, 100.0);
+        let height = self.height.clamp(Self::SMALLEST, 100.0);
+        Self {
+            x: self.x.clamp(0.0, 100.0 - width),
+            y: self.y.clamp(0.0, 100.0 - height),
+            width,
+            height,
+        }
+    }
+
+    /// The centred window of the canvas's shape on a picture of `media`
+    /// pixels: all of the picture's shorter side.
+    pub fn covering(media: (u32, u32), canvas: (u32, u32)) -> Self {
+        // In whole numbers first, so a round answer comes out round.
+        let product = |a: u32, b: u32| f64::from(a.max(1)) * f64::from(b.max(1));
+        let (ours, theirs) = (product(canvas.0, media.1), product(media.0, canvas.1));
+        let (width, height) = if theirs > ours {
+            (100.0 * ours / theirs, 100.0)
+        } else {
+            (100.0, 100.0 * theirs / ours)
+        };
+        let width = width.clamp(Self::SMALLEST, 100.0);
+        let height = height.clamp(Self::SMALLEST, 100.0);
+        Self {
+            x: (100.0 - width) / 2.0,
+            y: (100.0 - height) / 2.0,
+            width,
+            height,
+        }
+    }
+
+    /// How far the window is zoomed in: 1 when a side spans the picture, up
+    /// to 4.
+    pub fn zoom(self) -> f64 {
+        let held = self.held();
+        100.0 / held.width.max(held.height)
+    }
+
+    /// The window at `zoom` (1 to 4) about the same centre, inside the
+    /// picture.
+    pub fn zoomed(self, zoom: f64) -> Self {
+        let held = self.held();
+        let by = 100.0 / zoom.clamp(1.0, 4.0) / held.width.max(held.height);
+        let width = (held.width * by).clamp(Self::SMALLEST, 100.0);
+        let height = (held.height * by).clamp(Self::SMALLEST, 100.0);
+        Self {
+            x: held.x + (held.width - width) / 2.0,
+            y: held.y + (held.height - height) / 2.0,
+            width,
+            height,
+        }
+        .held()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

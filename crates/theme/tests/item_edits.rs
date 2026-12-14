@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use aioscreen_theme::{
-    Align, EditError, MediaKind, NewItem, Placement, Property, Rgba, TextShadow, ThemeDocument,
-    Toward, WidgetKind,
+    Align, EditError, Library, MediaKind, NewItem, Placement, Property, Rgba, TextShadow,
+    ThemeDocument, Toward, WidgetKind,
 };
 use serde_json::{json, Value};
 
@@ -460,33 +460,40 @@ fn reorder_swaps_with_the_neighbour_and_stops_at_the_ends() {
 }
 
 #[test]
-fn set_background_writes_a_picture_or_a_video_as_the_vendor_app_does() {
+fn set_background_writes_a_picture_or_a_video_and_keeps_other_keys() {
     let mut doc = watching_universe();
     let placement = Placement {
         x: 10.0,
-        y: -5.0,
-        width: 120.0,
-        height: 100.0,
+        y: 5.0,
+        width: 80.0,
+        height: 75.5,
     };
+    let was = doc.json().clone();
     doc.set_background(Some("media/image/new.jpg"), placement)
         .unwrap();
     let json = doc.json();
     assert_eq!(json["bgConfig"]["src"], "media/image/new.jpg");
     assert_eq!(json["bgConfig"]["unit"], "%");
-    assert_eq!(json["bgConfig"]["width"], 120);
+    assert_eq!(json["bgConfig"]["x"], 10);
+    assert_eq!(json["bgConfig"]["height"], 75.5);
+    assert_eq!(json["bgConfig"]["aspect"], 2400.0 / 1080.0);
     assert_eq!(json["bgMedia"], json!(["media/image/new.jpg"]));
-    let background = &doc.theme().background;
-    assert_eq!(background.media.as_ref().unwrap().kind, MediaKind::Image);
-    assert_eq!(background.placement, placement);
+    for path in differences(&was, json) {
+        assert!(
+            path.starts_with("/bgConfig") || path.starts_with("/bgMedia"),
+            "{path}"
+        );
+    }
+    assert_eq!(doc.theme().background.placement, placement);
 
-    doc.set_background(Some("media/video/clip.mp4"), Placement::FILL)
+    doc.set_background(Some("media/video/clip.mp4"), placement)
         .unwrap();
-    assert_eq!(doc.json()["bgConfig"], json!({}));
-    assert_eq!(doc.json()["bgMedia"], json!(["media/video/clip.mp4"]));
-    assert_eq!(
-        doc.theme().background.media.as_ref().unwrap().kind,
-        MediaKind::Video
-    );
+    assert_eq!(doc.json()["bgConfig"]["src"], "media/video/clip.mp4");
+    let background = &doc.theme().background;
+    assert_eq!(background.media.as_ref().unwrap().kind, MediaKind::Video);
+    assert_eq!(background.placement, placement);
+    assert!(doc.undo() && doc.undo());
+    assert_eq!(doc.json(), &was, "each was one step");
 
     doc.set_background(None, Placement::FILL).unwrap();
     assert!(doc.theme().background.media.is_none());
@@ -497,7 +504,108 @@ fn set_background_writes_a_picture_or_a_video_as_the_vendor_app_does() {
         ..Placement::FILL
     };
     assert!(doc.set_background(Some("a.jpg"), bad).is_err());
+    assert!(doc.set_placement(bad).is_err());
     assert_eq!(doc.json(), &before);
+}
+
+#[test]
+fn set_placement_moves_only_the_window() {
+    let mut doc = watching_universe();
+    let before = doc.json().clone();
+    let at = Placement {
+        x: 1.0,
+        y: 2.0,
+        width: 90.0,
+        height: 80.0,
+    };
+    doc.set_placement(at).unwrap();
+    assert_eq!(doc.theme().background.placement, at);
+    for path in differences(&before, doc.json()) {
+        assert!(path.starts_with("/bgConfig"), "{path}");
+    }
+    assert!(doc.undo());
+    assert_eq!(doc.json(), &before);
+
+    // A video Theme that names its file in `bgMedia` alone gets it in
+    // `bgConfig` too.
+    let mut video = open("30_2400_1080_Space_video.json");
+    let file = video.theme().background.media.clone().unwrap();
+    video.set_placement(at).unwrap();
+    assert_eq!(video.json()["bgConfig"]["src"], file.path.as_str());
+    assert_eq!(video.theme().background.media, Some(file));
+    assert_eq!(video.theme().background.placement, at);
+}
+
+#[test]
+fn the_covering_window_has_the_canvas_shape_and_zooms_about_its_centre() {
+    let canvas = (2400, 1080);
+    // Wider than the canvas: all the height, less of the width.
+    let wide = Placement::covering((4800, 1080), canvas);
+    assert_eq!((wide.width, wide.height), (50.0, 100.0));
+    assert_eq!((wide.x, wide.y), (25.0, 0.0));
+    // Narrower: all the width, centred down.
+    let tall = Placement::covering((1600, 1200), canvas);
+    assert_eq!((tall.width, tall.height), (100.0, 60.0));
+    assert_eq!((tall.x, tall.y), (0.0, 20.0));
+    assert_eq!(tall.zoom(), 1.0);
+
+    let twice = tall.zoomed(2.0);
+    assert_eq!((twice.width, twice.height), (50.0, 30.0));
+    assert_eq!((twice.x, twice.y), (25.0, 35.0));
+    assert_eq!(twice.zoom(), 2.0);
+    assert_eq!(twice.zoomed(1.0), tall);
+    assert_eq!(tall.zoomed(9.0).zoom(), 4.0);
+
+    // Held: a window outside the picture is brought back in, and none is
+    // narrower than a quarter of it.
+    let wild = Placement {
+        x: 400.0,
+        y: -400.0,
+        width: 400.0,
+        height: 1.0,
+    }
+    .held();
+    assert_eq!(
+        (wild.x, wild.y, wild.width, wild.height),
+        (0.0, 0.0, 100.0, 25.0)
+    );
+    let pano = Placement::covering((20000, 1000), canvas);
+    assert_eq!((pano.width, pano.height, pano.x), (25.0, 100.0, 37.5));
+}
+
+#[test]
+fn import_media_copies_into_the_folder_of_its_kind_under_a_new_name() {
+    let dir = std::env::temp_dir().join(format!("aioscreen-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let library = Library::new(dir.join("library"));
+    let picture = dir.join("My Photo.PNG");
+    std::fs::write(&picture, b"picture").unwrap();
+    let clip = dir.join(format!("{}.mp4", "a".repeat(120)));
+    std::fs::write(&clip, b"clip").unwrap();
+
+    let first = library.import_media(&picture).unwrap();
+    let second = library.import_media(&picture).unwrap();
+    assert_ne!(first, second);
+    assert!(first.starts_with("media/image/My Photo_") && first.ends_with(".png"));
+    assert_eq!(
+        std::fs::read(library.media_path(&first)).unwrap(),
+        b"picture"
+    );
+    assert_eq!(std::fs::read(&picture).unwrap(), b"picture");
+    let video = library.import_media(&clip).unwrap();
+    assert!(video.starts_with("media/video/aaa") && video.ends_with(".mp4"));
+    assert!(video.len() < 100, "{video}");
+
+    let text = dir.join("notes.txt");
+    std::fs::write(&text, b"x").unwrap();
+    assert!(library.import_media(&text).is_err());
+    assert!(library.import_media(&dir.join("gone.jpg")).is_err());
+    let leftovers = std::fs::read_dir(dir.join("library/media/image"))
+        .unwrap()
+        .count();
+    assert_eq!(leftovers, 2, "no temporary files");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

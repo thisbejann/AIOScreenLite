@@ -484,6 +484,62 @@ impl Library {
     }
 }
 
+/// The picture and video extensions a Background can be, and the library
+/// folder each kind is kept in.
+pub const PICTURE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "bmp", "webp", "gif"];
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "webm", "mov", "mkv"];
+
+/// Long stems are cut: the name also carries an id, and Windows limits paths.
+const MAX_STEM: usize = 40;
+
+impl Library {
+    /// Copies a picture or video into the library as a Theme's media, under a
+    /// new name, and returns its path as a Theme stores it. The source is
+    /// only read.
+    pub fn import_media(&self, source: &Path) -> Result<String, EditError> {
+        let extension = source
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let kind = if PICTURE_EXTENSIONS.contains(&extension.as_str()) {
+            "image"
+        } else if VIDEO_EXTENSIONS.contains(&extension.as_str()) {
+            "video"
+        } else {
+            return Err(EditError::BadValue(format!(
+                "a Background is a picture ({}) or a video ({})",
+                PICTURE_EXTENSIONS.join(", "),
+                VIDEO_EXTENSIONS.join(", ")
+            )));
+        };
+        let stem: String = source
+            .file_stem()
+            .map(|s| s.to_string_lossy().chars().take(MAX_STEM).collect())
+            .unwrap_or_default();
+        let (_, id) = new_id();
+        let name = format!("{}_{id}.{extension}", file_safe(&stem));
+        let folder = self.root().join("media").join(kind);
+        fs::create_dir_all(&folder).map_err(|err| EditError::Io(folder.clone(), err))?;
+        let target = folder.join(&name);
+        let temp = folder.join(format!(".{name}.tmp"));
+        // Read and written, not `fs::copy`: a read-only source must not give
+        // a read-only copy, which a failed check could not delete.
+        let copy = || -> io::Result<()> {
+            let mut from = fs::File::open(source)?;
+            let mut to = fs::File::create(&temp)?;
+            io::copy(&mut from, &mut to)?;
+            to.sync_all()?;
+            drop(to);
+            fs::rename(&temp, &target)
+        };
+        copy().map_err(|err| {
+            let _ = fs::remove_file(&temp);
+            EditError::Io(source.to_owned(), err)
+        })?;
+        Ok(format!("media/{kind}/{name}"))
+    }
+}
+
 /// Writes a Theme's picture where the Vendor App keeps them, and returns its
 /// path as `preView` stores it.
 fn write_preview(root: &Path, id: &str, jpeg: &[u8]) -> Result<String, EditError> {
