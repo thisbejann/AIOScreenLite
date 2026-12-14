@@ -263,6 +263,28 @@ struct Loaded {
     cache_limit_mb: u64,
 }
 
+/// The Theme the LCD is playing and the file it came from, to tell a deleted
+/// Theme (file gone) from one that stopped parsing (file still there).
+struct Playing {
+    id: String,
+    file: Option<PathBuf>,
+}
+
+impl Playing {
+    fn new(library: &Library, id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            file: library.theme_file(id).ok(),
+        }
+    }
+
+    /// Whether the Theme was deleted: `themes` no longer lists it and its
+    /// file is gone. A renamed Theme is still listed, under its id.
+    fn deleted(&self, themes: &[Theme]) -> bool {
+        !themes.iter().any(|t| t.id == self.id) && self.file.as_deref().is_some_and(|f| !f.exists())
+    }
+}
+
 impl Loaded {
     fn is(&self, theme: &Theme, settings: &Settings) -> bool {
         self.theme == *theme
@@ -337,11 +359,11 @@ where
             }
             Err(why) => failed(theme, &why.to_string()),
         }
-        scene.map(|scene| (scene, loaded))
+        scene.map(|scene| (scene, loaded, Playing::new(&options.library, &theme.id)))
     };
 
     let mut themes;
-    let (scene, mut loaded) = loop {
+    let (scene, mut loaded, mut playing) = loop {
         themes = match options.library.themes_for(w, h) {
             Ok(themes) => themes,
             Err(why) => {
@@ -352,7 +374,7 @@ where
         shared.update(|s| s.themes = entries(&themes, &options.library));
         if themes.is_empty() && shared.status.lock().unwrap().note.is_none() {
             shared.note(Some(format!(
-                "No Theme fits the LCD ({w}x{h}). Make one in the Vendor App."
+                "No Theme fits the LCD ({w}x{h}). Make one with New Theme, or in the Vendor App."
             )));
         }
         let settings = read_settings(&options.settings_path);
@@ -452,6 +474,9 @@ where
     }
 
     let mut building: Option<Build> = None;
+    // The playing Theme was deleted, and these would not take its place.
+    let mut deleted = false;
+    let mut unloadable: Vec<String> = Vec::new();
     'run: loop {
         for command in rx.try_iter() {
             match command {
@@ -489,6 +514,11 @@ where
                 Ok(now) => {
                     themes = now;
                     shared.update(|s| s.themes = entries(&themes, &options.library));
+                    deleted = playing.deleted(&themes);
+                    // A rename moved the file: remember where it is now.
+                    if themes.iter().any(|t| t.id == playing.id) {
+                        playing = Playing::new(&options.library, &playing.id);
+                    }
                 }
                 Err(why) => {
                     shared.note(Some(format!("Cannot read the Vendor App's Themes: {why}")))
@@ -500,11 +530,19 @@ where
         let settings = player.settings().clone();
         // A Theme the settings name; without one (or one that is gone) the
         // Theme playing stays, so a fallback past a broken Theme sticks.
+        // A deleted one does not: the first that fits (and loads) takes its
+        // place.
         let named = settings
             .theme
             .as_deref()
             .and_then(|id| themes.iter().find(|t| t.id == id));
-        let theme = named.or_else(|| themes.iter().find(|t| t.id == loaded.theme.id));
+        let theme = named
+            .or_else(|| {
+                themes
+                    .iter()
+                    .find(|t| deleted && !unloadable.contains(&t.id))
+            })
+            .or_else(|| themes.iter().find(|t| t.id == loaded.theme.id));
         if let Some(theme) = theme {
             // The old Scene plays on while the new one's Frame Cache builds.
             // A failed load keeps it and is not retried until the settings
@@ -546,18 +584,23 @@ where
                 building = None;
                 match result {
                     Ok(()) => {
-                        if let Ok((scene, now)) = open(theme, &settings, &mut fonts) {
+                        if let Ok((scene, now, file)) = open(theme, &settings, &mut fonts) {
                             player.set_scene(scene.renderer, scene.backdrop, Some(scene.loader));
                             if let Some(hub) = &hub {
                                 hub.set_theme(&theme.label);
                             }
                             loaded = now;
+                            playing = file;
+                            deleted = false;
+                            unloadable.clear();
                         } else {
+                            unloadable.extend(deleted.then(|| theme.id.clone()));
                             loaded = wanted;
                         }
                     }
                     Err(why) => {
                         failed(theme, &why);
+                        unloadable.extend(deleted.then(|| theme.id.clone()));
                         loaded = wanted;
                     }
                 }

@@ -453,3 +453,51 @@ fn an_edit_preview_plays_a_document_and_ending_it_restores_the_theme() {
     );
     engine.quit();
 }
+
+#[test]
+fn renaming_the_playing_theme_keeps_it_playing_under_its_new_name() {
+    let (_tap, _dir, engine, themes) = start_on_a_copy("rename");
+    let file = themes.join("41_2400_1080_Space.json");
+    // Mark it ours, so that saving a new name renames the file.
+    let text = std::fs::read_to_string(&file).unwrap();
+    save(&file, &text.replacen('{', "{\"aioscreenlite\": {},", 1));
+    let mut doc = aioscreen_theme::ThemeDocument::open(&file).unwrap();
+    doc.rename("Outer Space").unwrap();
+    assert_ne!(doc.save().unwrap().path, file);
+
+    let renamed = wait_for(&engine, Duration::from_secs(5), |s| {
+        s.theme_label == "Outer Space"
+    });
+    assert_eq!(renamed.theme_label, "Outer Space", "{renamed:?}");
+    assert_eq!(renamed.theme_id, "1796304118000_77aM");
+    assert!(renamed
+        .themes
+        .iter()
+        .any(|t| t.id == renamed.theme_id && t.label == "Outer Space"));
+    std::thread::sleep(Duration::from_millis(500));
+    let status = engine.status();
+    assert_eq!(status.state, Some(PlaybackState::Playing), "{status:?}");
+    assert_eq!(status.theme_id, "1796304118000_77aM");
+    engine.quit();
+}
+
+#[test]
+fn deleting_the_playing_theme_plays_the_first_theme_that_fits() {
+    let (tap, dir, engine, themes) = start_on_a_copy("delete");
+    let before = newest_frame(&tap).expect("a frame was tapped");
+    std::fs::remove_file(themes.join("41_2400_1080_Space.json")).unwrap();
+
+    // The first two that fit are videos, which do not load without ffmpeg:
+    // the fallback goes past them.
+    let universe = "1796860656000_SIGI";
+    let fallen = wait_for(&engine, Duration::from_secs(20), |s| s.theme_id == universe);
+    assert_eq!(fallen.theme_id, universe, "{fallen:?}");
+    assert_eq!(fallen.note, None);
+    assert!(
+        changed_frame(&tap, &before, Duration::from_secs(5)).is_some(),
+        "the fallback reached the LCD"
+    );
+    let settings = std::fs::read_to_string(dir.join("settings.toml")).unwrap();
+    assert_eq!(settings, KEEP_ALL, "the settings are left alone");
+    engine.quit();
+}
