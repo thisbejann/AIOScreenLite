@@ -281,7 +281,8 @@ impl Session {
 
     /// `None` when nothing with fields is selected.
     pub fn inspector(&self) -> Option<Inspector> {
-        let mut each = self.inspected().into_iter().map(|widget| Inspector {
+        let widgets = self.inspected();
+        let mut each = widgets.iter().map(|&widget| Inspector {
             id: widget.id.clone(),
             x: widget.x,
             y: widget.y,
@@ -293,6 +294,12 @@ impl Session {
         let mut all = each.next()?;
         for one in each {
             share(&mut all, one);
+        }
+        // The column has one Scale field for the Item's pair.
+        if widgets.iter().any(|w| w.scale_y != widgets[0].scale_y)
+            && !all.mixed.contains(&Mixed::Scale)
+        {
+            all.mixed.push(Mixed::Scale);
         }
         Some(all)
     }
