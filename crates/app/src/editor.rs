@@ -13,6 +13,7 @@ use serde_json::Value;
 mod background;
 mod inspector;
 
+pub use background::{import_background, Imported};
 pub use inspector::{source_label, time_formats, Content, Edit, Inspector, Style};
 
 /// An Item's box on the Theme's canvas, in the Theme's own pixels.

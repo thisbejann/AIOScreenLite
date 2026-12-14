@@ -16,7 +16,8 @@ use aioscreen_player::{
 use aioscreen_theme::{Align, Library, NewItem, Property, Rgba, TextShadow, ThemeDocument, Widget};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
 use aioscreenlite::editor::{
-    item_boxes, source_label, time_formats, Content, DiskChange, Edit, ItemBox, SaveError, Session,
+    import_background, item_boxes, source_label, time_formats, Content, DiskChange, Edit, ItemBox,
+    SaveError, Session,
 };
 
 mod common;
@@ -841,4 +842,22 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
         9,
         "Cancel goes back to the saved one"
     );
+}
+
+#[test]
+fn an_import_that_is_not_a_picture_leaves_no_copy() {
+    let (dir, library) = library("bg-import");
+    let folder = dir.join("media/image");
+    let count = || std::fs::read_dir(&folder).unwrap().count();
+    let before = count();
+    let junk = dir.join("junk.png");
+    std::fs::write(&junk, b"not a picture").unwrap();
+    assert!(import_background(&library, &junk, None).is_err());
+    assert_eq!(count(), before);
+
+    let good = dir.join("good.png");
+    image::RgbImage::new(30, 20).save(&good).unwrap();
+    let (relative, size) = import_background(&library, &good, None).unwrap();
+    assert_eq!(size, (30, 20));
+    assert!(library.media_path(&relative).is_file());
 }

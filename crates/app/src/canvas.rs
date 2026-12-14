@@ -220,7 +220,8 @@ impl Worker {
                 ),
                 boxes,
                 frames: match &self.backdrop {
-                    Some((bg, backdrop)) if *bg == theme.background => backdrop.frames(),
+                    // The same file keeps its frames while it is placed anew.
+                    Some((bg, backdrop)) if bg.media == theme.background.media => backdrop.frames(),
                     _ => 1,
                 },
                 building: self.building.as_ref().map(|b| b.progress.fraction()),

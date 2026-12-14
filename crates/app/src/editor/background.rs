@@ -1,9 +1,29 @@
 //! The Background's side of the [`Session`]: selecting it, its fields, and
 //! the still frame of a moving one.
 
-use aioscreen_theme::Placement;
+use std::path::Path;
+
+use aioscreen_player::media_size;
+use aioscreen_theme::{Library, Placement};
 
 use super::{Content, Edit, Inspector, Session};
+
+/// An imported Background: its path as a Theme stores it, and its pixels.
+pub type Imported = Result<(String, (u32, u32)), String>;
+
+/// Copies the picture or video at `source` into the library and reads its
+/// size; what is not one leaves no copy behind.
+pub fn import_background(library: &Library, source: &Path, ffmpeg: Option<&Path>) -> Imported {
+    let relative = library.import_media(source).map_err(|e| e.to_string())?;
+    let copy = library.media_path(&relative);
+    match media_size(&copy, ffmpeg) {
+        Ok(size) => Ok((relative, size)),
+        Err(why) => {
+            let _ = std::fs::remove_file(&copy);
+            Err(why.to_string())
+        }
+    }
+}
 
 impl Session {
     /// The Background is selected, rather than an Item or nothing.
