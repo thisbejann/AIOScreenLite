@@ -1005,6 +1005,10 @@ impl App {
         let Some(editor) = &mut self.editor else {
             return false;
         };
+        // Nothing to save: a Vendor Theme must not grow a copy nobody edited.
+        if !editor.session.dirty() {
+            return true;
+        }
         let picture = editor.canvas.picture(editor.session.theme().clone());
         let jpeg = picture.unwrap_or_default();
         let result = editor.session.save(self.library.root(), &jpeg);

@@ -179,11 +179,11 @@ export component EditorWindow inherits Window {
                     }
                     Button {
                         text: "Reload";
-                        clicked => { root.reload(); }
+                        clicked => { root.reload(); keys.focus(); }
                     }
                     Button {
                         text: "Keep mine";
-                        clicked => { root.keep-mine(); }
+                        clicked => { root.keep-mine(); keys.focus(); }
                     }
                 }
             }

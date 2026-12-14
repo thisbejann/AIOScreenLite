@@ -71,6 +71,17 @@ The icon is solid while the LCD plays and faded while it is Paused, Stopped or o
 
 The window follows Windows' light or dark mode.
 
+### The Theme Editor
+
+Every Theme card on the Theme page has an **Edit** button (Themes made for the LCD's 2400×1080 canvas). It opens the Theme Editor in a window of its own: a layer list on the left, the canvas in the middle and an inspector column on the right (empty for now).
+
+- The **canvas** is the picture the player's own renderer draws of the Theme, so what you see is what the LCD gets. While the editor is open the LCD plays your unsaved edits (the **Edit Preview**), ignoring Triggers except the display sleeping, and goes back to the Theme you chose when you close it.
+- **Click** an Item, or its row in the layer list, to select it; **drag** it, or press the **arrow keys** (1 px, **Shift** 10 px), to move it. **Ctrl+Z** and **Ctrl+Y** undo and redo; a drag is one step.
+- **Save** (Ctrl+S) writes the Theme. The first save of a Vendor App Theme makes an **Edited Copy**, "<name> (edited)", and never writes the original; later saves replace the copy. Save also draws the Theme's card picture, so the gallery shows your edit. **Cancel** goes back to the last save. Closing with unsaved edits asks.
+- If something else changes the Theme's file (`aioscreen theme move`, say), the editor reloads by itself when nothing is unsaved, and otherwise offers **Reload** or **Keep mine**. Its own saves are recognised by content, so they never raise the bar.
+
+The window exists only while it is open: closing it frees the canvas, its fonts and its readings.
+
 ## Settings reference
 
 Everything the window sets lives in `%APPDATA%\AIOScreenLite\settings.toml`, which you can also edit by hand; a save applies within a second. A file with a mistake is reported (in the window, and in `aioscreen diag`) and the last good settings stay in force.

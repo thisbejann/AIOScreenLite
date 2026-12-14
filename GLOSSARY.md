@@ -37,11 +37,14 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove` and the **Edit Preview** in the player exist; the window is planned.
+Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player and the window (open, select, move, undo, save) exist; the inspector, adding, deleting and the Background come next.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
 _Avoid_: designer, builder
+
+**Canvas**:
+The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window, with selection boxes drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size.
 
 **Edited Copy**:
 The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" and marked as ours. Later edits save into it; the original is never written.

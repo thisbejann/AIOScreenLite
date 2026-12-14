@@ -14,7 +14,7 @@ While the Theme Editor is open, the LCD plays the Theme document being edited, s
 
 ## How to get to it (user POV)
 
-Open a Theme in the Theme Editor (the Edit button on the Theme picker, #31). Until then the only way in is the developer file below.
+Open a Theme in the Theme Editor (the Edit button on the Theme picker; [Theme Editor](./theme-editor.md)). Without the window, the developer file below does the same.
 
 ## Driving it
 

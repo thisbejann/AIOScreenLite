@@ -8,6 +8,10 @@ the process named -ProcessName (default aioscreenlite), never the taskbar or oth
   ui.ps1 select <title> <combo> <item>        open the ComboBox named <combo> and pick <item>
   ui.ps1 set <title> <name> <number>          set a slider or spin box
   ui.ps1 value <title> <name>                 print an element's value (or, for a ComboBox, its choice)
+  ui.ps1 key <title> <keys>                   send keys to the window, e.g. "Right", "Shift+Down", "Ctrl+S" (several: "Right Right")
+  ui.ps1 drag <title> <name> <x1> <y1> <x2> <y2>
+                                              drag the mouse across the element <name> from one point to another,
+                                              each a fraction (0 to 1) of its width and height
   ui.ps1 close <title>                        close the window as its X button does
   ui.ps1 tray-menu                            open the tray menu (needs the app started with --test-ui)
   ui.ps1 menu                                 list the items of the open tray menu
@@ -18,8 +22,8 @@ Find controls by name, never by coordinates. Names are the labels the window sho
 named after their row (e.g. "Another app is maximized"). For the scenario windows, -ProcessName testwin.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('windows', 'dump', 'invoke', 'select', 'set', 'value', 'close', 'tray-menu', 'menu', 'menu-invoke', 'menu-close')][string]$Command,
-    [string]$Arg1, [string]$Arg2, [string]$Arg3, [string]$ProcessName = 'aioscreenlite'
+    [Parameter(Mandatory)][ValidateSet('windows', 'dump', 'invoke', 'select', 'set', 'value', 'key', 'drag', 'close', 'tray-menu', 'menu', 'menu-invoke', 'menu-close')][string]$Command,
+    [string]$Arg1, [string]$Arg2, [string]$Arg3, [string]$Arg4, [string]$Arg5, [string]$Arg6, [string]$ProcessName = 'aioscreenlite'
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -45,6 +49,7 @@ if (-not ('AioUi.Native' -as [type])) {
 [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+[DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint type);
 '@
 }
 
@@ -171,6 +176,52 @@ switch ($Command) {
         if ($p = Try-Pattern $el ([System.Windows.Automation.ValuePattern]::Pattern)) { $p.Current.Value; return }
         if ($p = Try-Pattern $el ([System.Windows.Automation.TogglePattern]::Pattern)) { $p.Current.ToggleState; return }
         $el.Current.Name
+    }
+    'key' {
+        # Keys go to whatever has the foreground, so only while the app's own window does.
+        $w = Find-Window $Arg1
+        $w.SetFocus()
+        Start-Sleep -Milliseconds 200
+        $fg = [AioUi.Native]::GetForegroundWindow(); $fgPid = 0
+        [AioUi.Native]::GetWindowThreadProcessId($fg, [ref]$fgPid) | Out-Null
+        if ((Get-Pids) -notcontains $fgPid) { throw "the window is not in the foreground; not sending keys" }
+        $named = @{ Left = 0x25; Up = 0x26; Right = 0x27; Down = 0x28; Delete = 0x2E; Enter = 0x0D; Escape = 0x1B; Tab = 0x09 }
+        foreach ($chord in ($Arg2 -split ' ' | Where-Object { $_ })) {
+            $parts = $chord -split '[+]'
+            $mods = @(); if ($parts.Count -gt 1) { $mods = @($parts[0..($parts.Count - 2)] | ForEach-Object { @{ Ctrl = 0xA2; Shift = 0xA0; Alt = 0xA4 }[$_] }) }
+            $name = $parts[-1]
+            $vk = if ($named.ContainsKey($name)) { $named[$name] } else { [byte][char]$name.ToUpper() }
+            # With scan codes, as a keyboard sends them: the toolkit reads the modifiers from them.
+            $scan = { param($k) [byte][AioUi.Native]::MapVirtualKeyW([uint32]$k, 0) }
+            foreach ($m in $mods) { [AioUi.Native]::keybd_event([byte]$m, (& $scan $m), 0, [IntPtr]::Zero) }
+            if ($mods) { Start-Sleep -Milliseconds 100 }
+            # The arrow and Delete keys are "extended": without the flag their scan codes are the numpad's, and
+            # Windows then drops the Shift that is held (Shift + numpad with NumLock on).
+            $ext = if ($vk -in 0x25, 0x26, 0x27, 0x28, 0x2E) { 1 } else { 0 }
+            [AioUi.Native]::keybd_event([byte]$vk, (& $scan $vk), $ext, [IntPtr]::Zero); [AioUi.Native]::keybd_event([byte]$vk, (& $scan $vk), (2 -bor $ext), [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 120
+            foreach ($m in $mods) { [AioUi.Native]::keybd_event([byte]$m, (& $scan $m), 2, [IntPtr]::Zero) }
+            Start-Sleep -Milliseconds 80
+        }
+        "sent $Arg2"
+    }
+    'drag' {
+        $el = Find-Named (Find-Window $Arg1) $Arg2
+        $r = $el.Current.BoundingRectangle
+        $point = { param($fx, $fy) New-Object System.Windows.Point(($r.Left + $r.Width * [double]$fx), ($r.Top + $r.Height * [double]$fy)) }
+        $from = & $point $Arg3 $Arg4
+        $to = & $point $Arg5 $Arg6
+        [AioUi.Native]::SetCursorPos([int]$from.X, [int]$from.Y) | Out-Null
+        Start-Sleep -Milliseconds 150
+        [AioUi.Native]::mouse_event(0x2, 0, 0, 0, [IntPtr]::Zero)
+        $steps = 12
+        for ($i = 1; $i -le $steps; $i++) {
+            [AioUi.Native]::SetCursorPos([int]($from.X + ($to.X - $from.X) * $i / $steps), [int]($from.Y + ($to.Y - $from.Y) * $i / $steps)) | Out-Null
+            Start-Sleep -Milliseconds 40
+        }
+        Start-Sleep -Milliseconds 100
+        [AioUi.Native]::mouse_event(0x4, 0, 0, 0, [IntPtr]::Zero)
+        "dragged $Arg2"
     }
     'close' {
         $w = Find-Window $Arg1
