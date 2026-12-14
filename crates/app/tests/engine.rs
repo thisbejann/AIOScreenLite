@@ -501,3 +501,24 @@ fn deleting_the_playing_theme_plays_the_first_theme_that_fits() {
     assert_eq!(settings, KEEP_ALL, "the settings are left alone");
     engine.quit();
 }
+
+#[test]
+fn deleting_the_playing_theme_falls_back_past_a_broken_choice() {
+    let (_tap, dir, engine, themes) = start_on_a_copy("delete-broken-choice");
+    // The settings name a video that does not load without ffmpeg, so the
+    // LCD stays on "Space".
+    let broken = KEEP_ALL.replace("1796304118000_77aM", "1780640224000_ONCE");
+    std::fs::write(dir.join("settings.toml"), broken).unwrap();
+    let failed = wait_for(&engine, Duration::from_secs(20), |s| {
+        s.note
+            .as_deref()
+            .is_some_and(|n| n.contains("would not load"))
+    });
+    assert_eq!(failed.theme_id, "1796304118000_77aM", "{failed:?}");
+    std::fs::remove_file(themes.join("41_2400_1080_Space.json")).unwrap();
+
+    let universe = "1796860656000_SIGI";
+    let fallen = wait_for(&engine, Duration::from_secs(20), |s| s.theme_id == universe);
+    assert_eq!(fallen.theme_id, universe, "{fallen:?}");
+    engine.quit();
+}

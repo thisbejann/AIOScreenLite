@@ -254,11 +254,11 @@ impl App {
             .session
             .save(self.library.root(), picture.as_deref().ok());
         let saved = result.is_ok();
-        let mut follow = None;
+        let mut move_choice_to = None;
         match result {
             Ok(done) => {
                 if done.copied && editor.used && editor.chosen.as_ref() == Some(&before) {
-                    follow = Some(editor.session.theme().id.clone());
+                    move_choice_to = Some(editor.session.theme().id.clone());
                 }
                 editor.problem.clear();
                 editor.note = if done.copied {
@@ -277,7 +277,7 @@ impl App {
             // The copy's name and id are new; the LCD shows the same picture.
             self.editor_send_preview();
         }
-        if let Some(id) = follow {
+        if let Some(id) = move_choice_to {
             self.choose_theme(&id);
         }
         saved

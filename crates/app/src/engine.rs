@@ -207,6 +207,13 @@ impl Shared {
     }
 }
 
+/// The note when no Theme can be played because none fits.
+fn no_theme(width: u32, height: u32) -> String {
+    format!(
+        "No Theme fits the LCD ({width}x{height}). Make one with New Theme, or in the Vendor App."
+    )
+}
+
 /// Waits up to `wait` for a command; true when it was Quit.
 fn quit_within(rx: &Receiver<Command>, wait: Duration) -> bool {
     matches!(
@@ -263,14 +270,14 @@ struct Loaded {
     cache_limit_mb: u64,
 }
 
-/// The Theme the LCD is playing and the file it came from, to tell a deleted
-/// Theme (file gone) from one that stopped parsing (file still there).
-struct Playing {
+/// The Theme on the LCD and the file it came from, to tell a deleted Theme
+/// (file gone) from one that stopped parsing (file still there).
+struct OnLcd {
     id: String,
     file: Option<PathBuf>,
 }
 
-impl Playing {
+impl OnLcd {
     fn new(library: &Library, id: &str) -> Self {
         Self {
             id: id.to_owned(),
@@ -359,11 +366,11 @@ where
             }
             Err(why) => failed(theme, &why.to_string()),
         }
-        scene.map(|scene| (scene, loaded, Playing::new(&options.library, &theme.id)))
+        scene.map(|scene| (scene, loaded, OnLcd::new(&options.library, &theme.id)))
     };
 
     let mut themes;
-    let (scene, mut loaded, mut playing) = loop {
+    let (scene, mut loaded, mut on_lcd) = loop {
         themes = match options.library.themes_for(w, h) {
             Ok(themes) => themes,
             Err(why) => {
@@ -373,9 +380,7 @@ where
         };
         shared.update(|s| s.themes = entries(&themes, &options.library));
         if themes.is_empty() && shared.status.lock().unwrap().note.is_none() {
-            shared.note(Some(format!(
-                "No Theme fits the LCD ({w}x{h}). Make one with New Theme, or in the Vendor App."
-            )));
+            shared.note(Some(no_theme(w, h)));
         }
         let settings = read_settings(&options.settings_path);
         // A Theme that will not load leaves the next one to try. Its Frame Cache
@@ -474,9 +479,9 @@ where
     }
 
     let mut building: Option<Build> = None;
-    // The playing Theme was deleted, and these would not take its place.
-    let mut deleted = false;
-    let mut unloadable: Vec<String> = Vec::new();
+    // Some once the Theme on the LCD has been deleted: the Themes that would
+    // not take its place.
+    let mut replacing: Option<Vec<String>> = None;
     'run: loop {
         for command in rx.try_iter() {
             match command {
@@ -514,12 +519,14 @@ where
                 Ok(now) => {
                     themes = now;
                     shared.update(|s| s.themes = entries(&themes, &options.library));
-                    deleted = playing.deleted(&themes);
                     // One that would not load may now.
-                    unloadable.clear();
+                    replacing = on_lcd.deleted(&themes).then(Vec::new);
+                    if replacing.is_some() && themes.is_empty() {
+                        shared.note(Some(no_theme(w, h)));
+                    }
                     // A rename moved the file: remember where it is now.
-                    if themes.iter().any(|t| t.id == playing.id) {
-                        playing = Playing::new(&options.library, &playing.id);
+                    if themes.iter().any(|t| t.id == on_lcd.id) {
+                        on_lcd = OnLcd::new(&options.library, &on_lcd.id);
                     }
                 }
                 Err(why) => {
@@ -532,24 +539,26 @@ where
         let settings = player.settings().clone();
         // A Theme the settings name; without one (or one that is gone) the
         // Theme playing stays, so a fallback past a broken Theme sticks.
-        // A deleted one does not: the first that fits (and loads) takes its
-        // place.
+        // A deleted one does not stay: the settings' Theme, else the first
+        // that fits and loads, takes its place.
         let named = settings
             .theme
             .as_deref()
             .and_then(|id| themes.iter().find(|t| t.id == id));
-        let theme = named
-            .or_else(|| {
-                themes
-                    .iter()
-                    .find(|t| deleted && !unloadable.contains(&t.id))
-            })
-            .or_else(|| themes.iter().find(|t| t.id == loaded.theme.id));
+        let theme = match &replacing {
+            Some(failed) => named
+                .into_iter()
+                .chain(&themes)
+                .find(|t| !failed.contains(&t.id)),
+            None => named.or_else(|| themes.iter().find(|t| t.id == loaded.theme.id)),
+        };
         if let Some(theme) = theme {
             // The old Scene plays on while the new one's Frame Cache builds.
             // A failed load keeps it and is not retried until the settings
             // change again. Checked every frame, so nothing is cloned here.
-            if loaded.is(theme, &settings) {
+            // Not so for a replacement: the settings may name the Theme that
+            // failed to load before the one on the LCD was deleted.
+            if replacing.is_none() && loaded.is(theme, &settings) {
                 building = None;
                 continue;
             }
@@ -586,23 +595,26 @@ where
                 building = None;
                 match result {
                     Ok(()) => {
-                        if let Ok((scene, now, file)) = open(theme, &settings, &mut fonts) {
+                        if let Ok((scene, now, opened)) = open(theme, &settings, &mut fonts) {
                             player.set_scene(scene.renderer, scene.backdrop, Some(scene.loader));
                             if let Some(hub) = &hub {
                                 hub.set_theme(&theme.label);
                             }
                             loaded = now;
-                            playing = file;
-                            deleted = false;
-                            unloadable.clear();
+                            on_lcd = opened;
+                            replacing = None;
                         } else {
-                            unloadable.extend(deleted.then(|| theme.id.clone()));
+                            if let Some(failed) = &mut replacing {
+                                failed.push(theme.id.clone());
+                            }
                             loaded = wanted;
                         }
                     }
                     Err(why) => {
                         failed(theme, &why);
-                        unloadable.extend(deleted.then(|| theme.id.clone()));
+                        if let Some(tried) = &mut replacing {
+                            tried.push(theme.id.clone());
+                        }
                         loaded = wanted;
                     }
                 }

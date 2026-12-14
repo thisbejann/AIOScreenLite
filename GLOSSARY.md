@@ -47,7 +47,7 @@ _Avoid_: designer, builder
 The centre of the **Theme Editor**: the picture the player's own renderer draws of the document, fitted to the window, with selection boxes drawn over it. It uses the same Background, fonts and readings as the **LCD**, at the LCD's frame size. What the panel does not show of it is black.
 
 **Edited Copy**:
-The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" and marked as ours. Later edits save into it; the original is never written.
+The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" (or the new name, when that edit renames it) and marked as ours. Later edits save into it; the original is never written.
 
 **Edit Preview**:
 The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep. The player takes the document from the tray app (or, for a developer, from a file) and applies the newest at most four times a second; a new video **Background** builds its **Frame Cache** aside while the previous frame stays up.
