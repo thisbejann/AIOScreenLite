@@ -1,8 +1,9 @@
 use std::io::BufReader;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use aioscreen_theme::{Library, MediaKind, Placement, Theme};
+use aioscreen_theme::{Library, MediaKind, Placement, Theme, VIDEO_EXTENSIONS};
 use image::imageops::{self, FilterType};
 use image::RgbImage;
 
@@ -24,6 +25,17 @@ pub trait Backdrop {
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
         let _ = elapsed;
         None
+    }
+
+    /// How many pictures a still of this Background can be chosen from.
+    fn frames(&self) -> usize {
+        1
+    }
+
+    /// Picture `n` of them, the last one past the end.
+    fn picture_at(&mut self, n: usize) -> &RgbImage {
+        let _ = n;
+        self.frame(Duration::ZERO).0
     }
 }
 
@@ -67,6 +79,20 @@ impl VideoBackdrop {
     fn index_at(&self, elapsed: Duration) -> usize {
         (elapsed.as_nanos() as u64 * self.fps / 1_000_000_000) as usize % self.cache.len()
     }
+
+    /// Makes `picture` the cache's frame `index`; one that fails to read or
+    /// decode leaves the previous picture up.
+    fn show(&mut self, index: usize) {
+        if self.shown == index {
+            return;
+        }
+        if self.cache.read(index, &mut self.jpeg).is_ok() {
+            if let Ok(picture) = decode_frame(&self.jpeg) {
+                self.picture = picture;
+            }
+        }
+        self.shown = index;
+    }
 }
 
 fn decode_frame(jpeg: &[u8]) -> Result<RgbImage, PlayerError> {
@@ -91,16 +117,23 @@ impl Backdrop for VideoBackdrop {
             return (&self.picture, 0);
         }
         let index = self.index_at(elapsed);
-        if self.shown != index {
-            // A frame that fails to read or decode leaves the previous one up.
-            if self.cache.read(index, &mut self.jpeg).is_ok() {
-                if let Ok(picture) = decode_frame(&self.jpeg) {
-                    self.picture = picture;
-                }
-            }
-            self.shown = index;
-        }
+        self.show(index);
         (&self.picture, index as u64)
+    }
+
+    fn frames(&self) -> usize {
+        if self.still {
+            1
+        } else {
+            self.cache.len()
+        }
+    }
+
+    fn picture_at(&mut self, n: usize) -> &RgbImage {
+        if !self.still {
+            self.show(n.min(self.cache.len() - 1));
+        }
+        &self.picture
     }
 
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
@@ -245,10 +278,42 @@ pub fn load_backdrop_reporting(
     Ok(Box::new(VideoBackdrop::new(cache)?))
 }
 
+/// The size in pixels of a picture or video, which also checks that it is
+/// one: a picture by its header, a video by the first frame `ffmpeg` (found as
+/// for a Frame Cache) decodes of it, turned as it plays.
+pub fn media_size(path: &Path, ffmpeg: Option<&Path>) -> Result<(u32, u32), PlayerError> {
+    let fail = |why: String| PlayerError::Media(format!("cannot read {}: {why}", path.display()));
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !VIDEO_EXTENSIONS.contains(&extension.as_str()) {
+        return image::image_dimensions(path).map_err(|e| fail(e.to_string()));
+    }
+    let mut command = Command::new(find_ffmpeg(ffmpeg)?);
+    command
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-frames:v", "1"])
+        .args(["-c:v", "mjpeg", "-pix_fmt", "yuvj420p"])
+        .args(["-f", "image2pipe", "-"])
+        .stdin(Stdio::null());
+    let out = command
+        .output()
+        .map_err(|e| fail(format!("cannot run ffmpeg: {e}")))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(fail(format!("ffmpeg found no video in it: {}", why.trim())));
+    }
+    image::ImageReader::with_format(std::io::Cursor::new(out.stdout), image::ImageFormat::Jpeg)
+        .into_dimensions()
+        .map_err(|e| fail(e.to_string()))
+}
+
 /// Loads a picture scaled to cover `size`, cropping the overflow around the
 /// centre. JPEGs are decoded at a reduced size straight from the file, so a
 /// huge wallpaper never has to sit in memory at full resolution.
-fn load_cover(path: &std::path::Path, size: (u32, u32)) -> Result<RgbImage, PlayerError> {
+fn load_cover(path: &Path, size: (u32, u32)) -> Result<RgbImage, PlayerError> {
     let fail = |why: String| PlayerError::Media(format!("cannot read {}: {why}", path.display()));
     let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
     let is_jpeg = path

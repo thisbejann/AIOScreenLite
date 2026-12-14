@@ -33,7 +33,7 @@ mod timefmt;
 mod winsignals;
 
 pub use backdrop::{
-    load_backdrop, load_scene, Backdrop, StaticBackdrop, VideoBackdrop, VideoOptions,
+    load_backdrop, load_scene, media_size, Backdrop, StaticBackdrop, VideoBackdrop, VideoOptions,
 };
 pub use clock::{Clock, LocalTime, SystemClock};
 pub use diag::DiagHub;
