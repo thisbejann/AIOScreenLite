@@ -13,9 +13,11 @@ use aioscreen_lcd::{DeviceInfo, Lcd};
 use aioscreen_player::{
     load_scene, Bounds, Clock, FontBook, Renderer, SharedReadings, SystemClock, VideoOptions,
 };
-use aioscreen_theme::{Library, ThemeDocument};
+use aioscreen_theme::{Align, Library, NewItem, Property, Rgba, TextShadow, ThemeDocument, Widget};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
-use aioscreenlite::editor::{item_boxes, DiskChange, ItemBox, SaveError, Session};
+use aioscreenlite::editor::{
+    item_boxes, source_label, time_formats, Content, DiskChange, Edit, ItemBox, SaveError, Session,
+};
 
 mod common;
 use common::Scratch;
@@ -336,4 +338,265 @@ fn the_canvas_is_the_players_render_of_the_document() {
     // The card's picture is the same frame, as a JPEG.
     let picture = canvas.picture(theme).unwrap();
     assert_eq!(&picture[..2], b"\xff\xd8");
+}
+
+/// The full id of the Item whose id ends in `short`, selected.
+fn select(session: &mut Session, short: &str) -> String {
+    let id = widget(session, short).id.clone();
+    session.select(Some(id.clone()));
+    id
+}
+
+fn widget<'a>(session: &'a Session, short: &str) -> &'a Widget {
+    session
+        .theme()
+        .widgets
+        .iter()
+        .find(|w| w.id.ends_with(short))
+        .unwrap()
+}
+
+#[test]
+fn the_inspector_shows_what_applies_to_each_type_of_item() {
+    let (dir, _) = library("inspector");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    assert_eq!(session.inspector(), None, "nothing is selected");
+
+    select(&mut session, "st01");
+    let text = session.inspector().unwrap();
+    assert_eq!(text.content, Content::Text("CPU".into()));
+    assert_eq!((text.x, text.y, text.scale), (67.0, 802.0, 1.0));
+    assert_eq!(text.style.unwrap().font, "Cascadia Mono");
+
+    select(&mut session, "st02");
+    assert_eq!(
+        session.inspector().unwrap().content,
+        Content::Reading {
+            source: "cpuLayout_temperature".into(),
+            format: None,
+            number: Some((0, false)),
+        }
+    );
+
+    select(&mut session, "st21");
+    assert_eq!(
+        session.inspector().unwrap().content,
+        Content::Reading {
+            source: "time_current".into(),
+            format: Some("h:mm".into()),
+            number: None,
+        }
+    );
+
+    select(&mut session, "st15");
+    let bar = session.inspector().unwrap();
+    assert_eq!(
+        bar.content,
+        Content::Bar {
+            source: "memLayout_utilization".into()
+        }
+    );
+    assert_eq!(bar.style, None);
+}
+
+#[test]
+fn a_placeholder_has_position_and_scale_and_a_group_has_no_inspector() {
+    let (dir, _) = library("inspector-other");
+    let path = universe(&dir);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["children"] = serde_json::json!([
+        {"id": "1_pic1", "type": "picture", "scale": [2, 2],
+         "children": {"x": 100, "y": 200, "width": 40, "height": 40}},
+        {"id": "1_grp1", "type": "group", "children": {}},
+    ]);
+    std::fs::write(&path, json.to_string()).unwrap();
+    let mut session = Session::open(&path).unwrap();
+
+    select(&mut session, "pic1");
+    let picture = session.inspector().unwrap();
+    assert_eq!((picture.content, picture.style), (Content::None, None));
+    assert_eq!((picture.x, picture.y, picture.scale), (100.0, 200.0, 2.0));
+
+    select(&mut session, "grp1");
+    assert_eq!(session.inspector(), None);
+}
+
+#[test]
+fn inspector_edits_write_their_fields() {
+    let (dir, _) = library("inspector-edits");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    select(&mut session, "st02");
+    let red = Rgba {
+        r: 255,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    // The fixture's text has a shadow. A new one is 2, 2, half black.
+    assert!(session.edit(Edit::Shadow(false)));
+    assert_eq!(widget(&session, "st02").shadow, None);
+    assert!(!session.edit(Edit::ShadowX(1.0)), "there is no shadow");
+    assert!(session.edit(Edit::Shadow(true)));
+    let shadow = widget(&session, "st02").shadow.unwrap();
+    assert_eq!(
+        (shadow.offset_x, shadow.offset_y, shadow.color.a),
+        (2.0, 2.0, 128)
+    );
+    for edit in [
+        Edit::X(100.0),
+        Edit::Y(200.0),
+        Edit::Set(Property::Scale(1.5)),
+        Edit::Set(Property::Source("graphics_temperature".into())),
+        Edit::Set(Property::Decimals(2)),
+        Edit::Set(Property::HideUnit(true)),
+        Edit::Set(Property::Font("Source Code Pro".into())),
+        Edit::Set(Property::Size(40.0)),
+        Edit::Set(Property::Color(red)),
+        Edit::Set(Property::Bold(true)),
+        Edit::Set(Property::Align(Align::Right)),
+        Edit::ShadowX(5.0),
+        Edit::ShadowY(-3.0),
+        Edit::ShadowColor(red),
+    ] {
+        assert!(session.edit(edit.clone()), "{edit:?}");
+    }
+    let w = widget(&session, "st02");
+    assert_eq!((w.x, w.y, w.scale), (100.0, 200.0, 1.5));
+    assert_eq!(w.source.as_deref(), Some("graphics_temperature"));
+    assert_eq!((w.decimals, w.hide_unit), (2, true));
+    assert_eq!(w.font_families, ["Source Code Pro"]);
+    assert_eq!((w.font_size, w.color, w.bold), (40.0, red, true));
+    assert_eq!(w.align, Align::Right);
+    assert_eq!(
+        w.shadow,
+        Some(TextShadow {
+            offset_x: 5.0,
+            offset_y: -3.0,
+            color: red
+        })
+    );
+
+    // A value the file cannot take changes nothing.
+    assert!(!session.edit(Edit::Set(Property::Size(0.0))));
+    assert!(!session.edit(Edit::X(f64::NAN)));
+
+    select(&mut session, "st01");
+    assert!(session.edit(Edit::Set(Property::Text("Processor".into()))));
+    assert_eq!(widget(&session, "st01").text, "Processor");
+}
+
+#[test]
+fn edits_of_one_field_in_a_row_undo_as_one_step() {
+    let (dir, _) = library("coalesce");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    select(&mut session, "st01");
+    let text = |session: &Session| widget(session, "st01").text.clone();
+    let type_in =
+        |session: &mut Session, typed: &str| session.edit(Edit::Set(Property::Text(typed.into())));
+
+    for typed in ["G", "GP", "GPU"] {
+        assert!(type_in(&mut session, typed));
+    }
+    // Enter ends the step; the next typing is another.
+    session.commit();
+    assert!(type_in(&mut session, "GPU 1"));
+    // So does another field.
+    assert!(session.edit(Edit::X(10.0)));
+    assert!(type_in(&mut session, "GPU 12"));
+
+    assert!(session.undo());
+    assert_eq!(text(&session), "GPU 1");
+    assert!(session.undo());
+    assert_eq!(widget(&session, "st01").x, 67.0);
+    assert!(session.undo());
+    assert_eq!(text(&session), "GPU");
+    assert!(session.undo());
+    assert_eq!(text(&session), "CPU");
+    assert!(!session.can_undo());
+
+    // A drag that comes back to where it began leaves no step.
+    select(&mut session, "st01");
+    assert!(session.edit(Edit::X(80.0)));
+    assert!(session.edit(Edit::X(67.0)));
+    assert!(!session.can_undo());
+    assert!(!session.dirty());
+}
+
+#[test]
+fn an_unknown_source_is_named_and_kept() {
+    let (dir, _) = library("unknown-source");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    select(&mut session, "st05");
+    let Content::Reading { source, number, .. } = session.inspector().unwrap().content else {
+        panic!("st05 is a reading");
+    };
+    assert_eq!(source_label(&source), "(unknown: cpuLayout_powerDraw)");
+    assert_eq!(number, None);
+    assert_eq!(source_label("cpuLayout_utilization"), "CPU load");
+
+    assert!(session.edit(Edit::X(1.0)));
+    assert_eq!(
+        widget(&session, "st05").source.as_deref(),
+        Some("cpuLayout_powerDraw")
+    );
+}
+
+#[test]
+fn a_format_the_app_does_not_offer_stays_listed() {
+    assert_eq!(time_formats("time_current", "h:mm")[0], "h:mm");
+    assert_eq!(time_formats("time_current", "HH:mm").len(), 7);
+    assert!(time_formats("time_current_12h", "h:mm A").contains(&"h:mm:ss A".into()));
+}
+
+#[test]
+fn an_added_reading_and_text_are_selected_saved_and_drawn() {
+    let (dir, library) = library("add");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    assert!(session.add(NewItem::Reading("cpuLayout_temperature".into())));
+    let reading = session.selected().unwrap().to_owned();
+    assert!(session.add(NewItem::Text("Text".into())));
+    let text = session.selected().unwrap().to_owned();
+    assert_ne!(reading, text);
+
+    let at = session.inspector().unwrap();
+    assert_eq!(at.content, Content::Text("Text".into()));
+    let (width, height) = (session.theme().width, session.theme().height);
+    assert!((at.x - f64::from(width) / 2.0).abs() < 50.0);
+    assert!((at.y - f64::from(height) / 2.0).abs() < 50.0);
+
+    let saved = session.save(library.root(), None).unwrap();
+    let reloaded = Session::open(&saved.path).unwrap();
+    let theme = reloaded.theme();
+    let renderer = Renderer::new(theme, theme.width, &mut FontBook::system());
+    let samples = renderer.samples(&SystemClock::new().local_time(), &mut SharedReadings::new());
+    let boxes = item_boxes(theme, &renderer.bounds(&samples));
+    for id in [reading, text] {
+        assert!(boxes.iter().any(|b| b.id == id && !b.placeholder), "{id}");
+    }
+}
+
+#[test]
+fn a_picked_font_changes_the_frame() {
+    let (dir, library) = library("font-frame");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    select(&mut session, "st01");
+    let mut fonts = FontBook::new(vec![
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../player/tests/fixtures/fonts")
+    ]);
+    let mut frame = |session: &Session| {
+        let theme = session.theme();
+        let size = (theme.width, theme.height);
+        let backdrop = load_scene(theme, &library, size).unwrap();
+        let renderer = Renderer::new(theme, size.0, &mut fonts);
+        let samples =
+            renderer.samples(&SystemClock::new().local_time(), &mut SharedReadings::new());
+        renderer.draw(&backdrop.0, &samples)
+    };
+    let before = frame(&session);
+    assert!(session.edit(Edit::Set(Property::Font("Source Code Pro".into()))));
+    let after = frame(&session);
+    // "CPU" is drawn at (67, 802); the clock is elsewhere.
+    let cpu = |f: &image::RgbImage| image::imageops::crop_imm(f, 67, 802, 100, 50).to_image();
+    assert_ne!(cpu(&before), cpu(&after));
 }

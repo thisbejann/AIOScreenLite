@@ -40,32 +40,35 @@ pub fn sample(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource)
     }
 }
 
+/// The format a time source is shown in when its Item gives none, or `None`
+/// for a source that is not a time.
+pub fn default_time_format(source: &str) -> Option<&'static str> {
+    match source {
+        "time_current" => Some("YYYY/MM/DD HH:mm:ss"),
+        "time_current_12h" => Some("YYYY/MM/DD h:mm:ss A"),
+        _ => None,
+    }
+}
+
 /// The text a widget shows right now. Readings the source cannot give show "--".
 pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> String {
     match widget.kind {
         WidgetKind::Text => widget.text.clone(),
         WidgetKind::Data => {
             let source = widget.source.as_deref().unwrap_or("");
-            match source {
-                "time_current" => format_time(
-                    time,
-                    widget.format.as_deref().unwrap_or("YYYY/MM/DD HH:mm:ss"),
-                ),
-                "time_current_12h" => format_time(
-                    time,
-                    widget.format.as_deref().unwrap_or("YYYY/MM/DD h:mm:ss A"),
-                ),
-                _ => match sensors.read(source) {
-                    Some(value) => {
-                        let unit = if widget.hide_unit {
-                            ""
-                        } else {
-                            unit_of(source)
-                        };
-                        format!("{value:.*}{unit}", widget.decimals)
-                    }
-                    None => "--".to_owned(),
-                },
+            if let Some(default) = default_time_format(source) {
+                return format_time(time, widget.format.as_deref().unwrap_or(default));
+            }
+            match sensors.read(source) {
+                Some(value) => {
+                    let unit = if widget.hide_unit {
+                        ""
+                    } else {
+                        unit_of(source)
+                    };
+                    format!("{value:.*}{unit}", widget.decimals)
+                }
+                None => "--".to_owned(),
             }
         }
         WidgetKind::Progress(_) | WidgetKind::Other => String::new(),
