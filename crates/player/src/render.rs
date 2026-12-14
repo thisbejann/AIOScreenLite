@@ -2,7 +2,7 @@ use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use std::fmt;
 
 use aioscreen_theme::{Align, Bar, BarFill, Rgba, Theme, Widget, WidgetKind, STEPS};
-use image::{Rgb, RgbImage};
+use image::{GrayImage, Rgb, RgbImage};
 
 use crate::timefmt::format_time;
 use crate::{FontBook, LocalTime, SensorSource};
@@ -410,8 +410,53 @@ fn draw_text(
     font: &FontArc,
     size: f32,
     text: &str,
-    (left, top): (f64, f64),
+    origin: (f64, f64),
     color: Rgba,
+) {
+    text_coverage(font, size, text, origin, |px, py, coverage| {
+        if px < 0 || py < 0 || px >= i64::from(frame.width()) || py >= i64::from(frame.height()) {
+            return;
+        }
+        let alpha = coverage * f32::from(color.a) / 255.0;
+        let Rgb([r, g, b]) = *frame.get_pixel(px as u32, py as u32);
+        let mix = |back: u8, front: u8| {
+            (f32::from(back) + (f32::from(front) - f32::from(back)) * alpha).round() as u8
+        };
+        frame.put_pixel(
+            px as u32,
+            py as u32,
+            Rgb([mix(r, color.r), mix(g, color.g), mix(b, color.b)]),
+        );
+    });
+}
+
+/// `text` alone, as coverage in its own line box; `None` when the box is empty.
+pub(crate) fn text_image(font: &FontArc, size: f32, text: &str) -> Option<GrayImage> {
+    let (width, height) = text_box(font, size, text);
+    let (width, height) = (width.ceil() as u32, height.ceil() as u32);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut image = GrayImage::new(width, height);
+    text_coverage(font, size, text, (0.0, 0.0), |px, py, coverage| {
+        if px < 0 || py < 0 || px >= i64::from(width) || py >= i64::from(height) {
+            return;
+        }
+        let pixel = image.get_pixel_mut(px as u32, py as u32);
+        // Neighbouring glyphs can overlap: keep the stronger.
+        pixel.0[0] = pixel.0[0].max((coverage * 255.0).round() as u8);
+    });
+    Some(image)
+}
+
+/// The text rasteriser: calls `paint` with each pixel `text` touches and the
+/// share of it covered, the top-left of the line box being at `(left, top)`.
+fn text_coverage(
+    font: &FontArc,
+    size: f32,
+    text: &str,
+    (left, top): (f64, f64),
+    mut paint: impl FnMut(i64, i64, f32),
 ) {
     let scaled = font.as_scaled(PxScale::from(size));
     let baseline = top as f32 + scaled.ascent();
@@ -425,21 +470,10 @@ fn draw_text(
         };
         let bounds = outline.px_bounds();
         outline.draw(|gx, gy, coverage| {
-            let px = bounds.min.x as i64 + i64::from(gx);
-            let py = bounds.min.y as i64 + i64::from(gy);
-            if px < 0 || py < 0 || px >= i64::from(frame.width()) || py >= i64::from(frame.height())
-            {
-                return;
-            }
-            let alpha = coverage * f32::from(color.a) / 255.0;
-            let Rgb([r, g, b]) = *frame.get_pixel(px as u32, py as u32);
-            let mix = |back: u8, front: u8| {
-                (f32::from(back) + (f32::from(front) - f32::from(back)) * alpha).round() as u8
-            };
-            frame.put_pixel(
-                px as u32,
-                py as u32,
-                Rgb([mix(r, color.r), mix(g, color.g), mix(b, color.b)]),
+            paint(
+                bounds.min.x as i64 + i64::from(gx),
+                bounds.min.y as i64 + i64::from(gy),
+                coverage,
             );
         });
     }
