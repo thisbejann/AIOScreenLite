@@ -6,7 +6,7 @@ The player can write every frame it sends to the LCD into a folder (Frame Tap) a
 
 - `tap-frames` each sent frame lands as `<seq>_<unix ms>_<playback state>.jpg`, written whole; only the newest `--tap-keep` (default 1000) stay.
 - `tap-mirror` `capture.py lcd-png` and `lcd-gif` turn tapped frames into a captioned PNG and a GIF timed by the frame timestamps.
-- `diag-report` `aioscreen diag` prints `state`, `reason`, `theme`, `lcd`, `frames_sent`, `keep_alives`, `fps`, `uptime_s`, `cpu_percent`, `working_set_mb`, `widget.N`.
+- `diag-report` `aioscreen diag` prints `state`, `reason`, `pc`, `settings`, `preview` (`off`, or `pending|showing|building|failed` with the document's label), `theme`, `lcd`, `frames_sent`, `keep_alives`, `fps`, `uptime_s`, `cpu_percent`, `working_set_mb`, `widget.N`.
 - `diag-off` without `--diag` there is no pipe and no thread; `aioscreen diag` says no player answers.
 
 ## How to get to it (user POV)

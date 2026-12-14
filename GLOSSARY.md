@@ -37,7 +37,7 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far the **Edited Copy** and `aioscreen theme show|move|set|add|remove` exist; the window is planned.
+Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove` and the **Edit Preview** in the player exist; the window is planned.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
@@ -47,7 +47,7 @@ _Avoid_: designer, builder
 The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> (edited)" and marked as ours. Later edits save into it; the original is never written.
 
 **Edit Preview**:
-The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep.
+The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep. The player takes the document from the tray app (or, for a developer, from a file) and applies the newest at most four times a second; a new video **Background** builds its **Frame Cache** aside while the previous frame stays up.
 
 **Placeholder**:
 A labelled dashed box the **Theme Editor** shows for an **Item** the player cannot draw yet; it can be moved and deleted.

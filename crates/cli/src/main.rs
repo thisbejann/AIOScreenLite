@@ -11,7 +11,8 @@ use aioscreen_lcd::{null, Lcd, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
     default_cache_root, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player, Preparing,
-    Reconnect, Scene, Settings, SettingsFile, SystemClock, ThemeWatch, VideoOptions, MAX_FPS,
+    PreviewHost, Reconnect, Scene, Settings, SettingsFile, SystemClock, ThemeWatch, VideoOptions,
+    MAX_FPS,
 };
 use aioscreen_theme::Library;
 use frame::Rotation;
@@ -33,6 +34,7 @@ Commands:
   play <theme> [--seconds N] [--tap DIR] [--tap-keep N] [--diag] [--library DIR]
                [--fps N] [--ffmpeg PATH] [--cache DIR] [--cache-limit-mb N]
                [--settings FILE] [--no-signals] [--test-signals]
+               [--preview-file FILE]
                         Play a Theme (name or id), with its clock widgets,
                         until Ctrl+C, or for N seconds and then LCD Off.
                         --tap writes every frame sent to DIR (Frame Tap),
@@ -51,6 +53,11 @@ Commands:
                         when saved); --no-signals ignores the PC.
                         --test-signals lets `testwin --post-display` fake a
                         display sleeping, for verification.
+                        --preview-file plays the Theme document in FILE as an
+                        Edit Preview while the file exists, and again each time
+                        it is saved (Triggers and App Rules are ignored, except
+                        display asleep); deleting FILE ends it. `aioscreen diag`
+                        shows the preview line.
   theme show <theme> [--library DIR]
                         List a Theme's Items: id, type, what it shows, canvas
                         position and scale. Needs no LCD.
@@ -117,6 +124,7 @@ struct PlayOptions {
     settings: Option<PathBuf>,
     no_signals: bool,
     test_signals: bool,
+    preview_file: Option<PathBuf>,
 }
 
 struct Args {
@@ -313,6 +321,12 @@ fn play<T: Transport + 'static>(
         fps: options.fps.unwrap_or(saved.fps),
     };
     preparing(theme);
+    let preview_host = options.preview_file.as_ref().map(|_| PreviewHost {
+        library: library.clone(),
+        ffmpeg: video.ffmpeg.clone(),
+        cache_root: video.cache_root.clone(),
+        font_dirs: None,
+    });
     let mut fonts = FontBook::system();
     let info = lcd.info().clone();
     let scene = Scene::open(theme, &library, &info, &video, &mut fonts).map_err(err)?;
@@ -339,6 +353,9 @@ fn play<T: Transport + 'static>(
     }
     let (mut player, player_wake) = follow_the_pc(player, options)?;
     let _ = wake.set(player_wake);
+    if let (Some(host), Some(file)) = (preview_host, &options.preview_file) {
+        player = player.with_preview_host(host).with_preview_file(file);
+    }
     if let Some(dir) = &options.tap {
         let keep = options.tap_keep.unwrap_or(FrameTap::DEFAULT_KEEP);
         let tap = FrameTap::create(dir, keep)
@@ -490,6 +507,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             "--settings" => options.settings = Some(value("--settings")?.into()),
             "--no-signals" => options.no_signals = true,
             "--test-signals" => options.test_signals = true,
+            "--preview-file" => options.preview_file = Some(value("--preview-file")?.into()),
             "--library" => options.library = Some(value("--library")?.into()),
             "--diag" => pipe_flag = pipe_flag.or(Some(DEFAULT_PIPE.to_owned())),
             "--diag-pipe" => pipe_flag = Some(value("--diag-pipe")?),
@@ -523,6 +541,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--settings", options.settings.is_some(), "play")?;
     only_for("--no-signals", options.no_signals, "play")?;
     only_for("--test-signals", options.test_signals, "play")?;
+    only_for("--preview-file", options.preview_file.is_some(), "play")?;
     if options.library.is_some() && !["play", "themes", "theme"].contains(&command.as_str()) {
         return Err("--library only applies to play, themes and theme".into());
     }

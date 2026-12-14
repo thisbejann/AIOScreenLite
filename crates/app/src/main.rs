@@ -24,6 +24,9 @@ Developer options, for verification:
   --tap DIR          Frame Tap: write every frame sent to DIR
   --diag-pipe NAME   serve Diag on NAME (--diag: the default pipe)
   --test-signals     let `testwin --post-display` fake a sleeping display
+  --preview-file FILE
+                     Edit Preview the Theme in FILE while it exists, and again
+                     each time it is saved (no Theme Editor window needed)
   --test-ui          let ui.ps1 open the tray menu (a message to this app's
                      hidden window)
   --open-settings    open the settings window at start
@@ -40,6 +43,7 @@ pub struct Args {
     pub tap: Option<PathBuf>,
     pub diag_pipe: Option<String>,
     pub test_signals: bool,
+    pub preview_file: Option<PathBuf>,
     pub test_ui: bool,
     pub open_settings: bool,
     /// 0 follows the system, 1 light, 2 dark.
@@ -57,6 +61,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
         tap: None,
         diag_pipe: None,
         test_signals: false,
+        preview_file: None,
         test_ui: false,
         open_settings: false,
         scheme: 0,
@@ -79,6 +84,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             }
             "--diag-pipe" => args.diag_pipe = Some(value("--diag-pipe")?),
             "--test-signals" => args.test_signals = true,
+            "--preview-file" => args.preview_file = Some(value("--preview-file")?.into()),
             "--test-ui" => args.test_ui = true,
             "--open-settings" => args.open_settings = true,
             "--color-scheme" => {

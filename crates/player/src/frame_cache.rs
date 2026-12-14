@@ -12,6 +12,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -90,6 +91,43 @@ pub fn find_ffmpeg_in(
         })
 }
 
+/// How far a Frame Cache build has got, read from another thread while the
+/// build runs. The frame count of the video is known only once ffmpeg has
+/// been asked its length, so a fraction can be missing at first.
+#[derive(Debug, Default)]
+pub struct BuildProgress {
+    done: AtomicU64,
+    total: AtomicU64,
+    cancelled: AtomicBool,
+}
+
+impl BuildProgress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asks the build to stop: it ends with an error at the next frame, and
+    /// ffmpeg is killed.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Frames written so far.
+    pub fn frames_done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// The share built, 0 to 1, or `None` while the length is unknown.
+    pub fn fraction(&self) -> Option<f64> {
+        let total = self.total.load(Ordering::Relaxed);
+        (total > 0).then(|| (self.frames_done() as f64 / total as f64).min(1.0))
+    }
+}
+
 /// Everything that decides what a Frame Cache holds.
 pub struct CacheRequest<'a> {
     pub theme_id: &'a str,
@@ -125,6 +163,16 @@ impl FrameCacheStore {
         ffmpeg: impl FnOnce() -> Result<PathBuf, PlayerError>,
         request: &CacheRequest,
     ) -> Result<FrameCache, PlayerError> {
+        self.ensure_reporting(ffmpeg, request, None)
+    }
+
+    /// [`ensure`](Self::ensure), telling `progress` how far a build gets.
+    pub fn ensure_reporting(
+        &self,
+        ffmpeg: impl FnOnce() -> Result<PathBuf, PlayerError>,
+        request: &CacheRequest,
+        progress: Option<&BuildProgress>,
+    ) -> Result<FrameCache, PlayerError> {
         let key = cache_key(request)?;
         let dir = self.root.join(&key);
         if !dir.join("index.bin").is_file() {
@@ -132,7 +180,7 @@ impl FrameCacheStore {
             // first, then finds it built.
             let _turn = BuildTurn::take(&dir);
             if !dir.join("index.bin").is_file() {
-                self.build(&ffmpeg()?, request, &dir)?;
+                self.build(&ffmpeg()?, request, &dir, progress)?;
             }
         }
         let cache = FrameCache::open(&dir)?;
@@ -141,12 +189,33 @@ impl FrameCacheStore {
         Ok(cache)
     }
 
-    fn build(&self, ffmpeg: &Path, request: &CacheRequest, dir: &Path) -> Result<(), PlayerError> {
+    fn build(
+        &self,
+        ffmpeg: &Path,
+        request: &CacheRequest,
+        dir: &Path,
+        progress: Option<&BuildProgress>,
+    ) -> Result<(), PlayerError> {
         let tmp = build_dir(dir);
         let _ = fs::remove_dir_all(&tmp);
+        if progress.is_some_and(BuildProgress::is_cancelled) {
+            return Err(media("the build was cancelled".to_owned()));
+        }
         let mut writer = FrameCacheWriter::create(&tmp, request.fps)?;
+        if let Some(progress) = progress {
+            progress.done.store(0, Ordering::Relaxed);
+            let frames = probe_frames(ffmpeg, request.video, request.fps);
+            progress.total.store(frames.unwrap_or(0), Ordering::Relaxed);
+            if progress.is_cancelled() {
+                let _ = fs::remove_dir_all(&tmp);
+                return Err(media("the build was cancelled".to_owned()));
+            }
+        }
         let decoded = run_ffmpeg(ffmpeg, request, |jpeg| {
-            if jpeg.len() <= request.max_frame_bytes {
+            if progress.is_some_and(BuildProgress::is_cancelled) {
+                return Err(media("the build was cancelled".to_owned()));
+            }
+            let pushed = if jpeg.len() <= request.max_frame_bytes {
                 writer.push(jpeg)
             } else {
                 let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
@@ -154,7 +223,11 @@ impl FrameCacheStore {
                         media(format!("ffmpeg wrote a frame that does not decode: {e}"))
                     })?;
                 writer.push(&encode_jpeg(&image.to_rgb8(), request.max_frame_bytes)?)
+            };
+            if let Some(progress) = progress {
+                progress.done.fetch_add(1, Ordering::Relaxed);
             }
+            pushed
         });
         if let Err(err) = decoded.and_then(|()| writer.finish()) {
             let _ = fs::remove_dir_all(&tmp);
@@ -337,6 +410,28 @@ fn hash_file(path: &Path) -> Result<u64, PlayerError> {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
         }
     }
+}
+
+/// How many frames `fps` makes of the video, from the length ffmpeg prints
+/// when it opens the file. `None` when it cannot say.
+fn probe_frames(ffmpeg: &Path, video: &Path, fps: u32) -> Option<u64> {
+    let out = Command::new(ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-i"])
+        .arg(video)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stderr);
+    let rest = text.split("Duration:").nth(1)?.trim_start();
+    let clock = rest.split(',').next()?.trim();
+    let mut parts = clock.split(':');
+    let hours: f64 = parts.next()?.parse().ok()?;
+    let minutes: f64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    let length = hours * 3600.0 + minutes * 60.0 + seconds;
+    (length > 0.0).then(|| (length * f64::from(fps)).ceil() as u64)
 }
 
 /// Runs ffmpeg and hands each JPEG it writes to `sink`.

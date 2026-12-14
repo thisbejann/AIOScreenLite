@@ -128,6 +128,7 @@ pub fn run(args: Args) -> Result<(), String> {
         tap: args.tap.clone(),
         diag_pipe: args.diag_pipe.clone(),
         test_signals: args.test_signals,
+        preview_file: args.preview_file.clone(),
     };
     let changed = || {
         let _ = slint::invoke_from_event_loop(refresh_tray);

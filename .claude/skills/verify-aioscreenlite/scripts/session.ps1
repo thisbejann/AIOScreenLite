@@ -1,18 +1,19 @@
 <#
 Builds the commit under test, then starts, checks and stops the player a verification run drives.
 
-  session.ps1 launch [-Sha <sha>] [-Theme <name>] [-Fake] [-Library <dir>] [-Settings <settings.toml>]
+  session.ps1 launch [-Sha <sha>] [-Theme <name>] [-Fake] [-Library <dir>] [-Settings <settings.toml>] [-PreviewFile <path>]
         build <sha> (default HEAD) in its own worktree, refuse while the Vendor App is running
         (unless -Fake), start `aioscreen play` with Frame Tap and Diag on, wait for its first frame
   session.ps1 doctor     read-only: is the player this run started the one that is running?
   session.ps1 cleanup    stop the player; with a real LCD, turn it off; delete the session state
 
 -Fake plays on a made-up LCD (--dry-run): nothing touches COM4, and the Vendor App may run.
+-PreviewFile makes the player Edit Preview the Theme document in that file while it exists (see features/edit-preview.md).
 State lives in %TEMP%\aioscreenlite-verify\session.json. Evidence (artifacts/) is never touched.
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('launch', 'doctor', 'cleanup')][string]$Command,
-    [string]$Sha, [string]$Theme, [switch]$Fake, [string]$Library, [string]$Settings
+    [string]$Sha, [string]$Theme, [switch]$Fake, [string]$Library, [string]$Settings, [string]$PreviewFile
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 
@@ -51,7 +52,8 @@ switch ($Command) {
         # -Settings pins the Triggers a run uses; --test-signals lets scenario.ps1 fake a sleeping display.
         $settingsArgs = @(if ($Settings) { '--settings'; (Resolve-Path $Settings).Path })
         $testArgs = @(if ($Fake) { '--test-signals' })
-        $playArgs = @('play', $Theme) + $dry + $libArgs + $settingsArgs + $testArgs + @('--tap', $tap, '--diag-pipe', $PipeName)
+        $previewArgs = @(if ($PreviewFile) { '--preview-file'; [IO.Path]::GetFullPath($PreviewFile) })
+        $playArgs = @('play', $Theme) + $dry + $libArgs + $settingsArgs + $testArgs + $previewArgs + @('--tap', $tap, '--diag-pipe', $PipeName)
         $proc = Start-Process -FilePath $exe -ArgumentList ($playArgs | % { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -PassThru -WindowStyle Hidden
         [pscustomobject]@{ Pid = $proc.Id; Exe = $exe; Tap = $tap; Pipe = $PipeName; Fake = [bool]$Fake; Sha = $sha; Theme = $Theme; Tree = $tree; Since = (Get-Date).ToString('o') } |
             ConvertTo-Json | Set-Content $StateFile -Encoding UTF8

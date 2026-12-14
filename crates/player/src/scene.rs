@@ -6,6 +6,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use aioscreen_lcd::DeviceInfo;
 use aioscreen_theme::{Library, Theme};
 
+use crate::backdrop::load_backdrop_reporting;
+use crate::frame_cache::BuildProgress;
 use crate::{load_backdrop, Backdrop, FontBook, Loader, PlayerError, Renderer, VideoOptions};
 
 pub struct Scene {
@@ -24,12 +26,24 @@ impl Scene {
         info: &DeviceInfo,
         video: &VideoOptions,
     ) -> Result<(), PlayerError> {
-        load_backdrop(
+        Self::prepare_reporting(theme, library, info, video, None)
+    }
+
+    /// [`Scene::prepare`], telling `progress` how far the build gets.
+    pub fn prepare_reporting(
+        theme: &Theme,
+        library: &Library,
+        info: &DeviceInfo,
+        video: &VideoOptions,
+        progress: Option<&BuildProgress>,
+    ) -> Result<(), PlayerError> {
+        load_backdrop_reporting(
             theme,
             library,
             info.canvas_size(),
             info.max_frame_bytes(),
             video,
+            progress,
         )
         .map(drop)
     }

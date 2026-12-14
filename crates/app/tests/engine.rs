@@ -36,6 +36,7 @@ fn start_tapped(name: &str, settings: &str, tap: Option<PathBuf>) -> (Scratch, E
         tap,
         diag_pipe: None,
         test_signals: false,
+        preview_file: None,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     (dir, engine)
@@ -139,6 +140,7 @@ fn the_player_answers_while_a_frame_cache_builds() {
         tap: None,
         diag_pipe: None,
         test_signals: false,
+        preview_file: None,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     wait_for(&engine, Duration::from_secs(10), |s| {
@@ -249,6 +251,7 @@ fn start_on_a_copy(name: &str) -> (Scratch, Scratch, Engine, PathBuf) {
         tap: Some(tap.to_path_buf()),
         diag_pipe: None,
         test_signals: false,
+        preview_file: None,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     let playing = wait_for(&engine, Duration::from_secs(10), |s| {
@@ -374,6 +377,7 @@ fn with_no_theme_to_play_a_theme_saved_later_plays() {
         tap: None,
         diag_pipe: None,
         test_signals: false,
+        preview_file: None,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     let waiting = wait_for(&engine, Duration::from_secs(10), |s| {
@@ -389,5 +393,63 @@ fn with_no_theme_to_play_a_theme_saved_later_plays() {
     assert_eq!(playing.state, Some(PlaybackState::Playing), "{playing:?}");
     assert_eq!(playing.theme_id, "1796304118000_77aM");
     assert_eq!(playing.note, None);
+    engine.quit();
+}
+
+/// The fixture "Space" Theme with an empty `children` list and a text Item
+/// added: a document nobody has saved.
+fn edited_space(dir: &Path) -> aioscreen_theme::Theme {
+    use aioscreen_theme::{NewItem, ThemeDocument};
+    let text = std::fs::read_to_string(fixtures().join("library/themes/41_2400_1080_Space.json"))
+        .unwrap()
+        .replacen('{', "{\"children\": [],", 1);
+    let path = dir.join("space-edited.json");
+    std::fs::write(&path, text).unwrap();
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    doc.add(NewItem::Text("PREVIEW".into()), 300.0, 400.0)
+        .unwrap();
+    doc.theme().clone()
+}
+
+/// Issue #30: the tray's command channel gains "preview this Theme document"
+/// and "end preview". The LCD plays the document, Diag-facing status says so,
+/// and ending hands the LCD back to the settings' Theme.
+#[test]
+fn an_edit_preview_plays_a_document_and_ending_it_restores_the_theme() {
+    let tap = scratch("preview-tap");
+    let (dir, engine) = start_tapped("preview", KEEP_ALL, Some(tap.to_path_buf()));
+    wait_for(&engine, Duration::from_secs(10), |s| {
+        s.state == Some(PlaybackState::Playing)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let before = newest_frame(&tap).expect("a frame was tapped");
+    assert_eq!(engine.status().preview, None);
+
+    engine.preview(edited_space(&dir));
+    let status = wait_for(&engine, Duration::from_secs(5), |s| {
+        s.preview
+            .as_ref()
+            .is_some_and(|p| p.phase == aioscreen_player::PreviewPhase::Showing)
+    });
+    assert!(status.preview.is_some(), "{status:?}");
+    assert_eq!(status.reason, "Edit Preview");
+    std::thread::sleep(Duration::from_millis(300));
+    let previewed = newest_frame(&tap).expect("a frame was tapped");
+    assert_ne!(
+        previewed.as_raw(),
+        before.as_raw(),
+        "the added text reached the LCD"
+    );
+
+    engine.end_preview();
+    let status = wait_for(&engine, Duration::from_secs(5), |s| s.preview.is_none());
+    assert_eq!(status.preview, None, "{status:?}");
+    std::thread::sleep(Duration::from_millis(300));
+    let after = newest_frame(&tap).expect("a frame was tapped");
+    assert_eq!(
+        after.as_raw(),
+        before.as_raw(),
+        "the settings' Theme is back"
+    );
     engine.quit();
 }
