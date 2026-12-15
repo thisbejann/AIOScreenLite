@@ -432,7 +432,8 @@ fn an_edit_preview_plays_a_document_and_ending_it_restores_the_theme() {
             .is_some_and(|p| p.phase == aioscreen_player::PreviewPhase::Showing)
     });
     assert!(status.preview.is_some(), "{status:?}");
-    assert_eq!(status.reason, "Edit Preview");
+    // The real monitors may be asleep: "display asleep -> keep running (Edit Preview)".
+    assert!(status.reason.ends_with("Edit Preview"), "{}", status.reason);
     std::thread::sleep(Duration::from_millis(300));
     let previewed = newest_frame(&tap).expect("a frame was tapped");
     assert_ne!(
