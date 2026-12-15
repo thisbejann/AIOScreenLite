@@ -263,7 +263,11 @@ fn live_sensors_can_start_again_and_side_by_side() {
     let mut first = LiveSensors::start();
     let has_gpu = gpu(&mut first);
     let mut beside = LiveSensors::start();
-    assert_eq!(gpu(&mut beside), has_gpu, "a second engine reads the GPU too");
+    assert_eq!(
+        gpu(&mut beside),
+        has_gpu,
+        "a second engine reads the GPU too"
+    );
     drop((first, beside));
     for _ in 0..5 {
         let mut again = LiveSensors::start();
