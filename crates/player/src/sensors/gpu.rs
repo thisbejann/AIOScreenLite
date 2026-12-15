@@ -106,8 +106,10 @@ mod adlx {
         gpu: *mut c_void,
     }
 
-    // SAFETY: ADLX interfaces may be called from any thread, and the session
-    // is only reached through its mutex.
+    // SAFETY: the session is only reached through its mutex, so no two
+    // threads call ADLX at once. ADLX objects are not tied to the thread that
+    // made them: the app's engine tests sample one session from each engine's
+    // own thread.
     unsafe impl Send for Adlx {}
 
     static SESSION: OnceLock<Result<Mutex<Adlx>, String>> = OnceLock::new();
