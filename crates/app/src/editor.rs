@@ -247,12 +247,16 @@ impl Session {
         self.doc.json() != &self.saved
     }
 
-    /// Save has something to write: an edit, another still frame for the
-    /// card picture, or a picture the last save could not draw.
+    /// Closing would lose something: an edit, or another still frame for the
+    /// card picture.
+    pub fn unsaved(&self) -> bool {
+        self.dirty() || self.still_frame() != self.saved_still.on(self.theme())
+    }
+
+    /// Save has something to write: what is [unsaved](Self::unsaved), or a
+    /// picture the last save could not draw.
     pub fn can_save(&self) -> bool {
-        self.dirty()
-            || self.still_frame() != self.saved_still.on(self.theme())
-            || self.picture_stale
+        self.unsaved() || self.picture_stale
     }
 
     pub fn can_undo(&self) -> bool {
@@ -377,6 +381,10 @@ impl Session {
         .map_err(SaveError::Edit)?;
         self.saved = self.doc.json().clone();
         if preview_jpeg.is_some() {
+            self.still = Still {
+                media: media_of(self.theme()),
+                frame,
+            };
             self.saved_still = self.still.clone();
         }
         self.picture_stale = preview_jpeg.is_none() && self.theme().background.media.is_some();
@@ -428,7 +436,7 @@ impl Session {
         if ThemeDocument::open(self.doc.path()).is_err() {
             return DiskChange::None;
         }
-        if self.dirty() {
+        if self.unsaved() {
             self.conflict = true;
             DiskChange::Conflict
         } else {

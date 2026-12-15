@@ -89,6 +89,8 @@ pub(super) fn choose_still(frame: usize) {
     with_app(|app| {
         if let Some(editor) = &mut app.editor {
             if editor.session.set_still_frame(frame) {
+                // "Saved" no longer holds.
+                editor.note.clear();
                 editor.redraw();
             }
             editor.sync(&app.shown);

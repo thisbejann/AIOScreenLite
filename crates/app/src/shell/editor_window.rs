@@ -53,7 +53,7 @@ pub(super) struct Editor {
     /// The inspector column.
     pub(super) column: Column,
     /// What the last action did, shown in the toolbar until the next edit.
-    note: String,
+    pub(super) note: String,
     pub(super) problem: String,
     /// What the answer to "Save your changes?" leads to.
     after: After,
@@ -141,7 +141,7 @@ impl Editor {
         ui.set_theme_label(theme.label.clone().into());
         ui.set_file_label(session.saved_label().into());
         ui.set_in_use(self.chosen.as_deref() == Some(theme.id.as_str()));
-        ui.set_dirty(session.dirty());
+        ui.set_dirty(session.unsaved());
         ui.set_can_save(session.can_save());
         ui.set_importing(self.import != Import::Idle);
         ui.set_can_undo(session.can_undo());
@@ -197,7 +197,7 @@ impl Editor {
                 return format!("LCD: {}", preview.describe());
             }
         }
-        if self.session.dirty() {
+        if self.session.unsaved() {
             "Unsaved changes".into()
         } else {
             String::new()
@@ -474,7 +474,7 @@ impl App {
         let Some(editor) = &mut self.editor else {
             return false;
         };
-        if !editor.session.dirty() {
+        if !editor.session.unsaved() {
             return false;
         }
         editor.after = after;

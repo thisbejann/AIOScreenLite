@@ -342,7 +342,8 @@ impl ThemeDocument {
 
     /// Sets the Background to a media file (a path relative to the library,
     /// such as `media/image/x.jpg`) cropped as `placement` says, or to none.
-    /// `bgConfig` keys this does not write stay.
+    /// `bgConfig` keys this does not write stay. Another file drops the still
+    /// frame kept for the one before.
     pub fn set_background(
         &mut self,
         src: Option<&str>,
@@ -363,6 +364,14 @@ impl ThemeDocument {
                 config.insert("aspect".into(), aspect.into());
                 write_placement(config, placement);
                 json["bgMedia"] = json!([src]);
+            }
+        }
+        // Undo brings it back together with its file.
+        let before = self.theme.background.media.as_ref().map(|m| &*m.path);
+        if before != src {
+            let marker = json.get_mut("aioscreenlite");
+            if let Some(marker) = marker.and_then(Value::as_object_mut) {
+                marker.remove("stillFrame");
             }
         }
         self.replace_json(json)

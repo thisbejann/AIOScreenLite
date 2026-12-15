@@ -793,7 +793,7 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
     assert!(session.set_background(&relative, size));
     // Saved while the picture could not be drawn: Save stays on offer.
     session.save(library.root(), None).unwrap();
-    assert!(!session.dirty() && session.can_save());
+    assert!(!session.unsaved() && session.can_save(), "only the picture");
 
     let env = CanvasEnv {
         library: library.clone(),
@@ -821,7 +821,7 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
     assert_eq!(frame.frames, 10);
 
     assert!(session.set_still_frame(9));
-    assert!(!session.dirty() && session.can_save());
+    assert!(!session.dirty() && session.unsaved() && session.can_save());
     canvas.draw(session.theme().clone(), session.still_frame());
     let shown = loop {
         let frame = next();
@@ -862,6 +862,24 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
     assert!(session.undo());
     assert_eq!(session.still_frame(), 9);
     assert!(!session.dirty() && !session.can_save());
+
+    // The same after the swap was saved: the undone file keeps its frame.
+    assert!(session.set_background("media/image/other.gif", (320, 144)));
+    session.set_still_frame(5);
+    session.save(library.root(), Some(&picture)).unwrap();
+    assert!(session.undo());
+    assert_eq!(session.still_frame(), 9);
+    session.save(library.root(), Some(&picture)).unwrap();
+    assert!(!session.can_save(), "nothing left to write");
+    assert_eq!(Session::open(session.path()).unwrap().still_frame(), 9);
+
+    // A change on disk must not drop a frame chosen on the slider.
+    session.set_still_frame(3);
+    let mut bytes = std::fs::read(session.path()).unwrap();
+    bytes.push(b'\n');
+    std::fs::write(session.path(), bytes).unwrap();
+    assert_eq!(session.disk_changed(), DiskChange::Conflict);
+    assert_eq!(session.still_frame(), 3);
 }
 
 #[test]

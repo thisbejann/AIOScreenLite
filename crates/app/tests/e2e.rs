@@ -796,4 +796,12 @@ fn the_theme_editor_edits_the_background_and_picks_a_still_frame() {
     let picture = image::open(picture).unwrap().to_rgb8();
     let middle = picture.get_pixel(picture.width() / 2, picture.height() / 2);
     assert!(middle[2] > 200 && middle[0] < 60, "{middle:?}");
+
+    // A frame only chosen on the slider is asked about on close.
+    ui(&["set", EDITOR_WINDOW, "Still frame", "0"]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Unsaved changes"));
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Keep editing"));
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    window_gone(EDITOR_WINDOW);
 }
