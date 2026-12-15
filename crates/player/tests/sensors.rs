@@ -249,3 +249,24 @@ fn the_real_cpu_load_and_memory_readers_give_sane_values() {
     );
     assert!(total >= in_use && in_use > 0.0, "{in_use} of {total} GB");
 }
+
+/// Live sensors started again after earlier ones ended, or while others
+/// still run, as engines do, all read the GPU. On an AMD PC, restarting ADLX
+/// in one process corrupted the heap (#43).
+#[cfg(windows)]
+#[test]
+fn live_sensors_can_start_again_and_side_by_side() {
+    let gpu = |sensors: &mut LiveSensors| {
+        sensors.refresh();
+        sensors.read("graphics_utilization").is_some()
+    };
+    let mut first = LiveSensors::start();
+    let has_gpu = gpu(&mut first);
+    let mut beside = LiveSensors::start();
+    assert_eq!(gpu(&mut beside), has_gpu, "a second engine reads the GPU too");
+    drop((first, beside));
+    for _ in 0..5 {
+        let mut again = LiveSensors::start();
+        assert_eq!(gpu(&mut again), has_gpu);
+    }
+}
