@@ -27,6 +27,12 @@ use crate::editor::{item_boxes, ItemBox};
 pub struct Frame {
     pub pixels: SharedPixelBuffer<Rgb8Pixel>,
     pub boxes: Vec<ItemBox>,
+    /// How many frames a still of the Background can be chosen from: more
+    /// than 1 for a video or a moving GIF.
+    pub frames: usize,
+    /// The share of the Background's Frame Cache built so far, while one is
+    /// being built; `None` inside while its length is unknown.
+    pub building: Option<Option<f64>>,
 }
 
 /// What the worker needs to draw as the LCD does.
@@ -44,10 +50,10 @@ pub struct CanvasEnv {
 }
 
 enum Job {
-    Draw(Box<Theme>),
+    Draw(Box<Theme>, usize),
     Screen(Option<Screen>),
     /// A JPEG of the document, for the Theme picker's card.
-    Picture(Box<Theme>, Sender<Result<Vec<u8>, String>>),
+    Picture(Box<Theme>, usize, Sender<Result<Vec<u8>, String>>),
 }
 
 pub struct Canvas {
@@ -71,9 +77,10 @@ impl Canvas {
         Self { tx }
     }
 
-    /// Asks for a frame of `theme`; a newer ask replaces one not drawn yet.
-    pub fn draw(&self, theme: Theme) {
-        let _ = self.tx.send(Job::Draw(Box::new(theme)));
+    /// Asks for a frame of `theme`, over frame `still` of a moving
+    /// Background; a newer ask replaces one not drawn yet.
+    pub fn draw(&self, theme: Theme, still: usize) {
+        let _ = self.tx.send(Job::Draw(Box::new(theme), still));
     }
 
     /// The "hide camera hole" setting changed.
@@ -82,10 +89,10 @@ impl Canvas {
     }
 
     /// The JPEG of `theme` the Theme picker shows, drawn now.
-    pub fn picture(&self, theme: Theme) -> Result<Vec<u8>, String> {
+    pub fn picture(&self, theme: Theme, still: usize) -> Result<Vec<u8>, String> {
         let (reply, answer) = mpsc::channel();
         self.tx
-            .send(Job::Picture(Box::new(theme), reply))
+            .send(Job::Picture(Box::new(theme), still, reply))
             .map_err(|_| "the canvas stopped".to_owned())?;
         answer
             .recv_timeout(Duration::from_secs(3))
@@ -159,9 +166,9 @@ impl Worker {
     }
 
     fn run(mut self, rx: &Receiver<Job>, on_frame: &impl Fn(Frame)) {
-        let mut wanted: Option<Theme> = None;
+        let mut wanted: Option<(Theme, usize)> = None;
         loop {
-            let moving = wanted.as_ref().is_some_and(|t| {
+            let moving = wanted.as_ref().is_some_and(|(t, _)| {
                 t.widgets
                     .iter()
                     .any(|w| matches!(w.kind, WidgetKind::Data | WidgetKind::Progress(_)))
@@ -178,28 +185,35 @@ impl Worker {
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match job {
-                Ok(Job::Draw(theme)) => {
-                    wanted = Some(*theme);
+                Ok(Job::Draw(theme, still)) => {
+                    wanted = Some((*theme, still));
                     while let Ok(job) = rx.try_recv() {
                         match job {
-                            Job::Draw(theme) => wanted = Some(*theme),
+                            Job::Draw(theme, still) => wanted = Some((*theme, still)),
                             Job::Screen(screen) => self.env.screen = screen,
-                            Job::Picture(theme, reply) => {
-                                let _ = reply.send(self.picture(&theme));
+                            Job::Picture(theme, still, reply) => {
+                                let _ = reply.send(self.picture(&theme, still));
                             }
                         }
                     }
                 }
                 Ok(Job::Screen(screen)) => self.env.screen = screen,
-                Ok(Job::Picture(theme, reply)) => {
-                    let _ = reply.send(self.picture(&theme));
-                    continue;
+                Ok(Job::Picture(theme, still, reply)) => {
+                    let was_building = self.building.is_some();
+                    let _ = reply.send(self.picture(&theme, still));
+                    // Drawing the picture may have taken the build's result:
+                    // the window still needs a frame that says it is done.
+                    if !was_building {
+                        continue;
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            let Some(theme) = &wanted else { continue };
-            let (mut image, boxes) = self.draw(theme);
+            let Some((theme, still)) = &wanted else {
+                continue;
+            };
+            let (mut image, boxes) = self.draw(theme, *still);
             if let Some(screen) = self.env.screen {
                 image = mask_unseen(image, &self.env.device, screen);
             }
@@ -210,12 +224,18 @@ impl Worker {
                     image.height(),
                 ),
                 boxes,
+                frames: match &self.backdrop {
+                    // The same file keeps its frames while it is placed anew.
+                    Some((bg, backdrop)) if bg.media == theme.background.media => backdrop.frames(),
+                    _ => 1,
+                },
+                building: self.building.as_ref().map(|b| b.progress.fraction()),
             });
         }
     }
 
-    fn picture(&mut self, theme: &Theme) -> Result<Vec<u8>, String> {
-        let (image, _) = self.draw(theme);
+    fn picture(&mut self, theme: &Theme, still: usize) -> Result<Vec<u8>, String> {
+        let (image, _) = self.draw(theme, still);
         // A card must not show the black, or the old picture, that stands in.
         if theme.background.media.is_some()
             && !self
@@ -233,7 +253,7 @@ impl Worker {
     }
 
     /// The frame for `theme` and the box of each of its Items.
-    fn draw(&mut self, theme: &Theme) -> (RgbImage, Vec<ItemBox>) {
+    fn draw(&mut self, theme: &Theme, still: usize) -> (RgbImage, Vec<ItemBox>) {
         let size = self.env.device.canvas_size();
         self.load_background(theme, size);
         let renderer = Renderer::new(theme, size.0, &mut self.fonts);
@@ -241,7 +261,7 @@ impl Worker {
         let samples = renderer.samples(&time, &mut self.env.readings);
         let black;
         let background = match &mut self.backdrop {
-            Some((_, backdrop)) => backdrop.frame(Duration::ZERO).0,
+            Some((_, backdrop)) => backdrop.picture_at(still),
             None => {
                 black = RgbImage::new(size.0, size.1);
                 &black
@@ -260,6 +280,8 @@ impl Worker {
         if self.backdrop.as_ref().is_some_and(|(bg, _)| bg == wanted)
             || self.failed.as_ref() == Some(wanted)
         {
+            // A build for a Background the document has left stops.
+            self.building = None;
             return;
         }
         let moves = wanted.media.as_ref().is_some_and(|m| m.kind.moves());

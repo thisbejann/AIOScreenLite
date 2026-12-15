@@ -381,6 +381,8 @@ fn edited_copy(app: &App) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
+        // A save in progress is a `.tmp` beside it, gone before it is read.
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .find(|p| p.to_string_lossy().contains("(edited)"))
 }
 
@@ -644,6 +646,7 @@ fn theme_file(app: &App, label: &str) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .find(|p| p.to_string_lossy().contains(&part))
 }
 
@@ -720,4 +723,88 @@ fn a_new_theme_is_renamed_used_and_deleted() {
     wait_until("the card gone", || {
         !names(SETTINGS_WINDOW).contains("Night Clock")
     });
+}
+
+#[test]
+fn the_theme_editor_edits_the_background_and_picks_a_still_frame() {
+    let _desktop = DESKTOP.lock().unwrap_or_else(|e| e.into_inner());
+    // 5 fps: the two second clip makes ten frames.
+    let app = App::start(
+        "editor-background",
+        &format!("theme = \"{UNIVERSE}\"\nfps = 5\n{QUIET}"),
+        &["--open-settings"],
+    );
+    // Give "WatchingUniverse" a video: one second of red, then one of blue.
+    let library = app.dir.join("library");
+    let clip = library.join("media/video/redblue.mp4");
+    std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
+    let (_, vendor) = aioscreen_player::frame_cache::ffmpeg_places(false);
+    let ffmpeg =
+        aioscreen_player::frame_cache::find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor))
+            .expect("this test needs ffmpeg on PATH or the Vendor App installed");
+    let made = Command::new(ffmpeg)
+        .args(["-v", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "color=c=red:s=320x144:d=1:r=5"])
+        .args(["-f", "lavfi", "-i", "color=c=blue:s=320x144:d=1:r=5"])
+        .args(["-filter_complex", "concat=n=2:v=1", "-c:v", "mpeg4"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let theme_file = library.join("themes/46_2400_1080_WatchingUniverse.json");
+    let text = std::fs::read_to_string(&theme_file).unwrap().replace(
+        "media/image/ht_853f8598cc171e48a3b658696a67815d.jpg",
+        "media/video/redblue.mp4",
+    );
+    std::fs::write(&theme_file, text).unwrap();
+    if let Err(why) = open_editor(&app) {
+        return skip(&format!("the Theme Editor cannot be opened here: {why}"));
+    }
+
+    // A click on empty canvas selects the Background.
+    let clicked = ui(&[
+        "drag",
+        EDITOR_WINDOW,
+        "Canvas",
+        "0.97",
+        "0.05",
+        "0.97",
+        "0.05",
+    ]);
+    if let Err(why) = clicked {
+        return skip(&format!("the mouse cannot be driven here: {why}"));
+    }
+    if !shows(EDITOR_WINDOW, "Still frame") {
+        return skip("the click did not reach the editor (the desktop is busy)");
+    }
+    assert!(names(EDITOR_WINDOW).contains("redblue.mp4"));
+
+    ui(&["set", EDITOR_WINDOW, "Background zoom", "200"]).unwrap();
+    ui(&["set", EDITOR_WINDOW, "Still frame", "9"]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Frame 10 of 10"));
+    // The zoomed window has a Frame Cache of its own, and the card picture
+    // waits for it.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while names(EDITOR_WINDOW).contains("Preparing video") {
+        assert!(Instant::now() < deadline, "the Frame Cache never finished");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    ui(&["invoke", EDITOR_WINDOW, "Save"]).unwrap();
+
+    let copy = wait_for_copy(&app);
+    let theme = aioscreen_theme::ThemeDocument::open(&copy).unwrap();
+    let window = theme.theme().background.placement;
+    assert_eq!(window.width.max(window.height), 50.0, "{window:?}");
+    let picture = library.join(theme.theme().preview.as_deref().unwrap());
+    let picture = image::open(picture).unwrap().to_rgb8();
+    let middle = picture.get_pixel(picture.width() / 2, picture.height() / 2);
+    assert!(middle[2] > 200 && middle[0] < 60, "{middle:?}");
+
+    // A frame only chosen on the slider is asked about on close.
+    ui(&["set", EDITOR_WINDOW, "Still frame", "0"]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Unsaved changes"));
+    ui(&["close", EDITOR_WINDOW]).unwrap();
+    assert!(shows(EDITOR_WINDOW, "Keep editing"));
+    ui(&["invoke", EDITOR_WINDOW, "Discard"]).unwrap();
+    window_gone(EDITOR_WINDOW);
 }

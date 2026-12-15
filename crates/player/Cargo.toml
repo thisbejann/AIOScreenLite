@@ -9,7 +9,7 @@ description = "Renders Themes and plays them on the LCD"
 [dependencies]
 aioscreen-lcd = { path = "../lcd" }
 aioscreen-theme = { path = "../theme" }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 ab_glyph = "0.2"
 jpeg-decoder = { version = "0.3", default-features = false }
 

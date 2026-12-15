@@ -37,7 +37,7 @@ The stable `id` the **Vendor App** gives each **Item**, such as `1796861900002_s
 
 ## Editing
 
-Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player, the window (open, select, move, scale, duplicate, copy, delete, reorder, undo, save, the inspector, adding readings and texts) and Theme management (New Theme, rename, delete, use) exist; the Background comes next.
+Spec #24, ADR 0005. So far the **Edited Copy**, `aioscreen theme show|move|set|add|remove`, the **Edit Preview** in the player, the window (open, select, move, scale, duplicate, copy, delete, reorder, undo, save, the inspector, adding readings and texts), Theme management (New Theme, rename, delete, use) and Background editing (swap, position, zoom, still frame) exist.
 
 **Theme Editor**:
 The tray app's window for changing a **Theme**: moving, scaling, adding and deleting **Items**, styling them, and swapping the **Background**. `aioscreen theme …` makes the same edits on the command line.
@@ -51,6 +51,9 @@ The **Theme** the first edit of a **Vendor App** **Theme** makes, named "<name> 
 
 **Edit Preview**:
 The **LCD** playing the **Theme Editor**'s unsaved edits while the editor is open, ignoring **Triggers** and **App Rules** except display asleep. The player takes the document from the tray app (or, for a developer, from a file) and applies the newest at most four times a second; a new video **Background** builds its **Frame Cache** aside while the previous frame stays up.
+
+**Still Frame**:
+The one frame of a video or moving GIF **Background** the **Canvas** and the card picture show. The **LCD** plays the whole video.
 
 **Blank Theme**:
 The empty 2400×1080 **Theme** that **New Theme** writes, named "New Theme" ("New Theme 2", …) and marked as ours, so it saves in place.

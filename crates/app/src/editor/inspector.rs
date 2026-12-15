@@ -63,6 +63,14 @@ pub enum Content {
     },
     /// A Placeholder: position and scale only.
     None,
+    /// The Background: its x and y are those of its crop window, in percent
+    /// of the picture.
+    Background {
+        /// The media's file name; `None` when the Theme has no Background.
+        file: Option<String>,
+        /// 1 to 4.
+        zoom: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +88,8 @@ pub struct Style {
 pub enum Edit {
     X(f64),
     Y(f64),
+    /// The Background's zoom, 1 to 4.
+    Zoom(f64),
     Set(Property),
     Shadow(bool),
     ShadowX(f64),
@@ -281,6 +291,9 @@ impl Session {
 
     /// `None` when nothing with fields is selected.
     pub fn inspector(&self) -> Option<Inspector> {
+        if self.background_selected() {
+            return Some(self.background_inspector());
+        }
         let widgets = self.inspected();
         let mut each = widgets.iter().map(|&widget| Inspector {
             id: widget.id.clone(),
@@ -304,12 +317,17 @@ impl Session {
         Some(all)
     }
 
-    /// Changes one field of every selected Item. Edits of the same field of
-    /// the same Items in a row are one undo step, until
+    /// Changes one field of every selected Item, or of the Background. Edits
+    /// of the same field of the same things in a row are one undo step, until
     /// [`commit`](Self::commit) or another operation. True when the document
     /// changed.
     pub fn edit(&mut self, edit: Edit) -> bool {
-        let ids: Vec<String> = self.inspected().iter().map(|w| w.id.clone()).collect();
+        // The Background has no Item id: no Item's is empty.
+        let ids: Vec<String> = if self.background_selected() {
+            vec![String::new()]
+        } else {
+            self.inspected().iter().map(|w| w.id.clone()).collect()
+        };
         if ids.is_empty() {
             return false;
         }
@@ -334,6 +352,9 @@ impl Session {
 
     /// Writes one edit into the document. A refused value changes nothing.
     fn apply(&mut self, id: &str, edit: Edit) {
+        if self.background_selected() {
+            return self.apply_background(edit);
+        }
         let Some(widget) = self.widget(id) else {
             return;
         };
@@ -347,6 +368,8 @@ impl Session {
                 let _ = self.doc.move_item(id, x, to);
                 return;
             }
+            // Only the Background zooms.
+            Edit::Zoom(_) => return,
             Edit::Set(property) => property,
             Edit::Shadow(on) if on == shadow.is_some() => return,
             Edit::Shadow(on) => Property::Shadow(on.then_some(NEW_SHADOW)),

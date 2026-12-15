@@ -14,7 +14,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub use edit::{
-    content_hash, EditError, NewItem, Property, Saved, SourceGroup, ThemeDocument, Toward, SOURCES,
+    content_hash, EditError, NewItem, Property, Saved, SourceGroup, ThemeDocument, Toward,
+    PICTURE_EXTENSIONS, SOURCES, VIDEO_EXTENSIONS,
 };
 pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
@@ -64,7 +65,9 @@ pub struct Media {
     pub kind: MediaKind,
 }
 
-/// Where the Background sits on the Theme's canvas, in percent of the canvas.
+/// The Background's crop window on its picture, as the Vendor App keeps it:
+/// `width` and `height` are the window's size in percent of the picture, `x`
+/// and `y` its offset. The player scales the window to fill the LCD.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub x: f64,
@@ -80,6 +83,84 @@ impl Placement {
         width: 100.0,
         height: 100.0,
     };
+
+    /// The smallest window the player draws, as `width × height`: a
+    /// sixteenth of the picture. A smaller one would scale the picture up
+    /// past what memory bears.
+    const SMALLEST_AREA: f64 = 625.0;
+
+    /// The values the renderer uses: sides up to 100, an area of at least a
+    /// sixteenth of the picture, and the window inside the picture. A window
+    /// too small keeps its shape where it can, so what is drawn matches `x`
+    /// and `y`.
+    pub fn held(self) -> Self {
+        // No narrower side can make the area with the other at 100.
+        let narrowest = Self::SMALLEST_AREA / 100.0;
+        let mut width = self.width.clamp(narrowest, 100.0);
+        let mut height = self.height.clamp(narrowest, 100.0);
+        if width * height < Self::SMALLEST_AREA {
+            let by = (Self::SMALLEST_AREA / (width * height)).sqrt();
+            (width, height) = (width * by, height * by);
+            if width > 100.0 {
+                (width, height) = (100.0, narrowest);
+            } else if height > 100.0 {
+                (width, height) = (narrowest, 100.0);
+            }
+        }
+        Self {
+            x: self.x.clamp(0.0, 100.0 - width),
+            y: self.y.clamp(0.0, 100.0 - height),
+            width,
+            height,
+        }
+    }
+
+    /// The centred window of the canvas's shape on a picture of `media`
+    /// pixels: all of the picture's shorter side.
+    pub fn covering(media: (u32, u32), canvas: (u32, u32)) -> Self {
+        // In whole numbers first, so a round answer comes out round.
+        let product = |a: u32, b: u32| f64::from(a.max(1)) * f64::from(b.max(1));
+        let (ours, theirs) = (product(canvas.0, media.1), product(media.0, canvas.1));
+        let (width, height) = if theirs > ours {
+            (100.0 * ours / theirs, 100.0)
+        } else {
+            (100.0, 100.0 * theirs / ours)
+        };
+        let window = Self {
+            width,
+            height,
+            ..Self::FILL
+        }
+        .held();
+        Self {
+            x: (100.0 - window.width) / 2.0,
+            y: (100.0 - window.height) / 2.0,
+            ..window
+        }
+    }
+
+    /// How far the window is zoomed in: 1 when a side spans the picture, up
+    /// to 4, less for a picture far from the canvas's shape.
+    pub fn zoom(self) -> f64 {
+        let held = self.held();
+        100.0 / held.width.max(held.height)
+    }
+
+    /// The window at `zoom` (1 to 4) about the same centre, inside the
+    /// picture. It keeps its shape, so zooming back gives it back.
+    pub fn zoomed(self, zoom: f64) -> Self {
+        let held = self.held();
+        let by = 100.0 / zoom.clamp(1.0, 4.0) / held.width.max(held.height);
+        let by = by.max((Self::SMALLEST_AREA / (held.width * held.height)).sqrt());
+        let (width, height) = (held.width * by, held.height * by);
+        Self {
+            x: held.x + (held.width - width) / 2.0,
+            y: held.y + (held.height - height) / 2.0,
+            width,
+            height,
+        }
+        .held()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -2,17 +2,17 @@
 // pickers that take the column over. The state comes from Rust
 // (src/shell/inspector.rs), which also applies every change.
 
-import { LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { LineEdit, ListView, Palette, ScrollView, Slider } from "std-widgets.slint";
 import { Look } from "look.slint";
 
 // What the column shows in place of the fields.
 export enum InspectorPicker { none, source, format, font, text-colour, shadow-colour }
 
-export enum InspectorField { x, y, scale, text, size, shadow-x, shadow-y, hex }
+export enum InspectorField { x, y, scale, text, size, shadow-x, shadow-y, hex, zoom }
 
 export enum InspectorToggle { bold, hide-unit, shadow }
 
-export enum InspectorKind { reading, text, bar, placeholder }
+export enum InspectorKind { reading, text, bar, placeholder, background }
 
 export struct InspectorFields {
     shown: bool,
@@ -39,6 +39,9 @@ export struct InspectorFields {
     shadow-x: string,
     shadow-y: string,
     shadow-color: color,
+    // The Background: its file (empty when it has none) and zoom in percent.
+    file: string,
+    zoom: string,
 }
 
 export struct SourceRow {
@@ -61,6 +64,10 @@ export global InspectorState {
     in property <[SourceRow]> sources;
     in property <[string]> formats;
     in property <[FontRow]> fonts;
+    // The frames a still of a moving Background can be chosen from, and the
+    // one chosen, counted from 0.
+    in property <int> still-frames;
+    in property <int> still-frame;
     // The colour the colour picker is on.
     in property <color> colour;
     in property <string> hex;
@@ -87,6 +94,7 @@ export global InspectorState {
     // The colour picker moved hue, saturation, value or opacity.
     callback hsv();
     callback swatch(color);
+    callback choose-still(int);
 }
 
 // A button that can show itself as the current choice.
@@ -337,6 +345,64 @@ component Fields inherits VerticalLayout {
     }
 }
 
+component StillSlider inherits KeepArrows {
+    property <int> frame: InspectorState.still-frame;
+    height: 24px;
+    changed frame => { slider.value = self.frame; }
+    slider := Slider {
+        width: parent.width;
+        accessible-label: "Still frame";
+        maximum: InspectorState.still-frames - 1;
+        step: 1;
+        init => { self.value = root.frame; }
+        changed(value) => { InspectorState.choose-still(Math.round(value)); }
+    }
+}
+
+component BackgroundFields inherits VerticalLayout {
+    property <InspectorFields> f: InspectorState.fields;
+    padding: 8px;
+    spacing: 8px;
+    alignment: start;
+
+    Section { text: "Background"; }
+    Text {
+        text: f.file == "" ? "No picture or video. Choose one with Background… above." : f.file;
+        wrap: word-wrap;
+    }
+    if f.file != "": Labelled {
+        label: "X %";
+        Field {
+            label: "Background X";
+            value: f.x;
+            edited(t) => { InspectorState.field(InspectorField.x, t); }
+        }
+    }
+    if f.file != "": Labelled {
+        label: "Y %";
+        Field {
+            label: "Background Y";
+            value: f.y;
+            edited(t) => { InspectorState.field(InspectorField.y, t); }
+        }
+    }
+    if f.file != "": Labelled {
+        label: "Zoom %";
+        Field {
+            label: "Background zoom";
+            value: f.zoom;
+            edited(t) => { InspectorState.field(InspectorField.zoom, t); }
+        }
+    }
+    if InspectorState.still-frames > 1: Section { text: "Still frame"; }
+    if InspectorState.still-frames > 1: StillSlider { }
+    if InspectorState.still-frames > 1: Text {
+        text: "Frame " + (InspectorState.still-frame + 1) + " of " + InspectorState.still-frames;
+        font-size: Look.caption;
+        color: Look.secondary;
+    }
+}
+
 // A bar of the colour picker, dragged to a fraction of its width and height.
 component Drag inherits Rectangle {
     in property <string> label;
@@ -514,12 +580,13 @@ export component InspectorPanel inherits Rectangle {
             padding: 8px;
             alignment: start;
             Text {
-                text: "Select an Item to change it.";
+                text: "Select an Item to change it, or click empty canvas for the Background.";
                 color: Look.secondary;
                 wrap: word-wrap;
             }
         }
-        if InspectorState.fields.shown && InspectorState.picker == InspectorPicker.none: fields-view := ScrollView {
+        if InspectorState.fields.shown && InspectorState.fields.kind == InspectorKind.background: BackgroundFields { }
+        if InspectorState.fields.shown && InspectorState.fields.kind != InspectorKind.background && InspectorState.picker == InspectorPicker.none: fields-view := ScrollView {
             content-height: all-fields.preferred-height;
             all-fields := Fields {
                 width: fields-view.visible-width;

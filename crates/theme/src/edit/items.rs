@@ -4,7 +4,7 @@
 use serde_json::{json, Map, Value};
 
 use super::{json_number, new_id, EditError, ThemeDocument};
-use crate::{Align, MediaKind, Placement, Rgba, TextShadow};
+use crate::{Align, Placement, Rgba, TextShadow};
 
 /// What a data source reads, for a picker's headers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,42 +341,89 @@ impl ThemeDocument {
     }
 
     /// Sets the Background to a media file (a path relative to the library,
-    /// such as `media/image/x.jpg`), or to none. A picture or GIF sits in
-    /// `placement`; a video fills the canvas, as the Vendor App lays it out.
+    /// such as `media/image/x.jpg`) cropped as `placement` says, or to none.
+    /// `bgConfig` keys this does not write stay. Another file drops the still
+    /// frame kept for the one before.
     pub fn set_background(
         &mut self,
         src: Option<&str>,
         placement: Placement,
     ) -> Result<(), EditError> {
-        let numbers = [placement.x, placement.y, placement.width, placement.height];
-        if numbers.iter().any(|n| !n.is_finite()) {
-            return Err(EditError::BadPosition);
-        }
+        finite(placement)?;
         let mut json = self.json.clone();
-        let aspect = f64::from(self.theme.width) / f64::from(self.theme.height);
-        let (config, media) = match src {
-            None => (json!({}), json!([])),
-            Some(src) if crate::parse::media_kind(src) == MediaKind::Video => {
-                (json!({}), json!([src]))
+        match src {
+            None => {
+                json["bgConfig"] = json!({});
+                json["bgMedia"] = json!([]);
             }
-            Some(src) => (
-                json!({
-                    "unit": "%",
-                    "x": json_number(placement.x),
-                    "y": json_number(placement.y),
-                    "src": src,
-                    "aspect": aspect,
-                    "width": json_number(placement.width),
-                    "height": json_number(placement.height),
-                }),
-                json!([src]),
-            ),
-        };
-        json["bgConfig"] = config;
-        json["bgMedia"] = media;
-        self.replace_json(json)?;
-        Ok(())
+            Some(src) => {
+                let aspect = self.canvas_aspect();
+                let config = bg_config(&mut json);
+                config.insert("src".into(), src.into());
+                config.insert("unit".into(), "%".into());
+                config.insert("aspect".into(), aspect.into());
+                write_placement(config, placement);
+                json["bgMedia"] = json!([src]);
+            }
+        }
+        // Undo brings it back together with its file.
+        let before = self.theme.background.media.as_ref().map(|m| &*m.path);
+        if before != src {
+            let marker = json.get_mut("aioscreenlite");
+            if let Some(marker) = marker.and_then(Value::as_object_mut) {
+                marker.remove("stillFrame");
+            }
+        }
+        self.replace_json(json)
     }
+
+    /// Moves the Background's crop window. A Theme without a Background has
+    /// none to move, and stays as it is.
+    pub fn set_placement(&mut self, placement: Placement) -> Result<(), EditError> {
+        finite(placement)?;
+        let Some(media) = &self.theme.background.media else {
+            return Ok(());
+        };
+        let src = media.path.clone();
+        let aspect = self.canvas_aspect();
+        let mut json = self.json.clone();
+        let config = bg_config(&mut json);
+        // A video Theme may name its file in `bgMedia` alone.
+        if !config.contains_key("src") {
+            config.insert("src".into(), src.into());
+            config.insert("unit".into(), "%".into());
+            config.insert("aspect".into(), aspect.into());
+        }
+        write_placement(config, placement);
+        self.replace_json(json)
+    }
+
+    fn canvas_aspect(&self) -> f64 {
+        f64::from(self.theme.width) / f64::from(self.theme.height)
+    }
+}
+
+fn finite(p: Placement) -> Result<(), EditError> {
+    if [p.x, p.y, p.width, p.height].iter().all(|n| n.is_finite()) {
+        Ok(())
+    } else {
+        Err(EditError::BadPosition)
+    }
+}
+
+/// `bgConfig` as an object, made one when it is missing or something else.
+fn bg_config(json: &mut Value) -> &mut Map<String, Value> {
+    if !json["bgConfig"].is_object() {
+        json["bgConfig"] = json!({});
+    }
+    json["bgConfig"].as_object_mut().expect("just made")
+}
+
+fn write_placement(config: &mut Map<String, Value>, p: Placement) {
+    config.insert("x".into(), json_number(p.x));
+    config.insert("y".into(), json_number(p.y));
+    config.insert("width".into(), json_number(p.width));
+    config.insert("height".into(), json_number(p.height));
 }
 
 pub(super) fn items_mut(json: &mut Value) -> Result<&mut Vec<Value>, EditError> {

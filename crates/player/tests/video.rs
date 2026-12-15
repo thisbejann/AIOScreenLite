@@ -14,9 +14,9 @@ use std::time::{Duration, SystemTime};
 use aioscreen_player::fake::{FakeClock, FakeSensors};
 use aioscreen_player::frame_cache::find_ffmpeg_in;
 use aioscreen_player::{
-    encode_jpeg, load_backdrop, load_scene, Backdrop, CacheRequest, Clock, FrameCache,
-    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, VideoBackdrop,
-    VideoOptions,
+    encode_jpeg, load_backdrop, load_scene, media_size, Backdrop, CacheRequest, Clock, FrameCache,
+    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, StaticBackdrop,
+    VideoBackdrop, VideoOptions,
 };
 use aioscreen_theme::{find, Library};
 use common::*;
@@ -942,5 +942,40 @@ fn switching_to_another_video_mid_build_stops_the_first_build() {
         }
         assert!(std::time::Instant::now() < deadline, "it never showed");
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_video_still_can_be_any_frame_of_its_cache() {
+    let scratch = Scratch::new();
+    let mut video = VideoBackdrop::new(rgb_cache(&scratch.path("cache"), 10)).unwrap();
+    assert_eq!(video.frames(), 3);
+    let at = |video: &mut VideoBackdrop, n| video.picture_at(n).get_pixel(0, 0).0;
+    assert!(near(at(&mut video, 2), [0, 0, 255]));
+    assert!(near(at(&mut video, 1), [0, 255, 0]));
+    assert!(near(at(&mut video, 0), [255, 0, 0]));
+    assert!(near(at(&mut video, 99), [0, 0, 255]), "the last one");
+
+    let mut picture = StaticBackdrop(RgbImage::from_pixel(1, 1, Rgb([9, 9, 9])));
+    assert_eq!(picture.frames(), 1);
+    assert_eq!(picture.picture_at(5).get_pixel(0, 0).0, [9, 9, 9]);
+}
+
+#[test]
+fn media_size_reads_pictures_and_videos_and_refuses_what_is_neither() {
+    let scratch = Scratch::new();
+    for name in ["a.bmp", "a.webp", "a.png"] {
+        let path = scratch.path(name);
+        RgbImage::new(30, 20).save(&path).unwrap();
+        assert_eq!(media_size(&path, None).unwrap(), (30, 20), "{name}");
+    }
+    let library = video_library(&scratch);
+    let clip = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
+    assert_eq!(media_size(&clip, Some(&ffmpeg())).unwrap(), (320, 180));
+
+    for name in ["junk.mp4", "junk.jpg"] {
+        let path = scratch.path(name);
+        fs::write(&path, b"not media").unwrap();
+        assert!(media_size(&path, Some(&ffmpeg())).is_err(), "{name}");
     }
 }

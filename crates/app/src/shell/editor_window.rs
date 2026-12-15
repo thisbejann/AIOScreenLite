@@ -2,6 +2,7 @@
 //! and what it asks of the player. The edits themselves are in
 //! [`aioscreenlite::editor`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ use aioscreenlite::ui::{
 use slint::{CloseRequestResponse, ComponentHandle};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+use super::background::{self, Import};
 use super::inspector::{self, Column};
 use super::{message, run_in_app, sync, with_app, App};
 
@@ -29,6 +31,14 @@ const NO_LCD: &str = "The LCD has not answered yet; try again in a moment.";
 /// The Theme Editor while its window is open: dropped with it, which ends
 /// the canvas thread and the folder watch.
 pub(super) struct Editor {
+    /// Tells this editor from one opened after it, for work that ends later.
+    pub(super) serial: u64,
+    /// A new Background being chosen or copied.
+    pub(super) import: Import,
+    /// What the canvas last said of the Background: the frames a still can be
+    /// chosen from, and the Frame Cache build under way.
+    frames_of_background: usize,
+    building: Option<Option<f64>>,
     pub(super) ui: EditorWindow,
     pub(super) session: Session,
     canvas: Canvas,
@@ -43,8 +53,8 @@ pub(super) struct Editor {
     /// The inspector column.
     pub(super) column: Column,
     /// What the last action did, shown in the toolbar until the next edit.
-    note: String,
-    problem: String,
+    pub(super) note: String,
+    pub(super) problem: String,
     /// What the answer to "Save your changes?" leads to.
     after: After,
     /// The settings' `theme`: "In use" when it is this one.
@@ -131,7 +141,9 @@ impl Editor {
         ui.set_theme_label(theme.label.clone().into());
         ui.set_file_label(session.saved_label().into());
         ui.set_in_use(self.chosen.as_deref() == Some(theme.id.as_str()));
-        ui.set_dirty(session.dirty());
+        ui.set_dirty(session.unsaved());
+        ui.set_can_save(session.can_save());
+        ui.set_importing(self.import != Import::Idle);
         ui.set_can_undo(session.can_undo());
         ui.set_can_redo(session.can_redo());
         ui.set_disk_changed(session.conflict());
@@ -160,9 +172,19 @@ impl Editor {
             ui.set_boxes(m)
         });
         self.column.sync(ui, session.inspector());
+        background::sync(
+            ui,
+            session.still_frame(),
+            self.frames_of_background,
+            self.building,
+            status.preview.as_ref().map(|p| &p.phase),
+        );
     }
 
     fn status_line(&self, status: &Status) -> String {
+        if self.import == Import::Copying {
+            return "Copying the Background…".into();
+        }
         // What the last action did comes first: a save says what it left out.
         if !self.note.is_empty() {
             return self.note.clone();
@@ -175,11 +197,17 @@ impl Editor {
                 return format!("LCD: {}", preview.describe());
             }
         }
-        if self.session.dirty() {
+        if self.session.unsaved() {
             "Unsaved changes".into()
         } else {
             String::new()
         }
+    }
+
+    /// Asks the canvas for a frame of the document as it now is.
+    pub(super) fn redraw(&self) {
+        self.canvas
+            .draw(self.session.theme().clone(), self.session.still_frame());
     }
 
     /// Brings the window back in front of the others.
@@ -210,20 +238,22 @@ impl App {
         if let Some(frame) = frame {
             editor.ui.set_canvas(slint::Image::from_rgb8(frame.pixels));
             editor.boxes = frame.boxes;
+            editor.frames_of_background = frame.frames;
+            editor.building = frame.building;
             editor.sync(&self.shown);
         }
     }
 
     /// The document changed: the LCD and the canvas draw it, and the window
     /// shows what is now selected, saved and undoable.
-    fn editor_changed(&mut self) {
+    pub(super) fn editor_changed(&mut self) {
         self.editor_send_preview();
         let Some(editor) = &mut self.editor else {
             return;
         };
         editor.note.clear();
         editor.problem.clear();
-        editor.canvas.draw(editor.session.theme().clone());
+        editor.redraw();
         editor.sync(&self.shown);
     }
 
@@ -329,10 +359,18 @@ impl App {
             return false;
         };
         // Nothing to save: a Vendor Theme must not grow a copy nobody edited.
-        if !editor.session.dirty() {
+        if !editor.session.can_save() {
             return true;
         }
-        let picture = editor.canvas.picture(editor.session.theme().clone());
+        let picture = editor
+            .canvas
+            .picture(editor.session.theme().clone(), editor.session.still_frame());
+        // Only the card picture was to change, and there is none.
+        if let (false, Err(why)) = (editor.session.dirty(), &picture) {
+            editor.problem = format!("Not saved: {why}");
+            editor.sync(&self.shown);
+            return false;
+        }
         let before = editor.session.theme().id.clone();
         let result = editor
             .session
@@ -436,7 +474,7 @@ impl App {
         let Some(editor) = &mut self.editor else {
             return false;
         };
-        if !editor.session.dirty() {
+        if !editor.session.unsaved() {
             return false;
         }
         editor.after = after;
@@ -505,7 +543,12 @@ impl App {
         })
         .ok();
         ui.show().map_err(|e| e.to_string())?;
+        static OPENED: AtomicU64 = AtomicU64::new(0);
         self.editor = Some(Editor {
+            serial: OPENED.fetch_add(1, Ordering::Relaxed),
+            import: Import::Idle,
+            frames_of_background: 1,
+            building: None,
             ui,
             session,
             canvas,
@@ -707,6 +750,7 @@ fn wire(ui: &EditorWindow) {
             })
         });
     });
+    ui.on_choose_background(background::choose);
     ui.on_use_theme(|| {
         with_app(App::editor_use);
     });

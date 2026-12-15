@@ -10,10 +10,12 @@ use aioscreen_player::Bounds;
 use aioscreen_theme::{content_hash, EditError, Saved, Theme, ThemeDocument, Widget, WidgetKind};
 use serde_json::Value;
 
+mod background;
 mod inspector;
 mod snap;
 mod tools;
 
+pub use background::{import_background, Imported};
 pub use inspector::{source_label, time_formats, Content, Edit, Inspector, Mixed, Style};
 pub use snap::Guide;
 use tools::Drag;
@@ -151,6 +153,37 @@ impl fmt::Display for SaveError {
     }
 }
 
+/// A still frame chosen for a moving Background. It belongs to that media
+/// file: another one, after a swap or its undo, starts at its first frame.
+#[derive(Clone)]
+struct Still {
+    media: Option<String>,
+    frame: usize,
+}
+
+impl Still {
+    /// The frame the file's card picture was saved with.
+    fn of(doc: &ThemeDocument) -> Self {
+        Self {
+            media: media_of(doc.theme()),
+            frame: doc.still_frame(),
+        }
+    }
+
+    /// The frame to show of the Background `theme` has now.
+    fn on(&self, theme: &Theme) -> usize {
+        if self.media == media_of(theme) {
+            self.frame
+        } else {
+            0
+        }
+    }
+}
+
+fn media_of(theme: &Theme) -> Option<String> {
+    theme.background.media.as_ref().map(|m| m.path.clone())
+}
+
 /// A Theme open in the editor.
 pub struct Session {
     doc: ThemeDocument,
@@ -160,6 +193,15 @@ pub struct Session {
     disk: u64,
     /// The selected Items' ids.
     selected: Vec<String>,
+    /// A click on empty canvas asked for the Background; it is selected
+    /// while no Item is.
+    background: bool,
+    /// The still frame chosen on the slider, and the one the card picture
+    /// was last saved with.
+    still: Still,
+    saved_still: Still,
+    /// The last save could not draw the card picture.
+    picture_stale: bool,
     drag: Option<Drag>,
     guides: Vec<Guide>,
     /// What Ctrl+C copied, and how often it has been pasted since.
@@ -174,11 +216,16 @@ impl Session {
         let path = path.into();
         let doc = ThemeDocument::open(&path)?;
         let disk = fingerprint(&path).unwrap_or(0);
+        let still = Still::of(&doc);
         Ok(Self {
             saved: doc.json().clone(),
             doc,
             disk,
             selected: Vec::new(),
+            background: false,
+            still: still.clone(),
+            saved_still: still,
+            picture_stale: false,
             drag: None,
             guides: Vec::new(),
             clipboard: Vec::new(),
@@ -198,6 +245,18 @@ impl Session {
 
     pub fn dirty(&self) -> bool {
         self.doc.json() != &self.saved
+    }
+
+    /// Closing would lose something: an edit, or another still frame for the
+    /// card picture.
+    pub fn unsaved(&self) -> bool {
+        self.dirty() || self.still_frame() != self.saved_still.on(self.theme())
+    }
+
+    /// Save has something to write: what is [unsaved](Self::unsaved), or a
+    /// picture the last save could not draw.
+    pub fn can_save(&self) -> bool {
+        self.unsaved() || self.picture_stale
     }
 
     pub fn can_undo(&self) -> bool {
@@ -229,6 +288,7 @@ impl Session {
     /// Selects one Item alone, or nothing.
     pub fn select(&mut self, id: Option<String>) {
         self.run = None;
+        self.background = false;
         self.selected = id
             .into_iter()
             .filter(|id| self.widget(id).is_some())
@@ -238,6 +298,7 @@ impl Session {
     /// Adds an Item to the selection, or takes it out.
     pub fn toggle(&mut self, id: &str) {
         self.run = None;
+        self.background = false;
         if let Some(at) = self.selected.iter().position(|s| s == id) {
             self.selected.remove(at);
         } else if self.widget(id).is_some() {
@@ -312,12 +373,21 @@ impl Session {
             self.conflict = true;
             return Err(SaveError::ChangedOnDisk);
         }
+        let frame = self.still_frame();
         let saved = match preview_jpeg {
-            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg),
+            Some(jpeg) => self.doc.save_with_preview(library_root, jpeg, frame),
             None => self.doc.save(),
         }
         .map_err(SaveError::Edit)?;
         self.saved = self.doc.json().clone();
+        if preview_jpeg.is_some() {
+            self.still = Still {
+                media: media_of(self.theme()),
+                frame,
+            };
+            self.saved_still = self.still.clone();
+        }
+        self.picture_stale = preview_jpeg.is_none() && self.theme().background.media.is_some();
         self.disk = content_hash(self.doc.to_json_string().as_bytes());
         self.conflict = false;
         Ok(saved)
@@ -331,6 +401,8 @@ impl Session {
         self.doc = doc;
         self.drag = None;
         self.run = None;
+        self.still = Still::of(&self.doc);
+        self.saved_still = self.still.clone();
         self.conflict = false;
         self.keep_existing();
         Ok(())
@@ -364,7 +436,7 @@ impl Session {
         if ThemeDocument::open(self.doc.path()).is_err() {
             return DiskChange::None;
         }
-        if self.dirty() {
+        if self.unsaved() {
             self.conflict = true;
             DiskChange::Conflict
         } else {

@@ -82,9 +82,9 @@ pub const MAX_PLACEMENT_PERCENT: f64 = 400.0;
 
 pub(crate) fn media_kind(path: &str) -> MediaKind {
     let lower = path.to_ascii_lowercase();
-    if [".mp4", ".webm", ".mov", ".mkv"]
+    if crate::VIDEO_EXTENSIONS
         .iter()
-        .any(|ext| lower.ends_with(ext))
+        .any(|ext| lower.ends_with(&format!(".{ext}")))
     {
         MediaKind::Video
     } else if lower.ends_with(".gif") {

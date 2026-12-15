@@ -16,7 +16,8 @@ use aioscreen_player::{
 use aioscreen_theme::{Align, Library, NewItem, Property, Rgba, TextShadow, ThemeDocument, Widget};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
 use aioscreenlite::editor::{
-    item_boxes, source_label, time_formats, Content, DiskChange, Edit, ItemBox, SaveError, Session,
+    import_background, item_boxes, source_label, time_formats, Content, DiskChange, Edit, ItemBox,
+    SaveError, Session,
 };
 
 mod common;
@@ -319,7 +320,7 @@ fn the_canvas_is_the_players_render_of_the_document() {
     let canvas = Canvas::start(env, move |frame| {
         let _ = tx.send(frame);
     });
-    canvas.draw(theme.clone());
+    canvas.draw(theme.clone(), 0);
     let frame = rx.recv_timeout(Duration::from_secs(20)).unwrap();
 
     let size = device.canvas_size();
@@ -336,7 +337,7 @@ fn the_canvas_is_the_players_render_of_the_document() {
     assert!(frame.boxes.iter().any(|b| b.id.ends_with("st02")));
 
     // The card's picture is the same frame, as a JPEG.
-    let picture = canvas.picture(theme).unwrap();
+    let picture = canvas.picture(theme, 0).unwrap();
     assert_eq!(&picture[..2], b"\xff\xd8");
 }
 
@@ -663,17 +664,238 @@ fn a_blank_theme_opens_draws_on_the_canvas_and_saves() {
     let canvas = Canvas::start(env, move |frame| {
         let _ = tx.send(frame);
     });
-    canvas.draw(session.theme().clone());
+    canvas.draw(session.theme().clone(), 0);
     let frame = rx.recv_timeout(Duration::from_secs(20)).unwrap();
     assert!(frame.boxes.is_empty());
     assert!(frame.pixels.as_bytes().iter().all(|&b| b == 0), "black");
 
     session.rename("Clock face").unwrap();
-    let picture = canvas.picture(session.theme().clone()).unwrap();
+    let picture = canvas.picture(session.theme().clone(), 0).unwrap();
     let saved = session.save(library.root(), Some(&picture)).unwrap();
     assert!(!saved.copied, "a blank Theme saves in place");
     let listed = library.themes_for(2400, 1080).unwrap();
     assert!(listed
         .iter()
         .any(|t| t.label == "Clock face" && t.preview.is_some()));
+}
+
+#[test]
+fn a_click_on_empty_canvas_selects_the_background_and_its_fields() {
+    let (dir, _) = library("bg-select");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    session.press(&boxes(), (1000.0, 100.0), false, 0.0);
+    session.release();
+    assert!(session.background_selected() && session.selected().is_none());
+    let shown = session.inspector().unwrap();
+    let Content::Background { file, zoom } = shown.content else {
+        panic!("{:?}", shown.content);
+    };
+    assert_eq!(
+        file.as_deref(),
+        Some("ht_853f8598cc171e48a3b658696a67815d.jpg")
+    );
+    assert_eq!((shown.x, shown.y, zoom), (0.0, 0.0, 1.0));
+    assert!(!session.dirty());
+
+    session.press(&boxes(), (80.0, 810.0), false, 0.0);
+    assert!(!session.background_selected(), "an Item takes its place");
+    session.release();
+
+    // A box dragged over empty canvas selects Items, not the Background.
+    session.press(&boxes(), (1000.0, 100.0), false, 0.0);
+    session.drag_to(1200.0, 200.0, 0.0);
+    session.release();
+    assert!(!session.background_selected());
+
+    // A Theme with none says so.
+    let path = Library::new(dir.to_path_buf())
+        .create_theme(2400, 1080)
+        .unwrap();
+    let mut blank = Session::open(path).unwrap();
+    blank.press(&[], (5.0, 5.0), false, 0.0);
+    blank.release();
+    assert!(matches!(
+        blank.inspector().unwrap().content,
+        Content::Background { file: None, .. }
+    ));
+    assert!(!blank.edit(Edit::Zoom(2.0)) && !blank.dirty());
+}
+
+#[test]
+fn a_swapped_background_covers_the_canvas_and_moves_and_zooms_as_one_step_each() {
+    let (dir, _) = library("bg-edit");
+    let mut session = Session::open(universe(&dir)).unwrap();
+    let before = session.theme().background.clone();
+    // Half as wide again as the canvas: two thirds of its width shows.
+    assert!(session.set_background("media/image/new.jpg", (3600, 1080)));
+    assert!(session.background_selected() && session.dirty());
+    let window = session.theme().background.placement;
+    assert_eq!((window.y, window.height), (0.0, 100.0));
+    assert!((window.width - 200.0 / 3.0).abs() < 1e-9);
+    assert!((window.x - 100.0 / 6.0).abs() < 1e-9);
+
+    for zoom in [1.5, 2.0] {
+        assert!(session.edit(Edit::Zoom(zoom)));
+    }
+    for x in [1.0, 12.0] {
+        assert!(session.edit(Edit::X(x)));
+    }
+    assert!(session.edit(Edit::Y(500.0)), "held inside the picture");
+    let window = session.theme().background.placement;
+    assert_eq!((window.x, window.height, window.y), (12.0, 50.0, 50.0));
+    assert!(!session.edit(Edit::Y(500.0)), "already there");
+    session.commit();
+
+    assert!(session.undo());
+    assert_eq!(session.theme().background.placement.y, 25.0, "Y");
+    assert!(session.undo());
+    assert_ne!(session.theme().background.placement.x, 12.0, "X, one step");
+    assert!(session.undo());
+    assert_eq!(session.theme().background.placement.height, 100.0, "zoom");
+    assert!(session.undo());
+    assert_eq!(session.theme().background, before);
+    assert!(!session.can_undo() && !session.dirty());
+    assert!(session.background_selected(), "undo keeps it selected");
+}
+
+/// The colour in the middle of a canvas frame or a JPEG.
+fn middle(image: &image::RgbImage) -> [u8; 3] {
+    image.get_pixel(image.width() / 2, image.height() / 2).0
+}
+
+#[test]
+fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved() {
+    let (dir, library) = library("bg-still");
+    // One second of red, then one of blue.
+    let clip = dir.join("clip.mp4");
+    let (_, vendor) = aioscreen_player::frame_cache::ffmpeg_places(false);
+    let ffmpeg =
+        aioscreen_player::frame_cache::find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor))
+            .expect("this test needs ffmpeg on PATH or the Vendor App installed");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-v", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "color=c=red:s=320x144:d=1:r=5"])
+        .args(["-f", "lavfi", "-i", "color=c=blue:s=320x144:d=1:r=5"])
+        .args(["-filter_complex", "concat=n=2:v=1", "-c:v", "mpeg4"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let mut doc = ThemeDocument::open(universe(&dir)).unwrap();
+    for id in ["st21", "st22"] {
+        doc.remove(id).unwrap();
+    }
+    let mut session = Session::open(universe(&dir)).unwrap();
+    let relative = library.import_media(&clip).unwrap();
+    let size = aioscreen_player::media_size(&library.media_path(&relative), Some(&ffmpeg)).unwrap();
+    assert_eq!(size, (320, 144));
+    assert!(session.set_background(&relative, size));
+    // Saved while the picture could not be drawn: Save stays on offer.
+    session.save(library.root(), None).unwrap();
+    assert!(!session.unsaved() && session.can_save(), "only the picture");
+
+    let env = CanvasEnv {
+        library: library.clone(),
+        readings: SharedReadings::new(),
+        device: device(),
+        screen: None,
+        video: VideoOptions {
+            ffmpeg: Some(ffmpeg),
+            cache_root: dir.join("cache"),
+            cache_limit_bytes: 1 << 30,
+            fps: 5,
+        },
+    };
+    let (tx, rx) = mpsc::channel();
+    let canvas = Canvas::start(env, move |frame| {
+        let _ = tx.send(frame);
+    });
+    let next = || rx.recv_timeout(Duration::from_secs(60)).unwrap();
+    canvas.draw(session.theme().clone(), 0);
+    let mut frame = next();
+    while frame.building.is_some() {
+        assert_eq!(frame.frames, 1, "no slider while it builds");
+        frame = next();
+    }
+    assert_eq!(frame.frames, 10);
+
+    assert!(session.set_still_frame(9));
+    assert!(!session.dirty() && session.unsaved() && session.can_save());
+    canvas.draw(session.theme().clone(), session.still_frame());
+    let shown = loop {
+        let frame = next();
+        let size = (frame.pixels.width(), frame.pixels.height());
+        let image =
+            image::RgbImage::from_raw(size.0, size.1, frame.pixels.as_bytes().to_vec()).unwrap();
+        if middle(&image)[2] > 200 {
+            break image;
+        }
+    };
+    assert!(middle(&shown)[0] < 60, "blue");
+
+    let picture = canvas
+        .picture(session.theme().clone(), session.still_frame())
+        .unwrap();
+    let saved = session.save(library.root(), Some(&picture)).unwrap();
+    assert!(!saved.copied && !session.can_save());
+    let card = library.media_path(session.theme().preview.as_deref().unwrap());
+    let card = image::open(card).unwrap().to_rgb8();
+    assert!(middle(&card)[2] > 200 && middle(&card)[0] < 60);
+
+    session.set_still_frame(0);
+    session.reload().unwrap();
+    assert_eq!(
+        session.still_frame(),
+        9,
+        "Cancel goes back to the saved one"
+    );
+    let reopened = Session::open(session.path()).unwrap();
+    assert_eq!(reopened.still_frame(), 9, "kept in the file");
+    assert!(!reopened.dirty() && !reopened.can_save());
+
+    // The frame belongs to its file: a swap starts at the first, and undoing
+    // one leaves no trace of the frame chosen meanwhile.
+    assert!(session.set_background("media/image/other.gif", (320, 144)));
+    assert_eq!(session.still_frame(), 0);
+    session.set_still_frame(5);
+    assert!(session.undo());
+    assert_eq!(session.still_frame(), 9);
+    assert!(!session.dirty() && !session.can_save());
+
+    // The same after the swap was saved: the undone file keeps its frame.
+    assert!(session.set_background("media/image/other.gif", (320, 144)));
+    session.set_still_frame(5);
+    session.save(library.root(), Some(&picture)).unwrap();
+    assert!(session.undo());
+    assert_eq!(session.still_frame(), 9);
+    session.save(library.root(), Some(&picture)).unwrap();
+    assert!(!session.can_save(), "nothing left to write");
+    assert_eq!(Session::open(session.path()).unwrap().still_frame(), 9);
+
+    // A change on disk must not drop a frame chosen on the slider.
+    session.set_still_frame(3);
+    let mut bytes = std::fs::read(session.path()).unwrap();
+    bytes.push(b'\n');
+    std::fs::write(session.path(), bytes).unwrap();
+    assert_eq!(session.disk_changed(), DiskChange::Conflict);
+    assert_eq!(session.still_frame(), 3);
+}
+
+#[test]
+fn an_import_that_is_not_a_picture_leaves_no_copy() {
+    let (dir, library) = library("bg-import");
+    let folder = dir.join("media/image");
+    let count = || std::fs::read_dir(&folder).unwrap().count();
+    let before = count();
+    let junk = dir.join("junk.png");
+    std::fs::write(&junk, b"not a picture").unwrap();
+    assert!(import_background(&library, &junk, None).is_err());
+    assert_eq!(count(), before);
+
+    let good = dir.join("good.png");
+    image::RgbImage::new(30, 20).save(&good).unwrap();
+    let (relative, size) = import_background(&library, &good, None).unwrap();
+    assert_eq!(size, (30, 20));
+    assert!(library.media_path(&relative).is_file());
 }

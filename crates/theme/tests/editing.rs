@@ -400,7 +400,7 @@ fn a_theme_id_with_a_path_in_it_places_no_picture() {
     fs::write(&path, json.to_string()).unwrap();
 
     let mut doc = ThemeDocument::open(&path).unwrap();
-    let saved = doc.save_with_preview(&sandbox.root, b"x");
+    let saved = doc.save_with_preview(&sandbox.root, b"x", 0);
     assert!(matches!(saved, Err(EditError::Io(..))), "{saved:?}");
     assert!(!sandbox.root.join("escaped.jpg").exists());
 }

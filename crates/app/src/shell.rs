@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use crate::Args;
 
+mod background;
 mod editor_window;
 mod inspector;
 

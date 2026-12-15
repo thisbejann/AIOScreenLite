@@ -46,6 +46,7 @@ pub(super) enum Drag {
         boxes: Vec<ItemBox>,
         /// The box dragged out so far.
         area: Bounds,
+        ctrl: bool,
     },
 }
 
@@ -89,6 +90,7 @@ impl Session {
     /// selection; elsewhere it starts a box that selects what it touches.
     pub fn press(&mut self, boxes: &[ItemBox], at: (f64, f64), ctrl: bool, handle: f64) {
         self.release();
+        self.background = false;
         if let Some(drag) = self.handle_at(boxes, at, handle) {
             self.drag = Some(drag);
             return;
@@ -107,6 +109,7 @@ impl Session {
                     width: 0.0,
                     height: 0.0,
                 },
+                ctrl,
             });
             return;
         };
@@ -184,6 +187,7 @@ impl Session {
                 kept,
                 boxes,
                 area,
+                ..
             }) => {
                 *area = Bounds {
                     left: from.0.min(x),
@@ -264,7 +268,11 @@ impl Session {
                 }
             }
             Some(Drag::Scale { mark, .. }) => self.doc.merge_undo_since(mark),
-            Some(Drag::Marquee { .. }) | None => {}
+            // A click on empty canvas, not a box dragged over it.
+            Some(Drag::Marquee { area, ctrl, .. }) => {
+                self.background = !ctrl && area.width == 0.0 && area.height == 0.0;
+            }
+            None => {}
         }
     }
 

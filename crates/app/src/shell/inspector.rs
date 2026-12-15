@@ -162,7 +162,7 @@ impl Column {
                     state.set_sources(m)
                 });
             }
-            Content::Text(_) | Content::None => {}
+            Content::Text(_) | Content::None | Content::Background { .. } => {}
         }
         let Some(style) = &inspector.style else {
             return;
@@ -249,6 +249,11 @@ fn fields(i: &Inspector) -> InspectorFields {
             f.source_label = source_label(source).into();
         }
         Content::None => {}
+        Content::Background { file, zoom } => {
+            f.kind = InspectorKind::Background;
+            f.file = file.as_deref().unwrap_or_default().into();
+            f.zoom = number(zoom * 100.0).into();
+        }
     }
     if let Some(style) = &i.style {
         f.has_style = true;
@@ -386,6 +391,9 @@ fn typed(field: InspectorField, text: &str, opacity: u8, shadow: bool) -> Option
         InspectorField::X => Edit::X(number()?),
         InspectorField::Y => Edit::Y(number()?),
         InspectorField::Scale => Edit::Set(Property::Scale(number()?)),
+        // Under 100 % is a number still being typed, and applying it would
+        // lose where the window was.
+        InspectorField::Zoom => Edit::Zoom(Some(number()?).filter(|&n| n >= 100.0)? / 100.0),
         InspectorField::Size => Edit::Set(Property::Size(number()?)),
         InspectorField::ShadowX => Edit::ShadowX(number()?),
         InspectorField::ShadowY => Edit::ShadowY(number()?),
@@ -453,6 +461,9 @@ pub(super) fn wire(ui: &EditorWindow) {
         if let Some(change) = typed(field, &text, opacity, shadow) {
             edit(change);
         }
+    });
+    state.on_choose_still(|frame| {
+        super::background::choose_still(usize::try_from(frame).unwrap_or(0));
     });
     state.on_commit(|| {
         with_app(|app| {
@@ -582,6 +593,12 @@ mod tests {
         assert_eq!(
             typed(InspectorField::Text, "", 255, false),
             Some(Edit::Set(Property::Text(String::new())))
+        );
+        // A zoom is typed digit by digit.
+        assert_eq!(typed(InspectorField::Zoom, "15", 255, false), None);
+        assert_eq!(
+            typed(InspectorField::Zoom, "150", 255, false),
+            Some(Edit::Zoom(1.5))
         );
         assert_eq!(
             typed(InspectorField::Size, " 40 ", 255, false),

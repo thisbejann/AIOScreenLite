@@ -3,7 +3,7 @@
 // renderer drew; this window draws only the selection boxes over it. Same type scale
 // and palette as the settings window (look.slint).
 
-import { Button, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, Palette, ProgressIndicator, ScrollView } from "std-widgets.slint";
 import { Look } from "look.slint";
 import { InspectorPanel, InspectorPicker, InspectorState } from "inspector.slint";
 export { InspectorState }
@@ -233,6 +233,14 @@ export component EditorWindow inherits Window {
     in property <[EditorBox]> boxes;
     in property <[EditorLayer]> layers;
     in property <bool> dirty;
+    // There is something to write: an edit, or another still frame.
+    in property <bool> can-save;
+    // A Background is being chosen or copied.
+    in property <bool> importing;
+    // A Frame Cache is being built. The share done, below 0 while unknown.
+    in property <bool> building;
+    in property <float> build-fraction;
+    in property <string> build-label;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <string> status;
@@ -288,6 +296,7 @@ export component EditorWindow inherits Window {
     callback prompt-discard();
     callback add-reading();
     callback add-text();
+    callback choose-background();
     callback use-theme();
     callback rename(string);
     callback delete-theme();
@@ -361,12 +370,12 @@ export component EditorWindow inherits Window {
                 Button {
                     text: "Save";
                     primary: true;
-                    enabled: root.dirty;
+                    enabled: root.can-save;
                     clicked => { keys.focus(); root.save(); }
                 }
                 Button {
                     text: "Cancel";
-                    enabled: root.dirty;
+                    enabled: root.can-save;
                     clicked => { keys.focus(); root.cancel(); }
                 }
                 Rectangle { width: 8px; }
@@ -389,14 +398,12 @@ export component EditorWindow inherits Window {
                     text: "Add text";
                     clicked => { keys.focus(); root.add-text(); }
                 }
-                Text {
-                    text: root.problem != "" ? root.problem : root.status;
-                    color: root.problem != "" ? Look.critical : Look.secondary;
-                    font-size: Look.caption;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
+                Button {
+                    text: "Background…";
+                    enabled: !root.importing;
+                    clicked => { keys.focus(); root.choose-background(); }
                 }
+                Rectangle { horizontal-stretch: 1; }
                 Button {
                     text: root.in-use ? "In use" : "Use this Theme";
                     enabled: !root.in-use;
@@ -706,12 +713,45 @@ export component EditorWindow inherits Window {
                             accept
                         }
                     }
+                    if root.building: Rectangle {
+                        x: 8px;
+                        y: parent.height - self.height - 8px;
+                        width: parent.width - 16px;
+                        height: progress.preferred-height;
+                        border-radius: 8px;
+                        background: Look.card;
+                        border-width: 1px;
+                        border-color: Look.card-border;
+                        progress := VerticalLayout {
+                            padding: 8px;
+                            spacing: 6px;
+                            Text {
+                                text: root.build-label;
+                                accessible-role: text;
+                            }
+                            ProgressIndicator {
+                                progress: max(0, root.build-fraction);
+                                indeterminate: root.build-fraction < 0;
+                                accessible-label: root.build-label;
+                            }
+                        }
+                    }
                 }
 
                 inspector := InspectorPanel {
                     width: 280px;
                     done => { keys.focus(); }
                 }
+            }
+
+            // Its own line: the toolbar is full at the narrowest window.
+            Text {
+                height: 16px;
+                text: root.problem != "" ? root.problem : root.status;
+                color: root.problem != "" ? Look.critical : Look.secondary;
+                font-size: Look.caption;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
 
