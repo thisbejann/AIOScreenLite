@@ -381,6 +381,8 @@ fn edited_copy(app: &App) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
+        // A save in progress is a `.tmp` beside it, gone before it is read.
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .find(|p| p.to_string_lossy().contains("(edited)"))
 }
 
@@ -644,6 +646,7 @@ fn theme_file(app: &App, label: &str) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .find(|p| p.to_string_lossy().contains(&part))
 }
 
