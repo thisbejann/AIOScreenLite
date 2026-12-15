@@ -55,7 +55,7 @@ pub trait Reader {
 
 /// The newest sample of a [`LiveSensors`], shared with whoever else draws
 /// readings: the Theme Editor's canvas shows what the LCD shows without a
-/// second set of readers (the GPU's cannot be opened twice).
+/// second set of readers.
 #[derive(Clone, Default)]
 pub struct SharedReadings(Arc<Mutex<Readings>>);
 

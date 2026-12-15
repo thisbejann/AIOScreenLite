@@ -50,8 +50,13 @@ mod adlx {
     //! AMD ADLX through its C vtables (`amdadlx64.dll`, shipped with the
     //! Radeon driver). Slot numbers count from the top of each interface's
     //! vtable in the ADLX SDK headers.
+    //!
+    //! ADLX runs one session per process, and starting it again after
+    //! `ADLXTerminate` corrupts the heap (#43). So the first [`open`] starts
+    //! the session for the life of the process, and every later one shares it.
 
     use std::ffi::c_void;
+    use std::sync::{Mutex, OnceLock};
 
     use super::{GpuMetrics, GpuSample};
     use crate::sensors::dll::Dll;
@@ -94,14 +99,34 @@ mod adlx {
         f(object);
     }
 
-    pub struct Adlx {
+    /// The process's ADLX session, never ended.
+    struct Adlx {
         _dll: Dll,
-        terminate: unsafe extern "system" fn() -> i32,
         perf: *mut c_void,
         gpu: *mut c_void,
     }
 
-    pub fn open() -> Result<Adlx, String> {
+    // SAFETY: the session is only reached through its mutex, so no two
+    // threads call ADLX at once. ADLX objects are not tied to the thread that
+    // made them: the app's engine tests sample one session from each engine's
+    // own thread.
+    unsafe impl Send for Adlx {}
+
+    static SESSION: OnceLock<Result<Mutex<Adlx>, String>> = OnceLock::new();
+
+    /// The GPU's metrics, read through the process's ADLX session.
+    pub struct SharedAdlx(&'static Mutex<Adlx>);
+
+    /// Starts the ADLX session on first use; a failure is the same for the
+    /// life of the process.
+    pub fn open() -> Result<SharedAdlx, String> {
+        match SESSION.get_or_init(|| start().map(Mutex::new)) {
+            Ok(session) => Ok(SharedAdlx(session)),
+            Err(why) => Err(why.clone()),
+        }
+    }
+
+    fn start() -> Result<Adlx, String> {
         let path = crate::sysdirs::system32().join("amdadlx64.dll");
         let dll = Dll::load(&path.to_string_lossy())
             .ok_or("no AMD Radeon driver (amdadlx64.dll) on this PC")?;
@@ -175,15 +200,20 @@ mod adlx {
             }
             Ok(Adlx {
                 _dll: dll,
-                terminate,
                 perf,
                 gpu: chosen,
             })
         }
     }
 
-    impl GpuMetrics for Adlx {
+    impl GpuMetrics for SharedAdlx {
         fn sample(&mut self) -> Option<GpuSample> {
+            self.0.lock().unwrap().sample()
+        }
+    }
+
+    impl Adlx {
+        fn sample(&self) -> Option<GpuSample> {
             // SAFETY: `perf` and `gpu` are live interfaces from `open`; the
             // metrics object is released before returning.
             unsafe {
@@ -209,18 +239,6 @@ mod adlx {
                 };
                 release(metrics);
                 Some(sample)
-            }
-        }
-    }
-
-    impl Drop for Adlx {
-        fn drop(&mut self) {
-            // SAFETY: both are live interfaces we own one reference to.
-            unsafe {
-                release(self.perf);
-                release(self.gpu);
-                // Ends the ADLX session `open` started.
-                (self.terminate)();
             }
         }
     }
