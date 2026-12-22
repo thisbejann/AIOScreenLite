@@ -9,8 +9,8 @@ pub mod preview;
 use crate::policy::{decide, decide_preview, program_key, Debounce, Decision};
 use crate::settings::{Reload, RuleWhen, Settings, SettingsFile, TriggerAction};
 use crate::{
-    encode_jpeg_from, Backdrop, Clock, DiagHub, FrameTap, Needs, NoSignals, PlaybackState,
-    PlayerError, Renderer, Sample, SensorSource, Signals,
+    Backdrop, Clock, DiagHub, FrameEncoder, FrameTap, Needs, NoSignals, PlaybackState, PlayerError,
+    Renderer, Sample, SensorSource, Signals,
 };
 use preview::{HostState, Preview, PreviewFile};
 
@@ -80,7 +80,7 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     /// Widget samples and when they were taken; sensors are sampled about
     /// once a second however fast the Background changes.
     samples: Option<(Duration, Vec<Sample>)>,
-    quality: u8,
+    encoder: FrameEncoder,
     tap: Option<FrameTap>,
     diag: Option<Arc<DiagHub>>,
     signals: Box<dyn Signals>,
@@ -131,7 +131,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             shown: None,
             last_jpeg: None,
             samples: None,
-            quality: 95,
+            encoder: FrameEncoder::new(),
             tap: None,
             diag: None,
             signals: Box::new(NoSignals),
@@ -556,8 +556,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 None => image,
             };
             let max = self.lcd.as_ref().map_or(0, |l| l.info().max_frame_bytes());
-            let (jpeg, quality) = encode_jpeg_from(&image, max, self.quality.saturating_add(5))?;
-            self.quality = quality;
+            let jpeg = self.encoder.encode(&image, max)?;
             if self.with_lcd(|lcd| lcd.send_frame(&jpeg))?.is_some() {
                 if let Some(tap) = &mut self.tap {
                     // A full disk must not stop the LCD; the tap is an observer.

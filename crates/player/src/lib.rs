@@ -37,7 +37,7 @@ pub use backdrop::{
 };
 pub use clock::{Clock, LocalTime, SystemClock};
 pub use diag::DiagHub;
-pub use encode::{encode_jpeg, encode_jpeg_from};
+pub use encode::{encode_jpeg, FrameEncoder};
 pub use error::PlayerError;
 pub use fonts::FontBook;
 pub use frame_cache::{
