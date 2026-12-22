@@ -418,6 +418,34 @@ fn next_change_lands_on_the_next_frame_boundary() {
     assert_eq!(after, before + 1);
 }
 
+/// Issue #51: a GIF at 20 fps cached at 30 repeats every third frame. A
+/// repeat is the same picture, so it keeps its number and the player does
+/// not draw and encode it again.
+#[test]
+fn a_repeated_frame_keeps_its_number() {
+    let scratch = Scratch::new();
+    let dir = scratch.path("cache");
+    let mut writer = FrameCacheWriter::create(&dir, 10).unwrap();
+    for color in [[255, 0, 0], [255, 0, 0], [0, 255, 0]] {
+        writer.push(&solid(color)).unwrap();
+    }
+    writer.finish().unwrap();
+    let mut backdrop = VideoBackdrop::new(FrameCache::open(&dir).unwrap()).unwrap();
+    let mut id = |ms| backdrop.frame(Duration::from_millis(ms)).1;
+    let (red, again, green, wrapped) = (id(0), id(100), id(200), id(300));
+    assert_eq!(red, again, "a repeat is the same picture");
+    assert_ne!(again, green);
+    assert_ne!(green, wrapped, "the loop wraps back to red");
+    assert!(near(
+        backdrop
+            .frame(Duration::from_millis(300))
+            .0
+            .get_pixel(0, 0)
+            .0,
+        [255, 0, 0]
+    ));
+}
+
 #[test]
 fn a_built_cache_plays_without_ffmpeg() {
     let scratch = Scratch::new();
