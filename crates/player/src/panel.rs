@@ -2,7 +2,7 @@
 //! physical panel, the way the Vendor App does before it captures a frame.
 
 use aioscreen_lcd::{DeviceInfo, Screen};
-use image::{imageops, RgbImage};
+use image::RgbImage;
 
 use crate::Bounds;
 
@@ -26,14 +26,18 @@ pub fn to_panel(
     screen: Option<Screen>,
     brightness: u8,
 ) -> RgbImage {
-    let mut frame = turn(canvas, info.angle);
-    if let Some(screen) = screen {
-        let margin = screen.margin_top.min(frame.height());
-        round_top_corners(&mut frame, screen.corner_radius);
-        let mut shifted = RgbImage::new(frame.width(), frame.height());
-        imageops::replace(&mut shifted, &frame, 0, i64::from(margin));
-        frame = shifted;
-    }
+    let mut frame = match screen {
+        // Turned straight into place below the margin: one pass, no copy.
+        Some(screen) => {
+            let (width, height) = turned_size(&canvas, info.angle);
+            let margin = screen.margin_top.min(height);
+            let mut frame = RgbImage::new(width, height);
+            turn_into(&canvas, info.angle, &mut frame, margin);
+            round_top_corners(&mut frame, screen.corner_radius, margin);
+            frame
+        }
+        None => turn(canvas, info.angle),
+    };
     let scale = f32::from(brightness.min(100)) / 100.0 * BRIGHTNESS_RATIO;
     if scale < 0.999 {
         for value in frame.iter_mut() {
@@ -86,7 +90,7 @@ pub fn panel_marks(info: &DeviceInfo, screen: Screen) -> PanelMarks {
 /// corners. Nothing moves, so the Theme's coordinates still hold.
 pub fn mask_unseen(canvas: RgbImage, info: &DeviceInfo, screen: Screen) -> RgbImage {
     let mut frame = turn(canvas, info.angle);
-    round_top_corners(&mut frame, screen.corner_radius);
+    round_top_corners(&mut frame, screen.corner_radius, 0);
     let (w, h) = frame.dimensions();
     for y in h - screen.margin_top.min(h)..h {
         for x in 0..w {
@@ -96,27 +100,80 @@ pub fn mask_unseen(canvas: RgbImage, info: &DeviceInfo, screen: Screen) -> RgbIm
     turn(frame, (360 - info.angle) % 360)
 }
 
+/// `image` turned clockwise by `angle` (0, 90, 180 or 270).
 fn turn(image: RgbImage, angle: u32) -> RgbImage {
-    match angle {
-        90 => imageops::rotate90(&image),
-        180 => imageops::rotate180(&image),
-        270 => imageops::rotate270(&image),
-        _ => image,
+    if !matches!(angle, 90 | 180 | 270) {
+        return image;
+    }
+    let (width, height) = turned_size(&image, angle);
+    let mut out = RgbImage::new(width, height);
+    turn_into(&image, angle, &mut out, 0);
+    out
+}
+
+fn turned_size(image: &RgbImage, angle: u32) -> (u32, u32) {
+    let (w, h) = image.dimensions();
+    if matches!(angle, 90 | 270) {
+        (h, w)
+    } else {
+        (w, h)
     }
 }
 
-/// Blacks out the top corners of `image` outside circles of `radius`.
-fn round_top_corners(image: &mut RgbImage, radius: u32) {
+/// Writes `canvas` turned clockwise by `angle` into `out` from row `top`
+/// down, cutting off what falls past its bottom. `out` has the turned size.
+/// It works on raw rows, several times faster than `imageops`' rotates,
+/// which matters at 30 frames a second.
+fn turn_into(canvas: &RgbImage, angle: u32, out: &mut RgbImage, top: u32) {
+    let (cw, ch) = (canvas.width() as usize, canvas.height() as usize);
+    let width = out.width() as usize;
+    let src = canvas.as_raw();
+    let rows = out.as_mut().chunks_exact_mut(width * 3).skip(top as usize);
+    for (y, row) in rows.enumerate() {
+        match angle {
+            // Turned row y is canvas column y, read bottom to top.
+            90 => {
+                for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    let at = ((ch - 1 - x) * cw + y) * 3;
+                    px.copy_from_slice(&src[at..at + 3]);
+                }
+            }
+            180 => {
+                let line = &src[(ch - 1 - y) * cw * 3..(ch - y) * cw * 3];
+                for (px, from) in row
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(line.as_chunks::<3>().0.iter().rev())
+                {
+                    px.copy_from_slice(from);
+                }
+            }
+            // Turned row y is canvas column cw-1-y, read top to bottom.
+            270 => {
+                for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                    let at = (x * cw + cw - 1 - y) * 3;
+                    px.copy_from_slice(&src[at..at + 3]);
+                }
+            }
+            _ => row.copy_from_slice(&src[y * cw * 3..(y + 1) * cw * 3]),
+        }
+    }
+}
+
+/// Blacks out the top corners of the picture that starts at row `top` of
+/// `image`, outside circles of `radius`.
+fn round_top_corners(image: &mut RgbImage, radius: u32, top: u32) {
     let (w, h) = image.dimensions();
     let r = radius.min(w / 2).min(h);
     let r2 = f64::from(r) * f64::from(r);
-    for dy in 0..r {
+    for dy in 0..r.min(h - top.min(h)) {
         for dx in 0..r {
             // Distance from the corner circle's centre, at the pixel's centre.
             let (x, y) = (f64::from(r - dx) - 0.5, f64::from(r - dy) - 0.5);
             if x * x + y * y > r2 {
-                image.put_pixel(dx, dy, image::Rgb([0, 0, 0]));
-                image.put_pixel(w - 1 - dx, dy, image::Rgb([0, 0, 0]));
+                image.put_pixel(dx, top + dy, image::Rgb([0, 0, 0]));
+                image.put_pixel(w - 1 - dx, top + dy, image::Rgb([0, 0, 0]));
             }
         }
     }
