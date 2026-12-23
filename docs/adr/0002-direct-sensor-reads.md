@@ -8,4 +8,4 @@ PawnIO is installed once, and the player must run elevated to talk to it. Suppor
 
 CPU load comes from `GetSystemTimes`, the kernel counters that "% Processor Time" is built from, not from PDH: same number, without PDH's start-up time and memory. It matches Task Manager's older "Processor Time", not the newer frequency-scaled "Utility". Memory comes from `GlobalMemoryStatusEx`.
 
-CPU package power comes from the RAPL energy counter, read through the same PawnIO module as the temperature. The counter is 32 bits and wraps within minutes under load, so a difference over more than 60 seconds (paused playback, sleep) is dropped, and the widget shows "--" until the next sample.
+CPU package power comes from the RAPL energy counter, read through the same PawnIO module as the temperature. The counter is 32 bits and wraps within minutes under load, so a difference over more than 10 seconds (LCD Off, the PC asleep) is dropped, and the widget shows "--" until the next sample.

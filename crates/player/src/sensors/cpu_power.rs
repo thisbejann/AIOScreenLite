@@ -7,9 +7,9 @@ pub const MSR_PWR_UNIT: u32 = 0xC001_0299;
 /// RAPL package energy: a 32-bit count since boot that wraps.
 pub const MSR_PKG_ENERGY_STAT: u32 = 0xC001_029B;
 
-/// The counter wraps after about a minute at 1000 W, so over a longer gap
-/// (playback paused, the PC asleep) the difference says nothing.
-const LONGEST_INTERVAL: Duration = Duration::from_secs(60);
+/// Samples come about once a second. Over a long gap (LCD Off, the PC asleep)
+/// the counter may have wrapped or been reset, so the difference says nothing.
+const LONGEST_INTERVAL: Duration = Duration::from_secs(10);
 const HIGHEST_WATTS: f64 = 1000.0;
 
 /// Reads a model-specific register of the CPU. The real port is PawnIO's

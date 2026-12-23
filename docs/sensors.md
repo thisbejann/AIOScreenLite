@@ -17,7 +17,7 @@ A reading that cannot be had shows "--". When a sensor cannot start, the player 
 
 ## Installing PawnIO for CPU temperature and power
 
-CPU temperature and power need the signed PawnIO driver, its `AMDFamily17` module, and an elevated player. The install script (a later ticket) automates this; by hand:
+CPU temperature and power need the signed PawnIO driver, its `AMDFamily17` module, and an elevated player. `install.ps1` automates this; by hand:
 
 1. Install PawnIO from <https://pawnio.eu>. It installs the driver and `C:\Program Files\PawnIO\PawnIOLib.dll`.
 2. Download the PawnIO.Modules release from <https://github.com/namazso/PawnIO.Modules/releases> and copy `AMDFamily17.bin` to `C:\Program Files\PawnIO\modules\`. The player also looks in a `modules` folder beside `aioscreen.exe`, and in the folder named by the environment variable `AIOSCREEN_PAWNIO_MODULES`.
