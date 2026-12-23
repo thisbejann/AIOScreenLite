@@ -5,6 +5,7 @@
 
 mod common;
 
+use aioscreen_lcd::Screen;
 use aioscreen_player::{mask_unseen, panel_marks, to_panel, Settings};
 use common::*;
 use image::{Rgb, RgbImage};
@@ -171,5 +172,73 @@ fn the_marks_are_the_strip_the_mask_blacks_out_and_the_margin_is_across_from_it(
             toward(hx, across.0, f64::from(w) / 2.0) && toward(hy, across.1, f64::from(h) / 2.0),
             "angle {angle}: the hole is not across from the cut"
         );
+    }
+}
+
+/// A canvas whose every pixel says where it came from.
+fn numbered_canvas(w: u32, h: u32) -> RgbImage {
+    RgbImage::from_fn(w, h, |x, y| {
+        Rgb([
+            (x % 256) as u8,
+            (y % 256) as u8,
+            (x / 256 * 16 + y / 256) as u8,
+        ])
+    })
+}
+
+/// Issue #51: turning the canvas for the panel's mounting, the margin and
+/// the dimming put each canvas pixel exactly where the panel expects it, at
+/// every mounting angle.
+#[test]
+fn each_canvas_pixel_lands_where_the_mounting_puts_it() {
+    let (cw, ch) = (300, 140);
+    let canvas = numbered_canvas(cw, ch);
+    let base = connected_lcd().info().clone();
+    let screens = [
+        None,
+        Some(Screen {
+            margin_top: 59,
+            corner_radius: 55,
+        }),
+    ];
+    for angle in [0, 90, 180, 270] {
+        for screen in screens {
+            let info = aioscreen_lcd::DeviceInfo {
+                angle,
+                ..base.clone()
+            };
+            let frame = to_panel(canvas.clone(), &info, screen, 100);
+            let (fw, fh) = if angle % 180 == 0 { (cw, ch) } else { (ch, cw) };
+            assert_eq!(frame.dimensions(), (fw, fh), "angle {angle}");
+            let (m, r) = screen.map_or((0, 0), |s| (s.margin_top, s.corner_radius));
+            for y in 0..fh {
+                for x in 0..fw {
+                    let got = frame.get_pixel(x, y).0;
+                    if y < m {
+                        assert_eq!(got, [0, 0, 0], "margin at {x},{y}, angle {angle}");
+                        continue;
+                    }
+                    let ty = y - m;
+                    // The rounded corners are checked by the tests above.
+                    if ty < r && (x < r || x >= fw - r) {
+                        continue;
+                    }
+                    let (sx, sy) = match angle {
+                        90 => (ty, ch - 1 - x),
+                        180 => (cw - 1 - x, ch - 1 - ty),
+                        270 => (cw - 1 - ty, x),
+                        _ => (x, ty),
+                    };
+                    let want = canvas
+                        .get_pixel(sx, sy)
+                        .0
+                        .map(|v| (f32::from(v) * 0.8) as u8);
+                    assert_eq!(
+                        got, want,
+                        "pixel {x},{y} at angle {angle}, screen {screen:?}"
+                    );
+                }
+            }
+        }
     }
 }

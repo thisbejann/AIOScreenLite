@@ -47,7 +47,13 @@ pub struct VideoBackdrop {
     fps: u64,
     picture: RgbImage,
     shown: usize,
+    /// The cached JPEG `picture` was decoded from.
     jpeg: Vec<u8>,
+    /// The next frame's JPEG, read here to compare before decoding.
+    next: Vec<u8>,
+    /// Changes only when `picture` does: a GIF cached at a higher rate than
+    /// its own repeats frames, and a repeat is not drawn again.
+    picture_id: u64,
     /// Every frame is the same picture, as ffmpeg makes of a one-frame GIF:
     /// it is shown once and never re-sent.
     motionless: bool,
@@ -72,6 +78,8 @@ impl VideoBackdrop {
             picture,
             shown: 0,
             jpeg,
+            next: Vec::new(),
+            picture_id: 0,
             motionless,
         })
     }
@@ -81,17 +89,21 @@ impl VideoBackdrop {
     }
 
     /// Makes `picture` the cache's frame `index`; one that fails to read or
-    /// decode leaves the previous picture up.
+    /// decode leaves the previous picture up. A frame whose bytes match the
+    /// picture's is not decoded again.
     fn show(&mut self, index: usize) {
         if self.shown == index {
             return;
         }
-        if self.cache.read(index, &mut self.jpeg).is_ok() {
-            if let Ok(picture) = decode_frame(&self.jpeg) {
-                self.picture = picture;
-            }
-        }
         self.shown = index;
+        if self.cache.read(index, &mut self.next).is_err() || self.next == self.jpeg {
+            return;
+        }
+        if let Ok(picture) = decode_frame(&self.next) {
+            self.picture = picture;
+            std::mem::swap(&mut self.jpeg, &mut self.next);
+            self.picture_id += 1;
+        }
     }
 }
 
@@ -118,7 +130,7 @@ impl Backdrop for VideoBackdrop {
         }
         let index = self.index_at(elapsed);
         self.show(index);
-        (&self.picture, index as u64)
+        (&self.picture, self.picture_id)
     }
 
     fn frames(&self) -> usize {
