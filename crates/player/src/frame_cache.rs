@@ -412,10 +412,24 @@ fn hash_file(path: &Path) -> Result<u64, PlayerError> {
     }
 }
 
+/// A command that runs `ffmpeg` without a console window. The tray app has no
+/// console, so Windows would otherwise open one for each run.
+pub(crate) fn ffmpeg_command(ffmpeg: &Path) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(ffmpeg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// How many frames `fps` makes of the video, from the length ffmpeg prints
 /// when it opens the file. `None` when it cannot say.
 fn probe_frames(ffmpeg: &Path, video: &Path, fps: u32) -> Option<u64> {
-    let out = Command::new(ffmpeg)
+    let out = ffmpeg_command(ffmpeg)
         .args(["-hide_banner", "-nostdin", "-i"])
         .arg(video)
         .stdin(Stdio::null())
@@ -462,7 +476,7 @@ fn run_ffmpeg(
     if (vx, vy, visible_w, visible_h) != (0, 0, i64::from(fw), i64::from(fh)) {
         filter.push_str(&format!(",pad={fw}:{fh}:{vx}:{vy}:black"));
     }
-    let mut child = Command::new(ffmpeg)
+    let mut child = ffmpeg_command(ffmpeg)
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(request.video)
         .args(["-an", "-sn", "-vf", &filter])

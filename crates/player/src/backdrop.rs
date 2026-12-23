@@ -1,6 +1,6 @@
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use aioscreen_theme::{Library, MediaKind, Placement, Theme, VIDEO_EXTENSIONS};
@@ -8,7 +8,7 @@ use image::imageops::{self, FilterType};
 use image::RgbImage;
 
 use crate::frame_cache::{
-    find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS,
+    ffmpeg_command, find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS,
 };
 use crate::PlayerError;
 
@@ -299,7 +299,7 @@ pub fn media_size(path: &Path, ffmpeg: Option<&Path>) -> Result<(u32, u32), Play
     if !VIDEO_EXTENSIONS.contains(&extension.as_str()) {
         return image::image_dimensions(path).map_err(|e| fail(e.to_string()));
     }
-    let mut command = Command::new(find_ffmpeg(ffmpeg)?);
+    let mut command = ffmpeg_command(&find_ffmpeg(ffmpeg)?);
     command
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(path)
