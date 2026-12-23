@@ -1,14 +1,17 @@
 //! PawnIO through its user-mode library (`PawnIOLib.dll`) and the
-//! `AMDFamily17` module: the driver runs the module's `ioctl_read_smn`.
+//! `AMDFamily17` module: the driver runs the module's
+//! `ioctl_read_smn` and `ioctl_read_msr`.
 //!
 //! The driver must be installed and the process elevated. The module blob
 //! (`AMDFamily17.bin`, from the PawnIO.Modules release) is looked for in
 //! `AIOSCREEN_PAWNIO_MODULES`, a `modules` folder beside the exe, and
 //! `%ProgramFiles%\PawnIO\modules`.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::path::PathBuf;
+use std::rc::Rc;
 
+use super::cpu_power::MsrPort;
 use super::cpu_temp::SmnPort;
 use super::dll::Dll;
 
@@ -92,16 +95,17 @@ fn find_module(program_files: &std::path::Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-impl SmnPort for PawnIo {
-    fn read_smn(&mut self, address: u32) -> Option<u32> {
-        let input = [u64::from(address)];
+impl PawnIo {
+    /// Runs a module function that takes one register and returns its value.
+    fn read(&self, function: &CStr, register: u32) -> Option<u64> {
+        let input = [u64::from(register)];
         let mut output = [0u64; 1];
         let mut returned = 0usize;
         // SAFETY: buffers are valid for the sizes given; the name is NUL-terminated.
         let hr = unsafe {
             (self.execute)(
                 self.handle,
-                c"ioctl_read_smn".as_ptr().cast(),
+                function.as_ptr().cast(),
                 input.as_ptr(),
                 input.len(),
                 output.as_mut_ptr(),
@@ -109,7 +113,19 @@ impl SmnPort for PawnIo {
                 &mut returned,
             )
         };
-        (hr == 0 && returned >= 1).then_some(output[0] as u32)
+        (hr == 0 && returned >= 1).then_some(output[0])
+    }
+}
+
+impl SmnPort for Rc<PawnIo> {
+    fn read_smn(&mut self, address: u32) -> Option<u32> {
+        self.read(c"ioctl_read_smn", address).map(|v| v as u32)
+    }
+}
+
+impl MsrPort for Rc<PawnIo> {
+    fn read_msr(&mut self, register: u32) -> Option<u64> {
+        self.read(c"ioctl_read_msr", register)
     }
 }
 

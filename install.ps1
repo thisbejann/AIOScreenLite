@@ -29,7 +29,7 @@ the next sign-in by replacing the exe or planting a DLL beside it).
 The logon task's name. Default: AIOScreenLite.
 
 .PARAMETER SkipPawnIO
-Do not install PawnIO or its module (CPU temperature then shows "--").
+Do not install PawnIO or its module (CPU temperature and power then show "--").
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -158,9 +158,9 @@ if ((Test-Path $target) -and (Get-Sha256 $target) -eq (Get-Sha256 $Exe)) {
     }
 }
 
-# 2. PawnIO and its AMD module, for CPU temperature.
+# 2. PawnIO and its AMD module, for CPU temperature and power.
 if ($SkipPawnIO) {
-    Step 'PawnIO skipped (-SkipPawnIO): CPU temperature will show "--"'
+    Step 'PawnIO skipped (-SkipPawnIO): CPU temperature and power will show "--"'
 } else {
     if (Test-Path (Join-Path $PawnIODir 'PawnIOLib.dll')) {
         Step "PawnIO is installed ($PawnIODir)"

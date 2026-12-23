@@ -1,5 +1,5 @@
 //! Integration tests for live sensors: the real readers on fake hardware
-//! ports (PawnIO's SMN register, ADLX, the Windows CPU and memory counters),
+//! ports (PawnIO's SMN and MSR registers, ADLX, the Windows CPU and memory counters),
 //! through the player core seam into frames on a fake LCD.
 
 mod common;
@@ -12,9 +12,9 @@ use std::time::Duration;
 use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_player::fake::FakeClock;
 use aioscreen_player::{
-    load_scene, Clock, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
-    LiveSensors, LocalTime, Memory, MemoryStatus, Player, SensorSource, SmnPort, SystemPort,
-    THM_TCON_CUR_TMP,
+    load_scene, Clock, CpuLoad, CpuPower, CpuTemperature, CpuTimes, GpuMetrics, GpuSample,
+    GpuSensors, LiveSensors, LocalTime, Memory, MemoryStatus, MsrPort, Player, SensorSource,
+    SmnPort, SystemPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT, THM_TCON_CUR_TMP,
 };
 use common::*;
 
@@ -49,6 +49,46 @@ impl SmnPort for FakeSmn {
         self.asked.borrow_mut().push(address);
         self.raw.next()
     }
+}
+
+/// RAPL registers: the energy count per sample, in units of 2^-16 J.
+struct FakeMsr(Script<Option<u32>>);
+
+impl MsrPort for FakeMsr {
+    fn read_msr(&mut self, register: u32) -> Option<u64> {
+        match register {
+            MSR_PWR_UNIT => Some(0x000A_1003),
+            MSR_PKG_ENERGY_STAT => self.0.next().map(u64::from),
+            _ => panic!("{register:#x} is not a power register"),
+        }
+    }
+}
+
+/// The CPU power after each sample. `samples` holds, for the baseline and
+/// then each sample, the second it is taken at and the energy count.
+fn watts(samples: &[(u64, Option<u32>)]) -> Vec<Option<f64>> {
+    let counts = Script::new(samples.iter().map(|s| s.1));
+    // The clock is asked only after a count was read.
+    let times = Script::new(
+        samples
+            .iter()
+            .filter(|s| s.1.is_some())
+            .map(|s| Duration::from_secs(s.0)),
+    );
+    let power = CpuPower::new(FakeMsr(counts), move || times.next());
+    let mut sensors = LiveSensors::from_readers(vec![Box::new(power)]);
+    samples[1..]
+        .iter()
+        .map(|_| {
+            sensors.refresh();
+            sensors.read("cpuLayout_powerDraw")
+        })
+        .collect()
+}
+
+/// `joules` as an energy count.
+fn energy(joules: u32) -> Option<u32> {
+    Some(joules << 16)
 }
 
 struct FakeGpu(Script<Option<GpuSample>>);
@@ -222,6 +262,53 @@ fn the_register_flag_and_a_floating_bus_are_handled() {
     // A bus that reads all ones is not a temperature.
     let mut b = rig(vec![Some(u32::MAX)], None);
     assert!(!texts(&mut b.sensors).iter().any(|t| t.contains("°C")));
+}
+
+#[test]
+fn cpu_power_is_the_energy_used_over_the_time_it_took() {
+    assert_eq!(
+        watts(&[(0, energy(10)), (1, energy(75)), (3, energy(275))]),
+        [Some(65.0), Some(100.0)]
+    );
+    // 2^-16 J a count: 50 J before the 32-bit counter wraps and 38 after.
+    let near_the_end = Some(u32::MAX - (50 << 16) + 1);
+    assert_eq!(watts(&[(0, near_the_end), (1, energy(38))]), [Some(88.0)]);
+}
+
+#[test]
+fn cpu_power_that_cannot_be_known_is_left_out_and_comes_back() {
+    // No baseline, then a failed read.
+    assert_eq!(
+        watts(&[
+            (0, None),
+            (1, energy(10)),
+            (2, energy(60)),
+            (3, None),
+            (4, energy(160)),
+        ]),
+        [None, Some(50.0), None, Some(50.0)]
+    );
+    // Paused so long that the counter may have wrapped more than once.
+    assert_eq!(
+        watts(&[(0, energy(10)), (3600, energy(400)), (3601, energy(470))]),
+        [None, Some(70.0)]
+    );
+    // The counter was reset, then stands still.
+    assert_eq!(
+        watts(&[(0, energy(9000)), (1, energy(5)), (2, energy(5))]),
+        [None, None]
+    );
+}
+
+#[test]
+fn cpu_power_reaches_its_widget() {
+    let power = CpuPower::new(FakeMsr(Script::new([energy(0), energy(88)])), {
+        let times = Script::new([0, 1].map(Duration::from_secs));
+        move || times.next()
+    });
+    let mut sensors = LiveSensors::from_readers(vec![Box::new(power)]);
+    let texts = texts(&mut sensors);
+    assert!(texts.iter().any(|t| t.starts_with("88")), "{texts:?}");
 }
 
 #[test]

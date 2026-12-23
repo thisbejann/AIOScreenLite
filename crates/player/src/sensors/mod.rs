@@ -6,9 +6,10 @@
 //! six widgets costs the same as one with a single widget.
 //!
 //! The readers are built from small ports so tests can swap the hardware out:
-//! CPU temperature through PawnIO ([`SmnPort`]), GPU through AMD ADLX,
-//! CPU load and memory through Windows (see ADR 0002).
+//! CPU temperature and power through PawnIO ([`SmnPort`], [`MsrPort`]), GPU
+//! through AMD ADLX, CPU load and memory through Windows (see ADR 0002).
 
+mod cpu_power;
 mod cpu_temp;
 #[cfg(windows)]
 pub(crate) mod dll;
@@ -20,6 +21,7 @@ mod system;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+pub use cpu_power::{CpuPower, MsrPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT};
 pub use cpu_temp::{tctl_celsius, CpuTemperature, SmnPort, THM_TCON_CUR_TMP};
 pub use gpu::{GpuMetrics, GpuSample, GpuSensors};
 pub use system::{CpuLoad, CpuTimes, Memory, MemoryStatus, SystemPort};
@@ -116,12 +118,17 @@ impl LiveSensors {
                 Err(why) => eprintln!("aioscreen: GPU sensors show \"--\": {why}"),
             }
             match pawnio::open_amd17() {
-                Ok(port) => readers.push(Box::new(CpuTemperature::new(port))),
-                Err(why) => eprintln!("aioscreen: CPU temperature shows \"--\": {why}"),
+                Ok(port) => {
+                    let port = std::rc::Rc::new(port);
+                    let started = std::time::Instant::now();
+                    readers.push(Box::new(CpuTemperature::new(port.clone())));
+                    readers.push(Box::new(CpuPower::new(port, move || started.elapsed())));
+                }
+                Err(why) => eprintln!("aioscreen: CPU temperature and power show \"--\": {why}"),
             }
         }
-        // CPU load is a difference between two samples; let the first one
-        // cover a real interval so the first frame already shows it.
+        // CPU load and power are differences between two samples; let the first
+        // one cover a real interval so the first frame already shows it.
         std::thread::sleep(std::time::Duration::from_millis(150));
         Self::from_readers(readers)
     }

@@ -21,6 +21,7 @@ pub enum SourceGroup {
 pub const SOURCES: &[(SourceGroup, &str, &str)] = &[
     (SourceGroup::Cpu, "cpuLayout_temperature", "CPU temperature"),
     (SourceGroup::Cpu, "cpuLayout_utilization", "CPU load"),
+    (SourceGroup::Cpu, "cpuLayout_powerDraw", "CPU power"),
     (SourceGroup::Gpu, "graphics_temperature", "GPU temperature"),
     (SourceGroup::Gpu, "graphics_utilization", "GPU load"),
     (SourceGroup::Gpu, "graphics_powerDraw", "GPU power"),

@@ -211,26 +211,33 @@ fn a_source_the_player_does_not_read_is_refused() {
     let mut doc = watching_universe();
     let before = doc.json().clone();
     let err = doc
-        .set("st02", &[Property::Source("cpuLayout_powerDraw".into())])
+        .set("st02", &[Property::Source("cpuLayout_fanSpeed".into())])
         .unwrap_err();
-    assert!(matches!(err, EditError::UnknownSource(s) if s == "cpuLayout_powerDraw"));
+    assert!(matches!(err, EditError::UnknownSource(s) if s == "cpuLayout_fanSpeed"));
     assert_eq!(doc.json(), &before);
     assert!(!doc.undo(), "a refused set is not an edit");
 }
 
 #[test]
 fn an_existing_unknown_source_survives_other_edits() {
-    // st05 shows cpuLayout_powerDraw, which the player does not read.
-    let mut doc = watching_universe();
+    // st05 shows cpuLayout_fanSpeed here, which the player does not read.
+    let text = watching_universe()
+        .to_json_string()
+        .replace("cpuLayout_powerDraw", "cpuLayout_fanSpeed");
+    let path = std::env::temp_dir().join(format!("aioscreen-unknown-{}.json", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    let opened = ThemeDocument::open(&path);
+    std::fs::remove_file(&path).unwrap();
+    let mut doc = opened.unwrap();
     doc.set("st05", &[Property::Size(50.0), Property::Color(RED)])
         .unwrap();
     assert_eq!(
         doc.json()["children"][4]["children"]["dataSource"],
-        "cpuLayout_powerDraw"
+        "cpuLayout_fanSpeed"
     );
     assert_eq!(
         doc.item("st05").unwrap().source.as_deref(),
-        Some("cpuLayout_powerDraw")
+        Some("cpuLayout_fanSpeed")
     );
 }
 
