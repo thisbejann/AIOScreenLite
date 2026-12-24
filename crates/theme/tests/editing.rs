@@ -127,7 +127,8 @@ fn opening_and_writing_back_loses_nothing() {
             }
         }
         // A fixed text says how it is shown: the Vendor App ignores its `align`.
-        for item in original["children"].as_array_mut().into_iter().flatten() {
+        let items = original.get_mut("children").and_then(Value::as_array_mut);
+        for item in items.into_iter().flatten() {
             if item["type"] == "text" && item["children"]["align"].is_string() {
                 item["children"]["align"] = "left".into();
             }
