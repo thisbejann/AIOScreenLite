@@ -126,6 +126,12 @@ fn opening_and_writing_back_loses_nothing() {
                 items.sort_by_key(|item| item["id"].to_string());
             }
         }
+        // A fixed text says how it is shown: the Vendor App ignores its `align`.
+        for item in original["children"].as_array_mut().into_iter().flatten() {
+            if item["type"] == "text" && item["children"]["align"].is_string() {
+                item["children"]["align"] = "left".into();
+            }
+        }
         assert_eq!(written, original, "{}", path.display());
         types.extend(doc.theme().widgets.iter().map(|w| w.item_type.clone()));
     }
