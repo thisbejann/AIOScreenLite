@@ -491,9 +491,10 @@ fn is_media(text: &str) -> bool {
     let named = text.len() > 6
         && text[..5].eq_ignore_ascii_case(b"media")
         && matches!(text[5], b'/' | b'\\');
-    named && Path::new(&String::from_utf8_lossy(text).into_owned())
-        .extension()
-        .is_some()
+    named
+        && Path::new(&String::from_utf8_lossy(text).into_owned())
+            .extension()
+            .is_some()
 }
 
 /// Only plain names, so no reference reaches outside its folder.

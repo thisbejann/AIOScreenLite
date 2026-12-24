@@ -1,5 +1,5 @@
-//! The Vendor App's Theme library: `themes\*.json` plus the `media\` folder
-//! beside it, parsed into a [`Theme`] model.
+//! A Theme library: `themes\*.json` plus the `media\` folder beside it, as the
+//! Vendor App keeps them, parsed into a [`Theme`] model.
 //!
 //! Parsing is tolerant. The Vendor App's editor writes many widget kinds and
 //! options; anything this player does not draw still parses, as
@@ -394,7 +394,8 @@ pub struct Theme {
     pub preview: Option<String>,
 }
 
-/// The Vendor App's data folder, `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL`.
+/// A Theme library laid out as the Vendor App's: our own, beside the settings
+/// file (ADR 0007).
 #[derive(Clone, Debug)]
 pub struct Library {
     root: PathBuf,
@@ -403,14 +404,6 @@ pub struct Library {
 impl Library {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
-    }
-
-    /// The Vendor App's folder under `%APPDATA%`.
-    pub fn default_location() -> Option<Self> {
-        let appdata = std::env::var_os("APPDATA")?;
-        Some(Self::new(
-            Path::new(&appdata).join("LOVINGCOOL_MONITOR_INTERNAL"),
-        ))
     }
 
     pub fn root(&self) -> &Path {

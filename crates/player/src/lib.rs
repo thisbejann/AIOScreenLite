@@ -16,6 +16,7 @@ mod error;
 pub mod fake;
 mod fonts;
 pub mod frame_cache;
+pub mod import;
 mod panel;
 mod player;
 mod policy;

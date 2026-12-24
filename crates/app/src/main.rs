@@ -15,7 +15,8 @@ the Theme, Pause and Settings.
 
   --port COMn        the AIO LCD's port (default: found by its USB ID)
   --settings FILE    settings file (default %APPDATA%\\AIOScreenLite\\settings.toml)
-  --library DIR      read Themes from DIR, not the Vendor App's folder
+  --library DIR      read Themes from DIR, not the folder `library` beside
+                     the settings file, and import nothing
   --cache DIR        Frame Cache folder (default %LOCALAPPDATA%\\AIOScreenLite\\cache)
   --ffmpeg PATH      ffmpeg for building Frame Caches
 

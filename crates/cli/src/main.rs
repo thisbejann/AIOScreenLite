@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use aioscreen_lcd::{lcd_ports, null, DeviceInfo, Lcd, LcdKind, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
+use aioscreen_player::import::{self, VendorFolders};
 use aioscreen_player::{
     default_cache_root, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player, Preparing,
     PreviewHost, Reconnect, Rotation, Scene, Settings, SettingsFile, SystemClock, ThemeWatch,
@@ -31,8 +32,18 @@ Commands:
   on [--brightness N]   Turn the LCD back on (default level 100).
   info                  Print what the LCD reports about itself.
   lcds                  List every connected LCD: port, kind, size, uid, model.
-  themes                List the Vendor App's Themes that fit the LCD. A square
+  themes                List the library's Themes that fit the LCD. A square
                         Theme fits every square LCD, scaled.
+  import [--fans] [--from-vendor DIR] [--from-jld DIR] [--library DIR]
+         [--settings FILE]
+                        Copy the Themes and media of the Vendor App and Jungle
+                        Leopard Display (JLD) into our library, which is
+                        `library` beside the settings file. The vendor folders
+                        are only read, and a second run copies only what is new.
+                        --fans also gives each fan LCD JLD knows a [[lcd]] table
+                        with its Theme, rotation and brightness, unless it has
+                        one. AIOScreenLite then drives those fans, so close JLD.
+                        --from-vendor and --from-jld name other vendor folders.
   play <theme> [--rotate DEGREES] [--seconds N] [--tap DIR] [--tap-keep N]
                [--diag] [--library DIR] [--fps N] [--ffmpeg PATH] [--cache DIR] [--cache-limit-mb N]
                [--settings FILE] [--no-signals] [--test-signals]
@@ -43,7 +54,7 @@ Commands:
                         --rotate turns the picture as for show.
                         --tap writes every frame sent to DIR (Frame Tap),
                         --diag serves the player's state to `aioscreen diag`,
-                        --library reads Themes from DIR, not the Vendor App's.
+                        --library reads Themes from DIR, not our library.
                         A video Theme plays from a Frame Cache built once with
                         ffmpeg (--ffmpeg, else PATH, else the Vendor App's copy)
                         at --fps (default: the settings' fps, 30), kept in --cache
@@ -109,6 +120,10 @@ enum Action {
     Info,
     Lcds,
     Themes,
+    /// Copy the vendor apps' Themes; with `fans`, give JLD's fans tables.
+    Import {
+        fans: bool,
+    },
     Play {
         theme: String,
         seconds: Option<u64>,
@@ -133,6 +148,8 @@ struct PlayOptions {
     no_signals: bool,
     test_signals: bool,
     preview_file: Option<PathBuf>,
+    from_vendor: Option<PathBuf>,
+    from_jld: Option<PathBuf>,
 }
 
 struct Args {
@@ -172,6 +189,9 @@ fn run(args: Args) -> Result<(), String> {
     if let Action::Theme(command) = args.action {
         let library = library(args.options.library.as_ref())?;
         return theme_cmd::run(command, &library);
+    }
+    if let Action::Import { fans } = args.action {
+        return import_vendor(fans, args.options);
     }
     if matches!(args.action, Action::Lcds) {
         return list_lcds(args.dry_run.is_some());
@@ -301,7 +321,9 @@ fn act<T: Transport + 'static>(
             seconds,
             rotation,
         } => play(lcd, &theme, seconds, rotation, options, reconnect)?,
-        Action::Diag | Action::Lcds | Action::Theme(_) => unreachable!("handled before connecting"),
+        Action::Diag | Action::Lcds | Action::Theme(_) | Action::Import { .. } => {
+            unreachable!("handled before connecting")
+        }
         Action::Show {
             image,
             rotation,
@@ -336,12 +358,40 @@ fn library(custom: Option<&PathBuf>) -> Result<Library, String> {
     if let Some(dir) = custom {
         return Ok(Library::new(dir.clone()));
     }
-    Library::default_location()
+    import::default_library()
         .filter(|lib| lib.root().is_dir())
-        .ok_or(
-            "the Vendor App's data folder (%APPDATA%\\LOVINGCOOL_MONITOR_INTERNAL) was not found",
-        )
-        .map_err(str::to_owned)
+        .ok_or("there is no Theme library yet: run `aioscreen import` first".to_owned())
+}
+
+fn import_vendor(fans: bool, options: PlayOptions) -> Result<(), String> {
+    let settings = options
+        .settings
+        .or_else(Settings::default_path)
+        .ok_or("%APPDATA% is not set; pass --settings FILE")?;
+    let library = match options.library {
+        Some(dir) => Library::new(dir),
+        None => import::library_beside(&settings),
+    };
+    let installed = VendorFolders::installed();
+    let folder = |named: Option<PathBuf>, default: Option<&PathBuf>, flag: &str| {
+        named
+            .or_else(|| default.cloned())
+            .ok_or_else(|| format!("%APPDATA% is not set; pass {flag} DIR"))
+    };
+    let folders = VendorFolders {
+        vendor_app: folder(
+            options.from_vendor,
+            installed.as_ref().map(|f| &f.vendor_app),
+            "--from-vendor",
+        )?,
+        jld: folder(
+            options.from_jld,
+            installed.as_ref().map(|f| &f.jld),
+            "--from-jld",
+        )?,
+    };
+    let fans = fans.then_some(settings.as_path());
+    import::run(&folders, &library, fans, &mut |line| println!("{line}")).map(drop)
 }
 
 fn play<T: Transport + 'static>(
@@ -552,6 +602,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     let mut dry_run = None;
     let mut options = PlayOptions::default();
     let mut pipe_flag = None;
+    let mut fans = false;
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().ok_or(format!("{flag} needs a value"));
@@ -586,6 +637,9 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             "--test-signals" => options.test_signals = true,
             "--preview-file" => options.preview_file = Some(value("--preview-file")?.into()),
             "--library" => options.library = Some(value("--library")?.into()),
+            "--fans" => fans = true,
+            "--from-vendor" => options.from_vendor = Some(value("--from-vendor")?.into()),
+            "--from-jld" => options.from_jld = Some(value("--from-jld")?.into()),
             "--diag" => pipe_flag = pipe_flag.or(Some(DEFAULT_PIPE.to_owned())),
             "--diag-pipe" => pipe_flag = Some(value("--diag-pipe")?),
             "--pipe" => pipe_flag = Some(value("--pipe")?),
@@ -617,12 +671,24 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     only_for("--ffmpeg", options.ffmpeg.is_some(), "play")?;
     only_for("--cache", options.cache.is_some(), "play")?;
     only_for("--cache-limit-mb", options.cache_limit_mb.is_some(), "play")?;
-    only_for("--settings", options.settings.is_some(), "play")?;
+    if options.settings.is_some() && !["play", "import"].contains(&command.as_str()) {
+        return Err("--settings only applies to play and import".into());
+    }
+    only_for("--fans", fans, "import")?;
+    only_for("--from-vendor", options.from_vendor.is_some(), "import")?;
+    only_for("--from-jld", options.from_jld.is_some(), "import")?;
     only_for("--no-signals", options.no_signals, "play")?;
     only_for("--test-signals", options.test_signals, "play")?;
     only_for("--preview-file", options.preview_file.is_some(), "play")?;
-    if options.library.is_some() && !["play", "themes", "theme"].contains(&command.as_str()) {
-        return Err("--library only applies to play, themes and theme".into());
+    if options.library.is_some()
+        && !["play", "themes", "theme", "import"].contains(&command.as_str())
+    {
+        return Err("--library only applies to play, themes, theme and import".into());
+    }
+    if command == "import" && (dry_run.is_some() || port.is_some()) {
+        return Err(
+            "import copies files and never talks to an LCD: drop --dry-run and --port".into(),
+        );
     }
     if options.tap_keep.is_some() && options.tap.is_none() {
         return Err("--tap-keep needs --tap".into());
@@ -657,6 +723,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
         "info" => Action::Info,
         "lcds" => Action::Lcds,
         "themes" => Action::Themes,
+        "import" => Action::Import { fans },
         "play" => Action::Play {
             theme: operand().ok_or("play needs a Theme name")?,
             seconds: seconds.map(u64::from),
