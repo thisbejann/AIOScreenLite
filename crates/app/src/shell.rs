@@ -31,6 +31,8 @@ use editor_window::Editor;
 
 /// The title of the hidden window `ui.ps1` posts to (with `--test-ui`).
 const TEST_HOOK_TITLE: &str = "AIOScreenLite test hook";
+/// How often an open settings window looks for new fans.
+const OFFER_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// Opens the tray menu, as a right-click on the icon does.
 const WM_SHOW_TRAY_MENU: u32 = wm::WM_APP + 1;
 /// Opens the settings window, as a left-click on the icon does (for
@@ -67,6 +69,9 @@ struct Window {
     /// The LCD the page of Themes, rotation and brightness is about.
     picked: Target,
     gallery: Gallery,
+    /// Looks for a fan plugged in while the window is open: with every fan of
+    /// the settings connected, no status changes then.
+    _new_fans: slint::Timer,
 }
 
 impl Window {
@@ -696,12 +701,17 @@ fn open_settings() {
         let programs = programs::with_windows();
         ui.set_programs(program_names(&programs));
         wire(&ui);
+        let new_fans = slint::Timer::default();
+        new_fans.start(slint::TimerMode::Repeated, OFFER_EVERY, || {
+            with_app(|app| app.offer_fans());
+        });
         let mut window = Window {
             ui,
             model: app.settings_model(),
             programs,
             picked: Target::Aio,
             gallery: Gallery::default(),
+            _new_fans: new_fans,
         };
         window.show(&app.engine.status());
         window.fill();
