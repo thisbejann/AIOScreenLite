@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use aioscreen_lcd::protocol::{encode_command, Command as Wire};
 use aioscreen_lcd::{Lcd, LcdError, Transport};
+use aioscreen_player::import::{self, VendorFolders};
 use aioscreen_player::{LiveSensors, PlaybackState, Reader, Readings};
 use aioscreen_theme::Library;
 use aioscreenlite::engine::{Command, Engine, FanPorts, FanStatus, Hardware, Options};
@@ -712,4 +713,67 @@ fn usage() -> (f64, f64, f64) {
             mb(memory.WorkingSetSize),
         )
     }
+}
+
+/// Issue #60: after the import, all four LCDs play with both vendor apps' data
+/// folders renamed away.
+#[test]
+fn four_lcds_play_what_was_imported_with_both_vendor_folders_gone() {
+    let dir = Scratch::new("aioscreenlite-every-imported");
+    let folders = VendorFolders {
+        vendor_app: dir.join("LOVINGCOOL_MONITOR_INTERNAL"),
+        jld: dir.join("Jungle_Leopard_Display"),
+    };
+    // The made-up library, split as the two apps would hold it: the square
+    // Themes are JLD's.
+    let all = library(&dir);
+    std::fs::rename(all.root(), &folders.vendor_app).unwrap();
+    std::fs::create_dir_all(folders.jld.join("themes")).unwrap();
+    std::fs::create_dir_all(folders.jld.join("media")).unwrap();
+    for id in ["SOLID", "QUARTERS"] {
+        for file in [
+            format!("themes/1_480_480_{id}.json"),
+            format!("media/{id}.png"),
+        ] {
+            std::fs::rename(folders.vendor_app.join(&file), folders.jld.join(&file)).unwrap();
+        }
+    }
+    let device = |uid: &str, theme: &str, rotate: i32| {
+        format!(
+            r#""{uid}":{{"uid":"{uid}","themeId":"{theme}","rotate":{rotate},"brightness":100,"deviceId":"USB\\VID_33C3&PID_7792\\1"}}"#
+        )
+    };
+    let devices = [
+        device(FAN_1, "SOLID", 0),
+        device(FAN_2, "QUARTERS", 0),
+        device(FAN_3, "QUARTERS", 90),
+    ];
+    let config = serde_json::json!({ "deviceConfig": format!("{{{}}}", devices.join(",")) });
+    std::fs::write(folders.jld.join("config.json"), config.to_string()).unwrap();
+
+    let settings_path = dir.join("settings.toml");
+    std::fs::write(&settings_path, KEEP_ALL).unwrap();
+    let ours = import::library_beside(&settings_path);
+    import::run(&folders, &ours, Some(&settings_path), &mut |_| {}).unwrap();
+    for folder in [&folders.vendor_app, &folders.jld] {
+        std::fs::rename(folder, folder.with_extension("gone")).unwrap();
+    }
+
+    let pc = Pc::with_four_lcds();
+    let options = Options {
+        library: ours,
+        settings_path,
+        cache_root: dir.join("cache"),
+        ffmpeg: None,
+        tap: None,
+        diag_pipe: None,
+        test_signals: true,
+        preview_file: None,
+    };
+    let engine = Engine::start_on(pc.hardware(), options, || {});
+    all_play(&pc, &[AIO, FAN_1, FAN_2, FAN_3]);
+    assert_eq!(engine.status().theme_id, "1796304118000_77aM");
+    let themes = [FAN_1, FAN_2, FAN_3].map(|uid| fan(&engine, uid).theme_id);
+    assert_eq!(themes, ["SOLID", "QUARTERS", "QUARTERS"]);
+    engine.quit();
 }

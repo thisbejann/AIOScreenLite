@@ -57,6 +57,6 @@ All by name, never by coordinates:
 ## Gotchas
 
 - Keys go to the foreground window: `ui.ps1 key` refuses unless the editor is in front. Arrow keys are sent as extended keys; without that Windows drops a held Shift.
-- The editor writes: never point it at the Vendor App's real folder for a check. `--library` takes the scratch copy.
+- The editor writes: never point it at the real library (`%APPDATA%\AIOScreenLite\library`) for a check. `--library` takes the scratch copy.
 - The first save of a Vendor Theme adds a card named `<label> (edited)`; the picker shows it within a second.
 - With the real LCD, the Vendor App must be closed (it holds COM4); `--dry-run` never touches it.

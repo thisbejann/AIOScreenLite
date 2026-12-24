@@ -1,6 +1,6 @@
 # AIOScreenLite
 
-AIOScreenLite drives the LCD on a LOVINGCOOL AIO cooler (the 6.67" 2400×1080 panel on the pump) in place of the vendor's LOVINGCOOL MONITOR app (the **Vendor App**). It plays the Themes you already made in the Vendor App, draws their Sensor Widgets (CPU and GPU temperature, load, the clock), and decides when the animation plays the way Wallpaper Engine does: pause, stop or turn the **LCD Off** while another app is focused, maximized, fullscreen or playing audio, while the display sleeps, or by per-program **App Rules**.
+AIOScreenLite drives the LCD on a LOVINGCOOL AIO cooler (the 6.67" 2400×1080 panel on the pump) in place of the vendor's LOVINGCOOL MONITOR app (the **Vendor App**). It plays the Themes you already made in the Vendor App, from a copy of its own, draws their Sensor Widgets (CPU and GPU temperature, load, the clock), and decides when the animation plays the way Wallpaper Engine does: pause, stop or turn the **LCD Off** while another app is focused, maximized, fullscreen or playing audio, while the display sleeps, or by per-program **App Rules**.
 
 It is a small native Rust program: a tray icon, a settings window that exists only while it is open, and a player thread. No browser engine.
 
@@ -19,7 +19,7 @@ The settings window adds 6.8 MB of private memory while it is open; closing it r
 
 ## Setup
 
-You need Windows 10 1903 or later, the Vendor App installed with at least one Theme saved in it (AIOScreenLite reads its Themes), and an AMD Ryzen CPU for CPU temperature and power.
+You need Windows 10 1903 or later, an AMD Ryzen CPU for CPU temperature and power, and Themes: those of the Vendor App and Jungle Leopard Display are imported (below). ffmpeg for video Themes still comes from `PATH` or the Vendor App's install folder.
 
 1. **Build** (once per update). Install Rust from <https://rustup.rs>, then in this folder:
 
@@ -40,6 +40,19 @@ You need Windows 10 1903 or later, the Vendor App installed with at least one Th
    ```
 
    The script copies `aioscreenlite.exe` to `%ProgramFiles%\AIOScreenLite` (a folder only administrators can write: the script checks, because the logon task runs whatever is there with full rights), installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature and power are read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the Vendor App's autostart; the player then offers once, at its first start, to turn it off.
+
+### Your Themes
+
+AIOScreenLite keeps its own library in `%APPDATA%\AIOScreenLite\library`. At its first start it copies the Themes and media of the Vendor App and of Jungle Leopard Display (JLD) there. It only reads their folders, and it gives no fan LCD any settings, so JLD keeps its fans.
+
+To copy what is new since, or to take over the fans with JLD's Theme, rotation and brightness for each:
+
+```powershell
+cargo run --release -p aioscreen -- import          # Themes and media that are new
+cargo run --release -p aioscreen -- import --fans   # and the fans: quit JLD first
+```
+
+It says how much disk the copy needs before it starts. A fan that already has settings keeps them. Once the Themes are copied, both vendor apps' data folders can go.
 
 ### Uninstall
 
@@ -64,7 +77,7 @@ The icon is solid while the LCD plays and faded while it is Paused, Stopped or o
 
 | Page | What it sets |
 | --- | --- |
-| **Theme** | The Theme the LCD plays, from a gallery of the Vendor App's previews. Only Themes that fit the LCD are listed; make new ones in the Vendor App. |
+| **Theme** | The Theme the LCD plays, from a gallery of the Themes' previews. Only Themes that fit the LCD are listed. |
 | **Triggers** | The **Trigger Action** for each **Trigger**: another app focused, maximized, fullscreen or playing audio, and the display asleep. Each can Keep running, Pause, Stop or turn the LCD Off; when several fire, the strongest wins (LCD Off, then Stop, then Pause). Also the **Debounce**: how long a change must hold before the LCD follows it. |
 | **App Rules** | A Trigger Action for one program, while it runs or while it has the focus. Pick a program that has a window open, or browse to any `.exe`. An App Rule takes precedence over every Trigger. |
 | **General** | LCD brightness, the frame rate of video Backgrounds (up to 60), and how much disk the Frame Caches may use. |
@@ -109,17 +122,12 @@ Everything the window sets lives in `%APPDATA%\AIOScreenLite\settings.toml`, whi
 It also plays on a Jungle Leopard fan LCD. Quit Jungle Leopard Display, find the fan's port with `aioscreen lcds`, then:
 
 ```powershell
-aioscreen play "<theme>" --port COM5 --library "$env:APPDATA\Jungle_Leopard_Display" --rotate 5
+aioscreen play "<theme>" --port COM5 --rotate 5
 ```
 
 `--rotate` turns the picture clockwise by whole degrees, and square Themes scale to the fan. When it ends, `play` prints the fps it reached and what limited it. Without `--port`, every command uses the AIO LCD.
 
-The tray app plays fan LCDs beside the AIO LCD. The settings window has no page for them yet, so add a table for each to `settings.toml` by hand:
-
-1. Quit Jungle Leopard Display and AIOScreenLite. Only one program can hold an LCD's port.
-2. Run `aioscreen lcds` and copy each fan's uid.
-3. Add an `[[lcd]]` table per fan, as `docs/settings.md` shows. Its Theme must be a square one in the folder AIOScreenLite reads Themes from.
-4. Start AIOScreenLite. It plays each fan it finds, on any port. A fan without a table is left alone.
+The tray app plays fan LCDs beside the AIO LCD. A fan plays once it has an `[[lcd]]` table in `settings.toml`; `aioscreen import --fans` writes one for each fan JLD knows. The settings window has no page for the fans yet, so to add one by hand, quit Jungle Leopard Display, copy the fan's uid from `aioscreen lcds` (with AIOScreenLite quit) and add a table as `docs/settings.md` shows, with a square Theme.
 
 ## Troubleshooting
 

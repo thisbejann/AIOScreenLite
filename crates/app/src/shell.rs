@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use aioscreen_lcd::{null, Lcd, SerialTransport};
+use aioscreen_player::import::{self, VendorFolders};
 use aioscreen_player::{default_cache_root, LiveSensors, PlaybackState, Settings};
 use aioscreen_theme::Library;
 use aioscreenlite::engine::{Command, Engine, Hardware, Options, SerialFans, Status, ThemeEntry};
@@ -120,9 +121,7 @@ pub fn run(args: Args) -> Result<(), String> {
         .ok_or("%APPDATA% is not set; pass --settings FILE")?;
     let library = match &args.library {
         Some(dir) => Library::new(dir.clone()),
-        None => Library::default_location()
-            .filter(|lib| lib.root().is_dir())
-            .ok_or("The Vendor App's Themes were not found (%APPDATA%\\LOVINGCOOL_MONITOR_INTERNAL). Install LOVINGCOOL MONITOR and save a Theme in it first.")?,
+        None => import::library_beside(&settings_path),
     };
     let cache_root = args
         .cache
@@ -139,6 +138,16 @@ pub fn run(args: Args) -> Result<(), String> {
         Some(guard)
     };
     set_menu_scheme(args.scheme);
+    if args.library.is_none() {
+        // A settings file of one's own is a developer's or a test's: copy
+        // nothing beside it unasked.
+        if args.settings.is_none() {
+            first_import(&library);
+        }
+        let themes = library.root().join("themes");
+        std::fs::create_dir_all(&themes)
+            .map_err(|e| format!("cannot make {}: {e}", themes.display()))?;
+    }
 
     let (editor_library, editor_cache, editor_ffmpeg) =
         (library.clone(), cache_root.clone(), args.ffmpeg.clone());
@@ -214,6 +223,30 @@ pub fn run(args: Args) -> Result<(), String> {
         app.engine.quit();
     }
     Ok(())
+}
+
+/// Copies the vendor apps' Themes into our library, until it has been done
+/// once. It never gives a fan LCD a table, so no fan is taken from JLD.
+fn first_import(library: &Library) {
+    let folders = VendorFolders::installed().filter(VendorFolders::found);
+    if let Some(folders) = folders.filter(|_| !library.import_finished()) {
+        match import::run(&folders, library, None, &mut |_| {}) {
+            Ok(left_out) if left_out.is_empty() => {}
+            Ok(left_out) => {
+                message(
+                    &format!(
+                        "Some vendor files could not be copied:\n\n{}",
+                        left_out.join("\n")
+                    ),
+                    false,
+                );
+            }
+            // What was copied before the failure plays; the next start goes on.
+            Err(why) => {
+                message(&why, false);
+            }
+        }
+    }
 }
 
 /// One player per user session: a second would fight the first for the LCD.
