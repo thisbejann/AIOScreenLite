@@ -186,6 +186,7 @@ dependencies = [
  "jpeg-encoder",
  "notify",
  "serde",
+ "serde_json",
  "toml 0.8.23",
 ]
 

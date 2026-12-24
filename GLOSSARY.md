@@ -39,7 +39,7 @@ An element of a **Theme** that shows live PC data, such as a temperature, a load
 _Avoid_: overlay, gauge (unless it is literally a gauge)
 
 **Item**:
-Any element of a **Theme**'s `children[]`: a **Sensor Widget**, a fixed text, or a kind the player does not draw yet (bar, arc, picture, group).
+Any element of a **Theme**'s `children[]`: a **Sensor Widget**, a fixed text, a **block** (a coloured box), or a kind the player does not draw yet (chart, picture, group).
 _Avoid_: element, layer, node (the **Theme Editor**'s "layer list" is its list of **Items**)
 
 **Item id**:

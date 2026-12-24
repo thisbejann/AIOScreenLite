@@ -289,19 +289,19 @@ fn an_item_the_player_cannot_draw_moves_scales_and_deletes() {
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({
-            "id": "1796861900099_arc1", "type": "arc", "tx": 0, "ty": 0, "scale": [1, 1],
+            "id": "1796861900099_pic1", "type": "picture", "tx": 0, "ty": 0, "scale": [1, 1],
             "children": { "x": 100, "y": 100, "width": 200, "height": 200 },
         }));
     std::fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
     let mut s = Session::open(&path).unwrap();
-    let arc = "1796861900099_arc1";
-    let boxes = vec![item_box(arc, 100.0, 100.0, 200.0, 200.0)];
+    let picture = "1796861900099_pic1";
+    let boxes = vec![item_box(picture, 100.0, 100.0, 200.0, 200.0)];
     s.press(&boxes, (200.0, 200.0), false, 0.0);
     s.drag_to(230.0, 200.0, 0.0);
     s.release();
-    assert_eq!(position(&s, arc), (130.0, 100.0));
+    assert_eq!(position(&s, picture), (130.0, 100.0));
     assert!(s.delete().unwrap());
-    assert!(!order(&s).iter().any(|i| i == arc));
+    assert!(!order(&s).iter().any(|i| i == picture));
 }
 
 #[test]

@@ -26,7 +26,7 @@ mod items;
 
 pub use items::{NewItem, Property, SourceGroup, Toward, SOURCES};
 
-use crate::parse::theme_from_value;
+use crate::parse::{is_ours, read_json, theme_from_value};
 use crate::{file_number, parse_theme, Library, Theme, ThemeError, Widget};
 
 /// The name of a blank Theme; "New Theme 2", ... once it is taken.
@@ -135,8 +135,7 @@ impl ThemeDocument {
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, EditError> {
         let path = path.into();
         let text = fs::read_to_string(&path).map_err(|err| EditError::Io(path.clone(), err))?;
-        let json: Value =
-            serde_json::from_str(&text).map_err(|err| ThemeError::Invalid(err.to_string()))?;
+        let json = read_json(&text)?;
         let theme = theme_from_value(&json)?;
         Ok(Self {
             disk_label: theme.label.clone(),
@@ -174,7 +173,7 @@ impl ThemeDocument {
     /// Whether this Theme is one of ours (it has the `aioscreenlite`
     /// marker), which saves in place. A Vendor original is not.
     pub fn is_ours(&self) -> bool {
-        self.json["aioscreenlite"].is_object()
+        is_ours(&self.json)
     }
 
     /// Renames the Theme, an edit like any other: the next

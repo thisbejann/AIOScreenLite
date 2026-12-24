@@ -606,6 +606,54 @@ fn an_added_reading_and_text_are_selected_saved_and_drawn() {
 }
 
 #[test]
+fn an_arc_and_a_block_are_drawn_and_are_no_placeholders() {
+    let (dir, _) = library("shapes");
+    let path = universe(&dir);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let style = serde_json::json!({
+        "dataSource": "cpuLayout_temperature", "x": 100, "y": 200, "width": 300, "height": 300,
+        "rotate": 0, "strokeWidth": 10, "gapDegree": 90, "trailColor": "0,255,0,1",
+        "borderBgColor": ["255,0,0,1"],
+    });
+    json["children"] = serde_json::json!([
+        {"id": "1_arc1", "type": "arc", "scale": [2, 1], "children": style},
+        {"id": "1_blk1", "type": "block", "children": {"x": 900, "y": 200, "width": 200,
+            "height": 60, "rotate": 90, "backgroundColor": ["255,0,0,1"]}},
+        {"id": "1_pic1", "type": "picture", "children": {"x": 0, "y": 0}},
+    ]);
+    std::fs::write(&path, json.to_string()).unwrap();
+    let mut session = Session::open(&path).unwrap();
+    let theme = session.theme();
+    let renderer = Renderer::new(theme, theme.width, &mut FontBook::new(vec![]));
+    let samples = renderer.samples(&SystemClock::new().local_time(), &mut SharedReadings::new());
+    let boxes = item_boxes(theme, &renderer.bounds(&samples));
+    let shown = |id: &str| {
+        let b = boxes.iter().find(|b| b.id == id).unwrap();
+        let at = [b.bounds.left, b.bounds.top, b.bounds.width, b.bounds.height];
+        (b.label.as_str(), b.placeholder, at.map(f64::round))
+    };
+    // The boxes are where the shapes are seen, scaled and turned.
+    assert_eq!(
+        shown("1_arc1"),
+        (
+            "Arc cpuLayout_temperature (arc1)",
+            false,
+            [-50.0, 200.0, 600.0, 300.0]
+        )
+    );
+    assert_eq!(
+        shown("1_blk1"),
+        ("Block (blk1)", false, [970.0, 130.0, 60.0, 200.0])
+    );
+    assert!(shown("1_pic1").1, "a picture still is one");
+
+    select(&mut session, "arc1");
+    let arc = session.inspector().unwrap();
+    assert_eq!((arc.content, arc.style), (Content::None, None));
+}
+
+#[test]
 fn a_picked_font_changes_the_frame() {
     let (dir, library) = library("font-frame");
     let mut session = Session::open(universe(&dir)).unwrap();

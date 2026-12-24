@@ -177,7 +177,11 @@ pub enum WidgetKind {
     Text,
     /// A bar filled by the share of a reading (a `progress` widget).
     Progress(Bar),
-    /// Arcs, pictures, groups, line charts, rotated bars: parsed, not drawn yet.
+    /// A ring, whole or open at the bottom, filled by the share of a reading.
+    Arc(Arc),
+    /// A plain box.
+    Block(Block),
+    /// Pictures, groups, line charts, rotated bars: parsed, not drawn yet.
     Other,
 }
 
@@ -207,7 +211,7 @@ pub enum BarFill {
     Steps([Rgba; STEPS]),
 }
 
-/// Cells in a `cut` bar.
+/// Cells in a `cut` bar or arc.
 pub const STEPS: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,14 +223,83 @@ pub struct Border {
 impl Bar {
     /// The share of the bar a reading fills, 0 to 1.
     pub fn fill_of(&self, value: f64) -> f64 {
-        let (min, max) = self.range;
-        let share = (value - min) / (max - min);
-        if share.is_finite() {
-            share.clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
+        share_of(self.range, value)
     }
+}
+
+fn share_of((min, max): (f64, f64), value: f64) -> f64 {
+    let share = (value - min) / (max - min);
+    if share.is_finite() {
+        share.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// An `arc` widget's ring. It touches the sides of a `width` × `height` box
+/// whose top-left corner, before it is turned, is the widget's `x`, `y`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arc {
+    pub width: f64,
+    pub height: f64,
+    pub thickness: f64,
+    /// Degrees left open, centred on the bottom. The arc runs clockwise from
+    /// one side of the gap to the other; with none it starts at the top.
+    pub gap: f64,
+    /// Degrees the whole Item is turned clockwise about its centre.
+    pub rotate: f64,
+    /// The readings an empty and a full arc stand for.
+    pub range: (f64, f64),
+    /// The unfilled part: under the fill, or the unlit steps.
+    pub track: Rgba,
+    pub fill: ArcFill,
+}
+
+/// How an arc's filled part is painted (`borderBgType` and `strokeLinecap`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ArcFill {
+    /// One colour. `round` rounds the ends of the fill and the track.
+    Single { color: Rgba, round: bool },
+    /// Flat ends, the colours at the arc's start and end. The fill reveals
+    /// the part of the gradient it covers.
+    Along(Rgba, Rgba),
+    /// Round ends, the colours at the ring's left and right.
+    Across(Rgba, Rgba),
+    /// [`STEPS`] steps with gaps between them, lit in one colour.
+    Steps(Rgba),
+}
+
+impl Arc {
+    /// The share of the arc a reading fills, 0 to 1.
+    pub fn fill_of(&self, value: f64) -> f64 {
+        share_of(self.range, value)
+    }
+}
+
+/// A `block` widget's box. Its top-left corner, before it is turned, is the
+/// widget's `x`, `y`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+    /// Degrees it is turned clockwise about its centre.
+    pub rotate: f64,
+    pub fill: BlockFill,
+    /// Drawn inside the box, over the fill.
+    pub border: Option<Border>,
+}
+
+/// How a block is filled (`linearGradient`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BlockFill {
+    Solid(Rgba),
+    /// Left to right.
+    Right(Rgba, Rgba),
+    /// Top to bottom.
+    Down(Rgba, Rgba),
+    /// From the centre out to the corners.
+    Circle(Rgba, Rgba),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -262,7 +335,7 @@ pub struct TextShadow {
     pub color: Rgba,
 }
 
-/// An Item of the Theme: a Sensor Widget, fixed label or bar with the styling
+/// An Item of the Theme: a Sensor Widget, fixed label or block with the styling
 /// the Theme gives it, or an Item this player does not draw
 /// ([`WidgetKind::Other`]), kept so it can be listed and moved.
 #[derive(Clone, Debug, PartialEq)]
@@ -312,6 +385,7 @@ pub struct Theme {
     pub width: u32,
     pub height: u32,
     pub background: Background,
+    /// In drawing order: the last one is on top.
     pub widgets: Vec<Widget>,
     /// The picture the Vendor App saved of the Theme (`preView`), relative
     /// to the library like media paths.

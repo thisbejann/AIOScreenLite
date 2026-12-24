@@ -25,6 +25,7 @@ mod rotation;
 mod scene;
 mod sensors;
 mod settings;
+mod shapes;
 mod signals;
 mod state;
 pub mod sysdirs;
