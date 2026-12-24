@@ -10,11 +10,15 @@ pub fn parse_theme(json: &str) -> Result<Theme, ThemeError> {
     theme_from_value(&read_json(json)?)
 }
 
-/// The JSON of a Theme file, its Items listed from back to front.
+/// The JSON of a Theme file. A Vendor original is put in our terms: its Items
+/// listed from back to front, its fixed texts aligned as they are shown.
 pub(crate) fn read_json(text: &str) -> Result<Value, ThemeError> {
     let mut root: Value =
         serde_json::from_str(text).map_err(|err| ThemeError::Invalid(err.to_string()))?;
-    list_back_to_front(&mut root);
+    if !is_ours(&root) {
+        list_back_to_front(&mut root);
+        start_texts_at_x(&mut root);
+    }
     Ok(root)
 }
 
@@ -29,9 +33,6 @@ pub(crate) fn is_ours(root: &Value) -> bool {
 /// Vendor original with neither `arc` nor `block` keeps the order it has
 /// always been drawn in.
 fn list_back_to_front(root: &mut Value) {
-    if is_ours(root) {
-        return;
-    }
     let Some(items) = root.get_mut("children").and_then(Value::as_array_mut) else {
         return;
     };
@@ -50,6 +51,21 @@ fn list_back_to_front(root: &mut Value) {
         }
     }
     *items = order.iter().rev().map(|&i| items[i].take()).collect();
+}
+
+/// The Vendor App shifts an Item by a share of its parent's width: -50% for
+/// `center`, -100% for `right`. Only a reading gives that parent a width (by a
+/// hidden copy of itself), so a fixed text starts at `x` whatever its `align`.
+fn start_texts_at_x(root: &mut Value) {
+    let items = root.get_mut("children").and_then(Value::as_array_mut);
+    for item in items.into_iter().flatten() {
+        if item["type"] != "text" {
+            continue;
+        }
+        if let Some(align) = item.pointer_mut("/children/align") {
+            *align = "left".into();
+        }
+    }
 }
 
 /// Adds the Items of the group `parent` to `order`, front to back, each group

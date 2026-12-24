@@ -5,7 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use aioscreen_theme::{EditError, Library, NewItem, ThemeDocument, Toward, Widget, WidgetKind};
+use aioscreen_theme::{
+    Align, EditError, Library, NewItem, Property, ThemeDocument, Toward, Widget, WidgetKind,
+};
 use serde_json::Value;
 
 const WATCHING_UNIVERSE: &str = "46_2400_1080_WatchingUniverse_clock.json";
@@ -122,6 +124,13 @@ fn opening_and_writing_back_loses_nothing() {
             for json in [&mut original, &mut written] {
                 let items = json["children"].as_array_mut().unwrap();
                 items.sort_by_key(|item| item["id"].to_string());
+            }
+        }
+        // A fixed text says how it is shown: the Vendor App ignores its `align`.
+        let items = original.get_mut("children").and_then(Value::as_array_mut);
+        for item in items.into_iter().flatten() {
+            if item["type"] == "text" && item["children"]["align"].is_string() {
+                item["children"]["align"] = "left".into();
             }
         }
         assert_eq!(written, original, "{}", path.display());
@@ -657,4 +666,35 @@ fn a_theme_with_blocks_opens_and_saves_in_drawing_order() {
     let copy = doc.save().unwrap().path;
     assert_ne!(copy, path);
     assert_eq!(ids(&ThemeDocument::open(&copy).unwrap()), edited);
+}
+
+/// The Vendor App never moves a fixed text by its `align` (issue #65): the
+/// text starts at `x`, whatever `align` says. A reading does move.
+#[test]
+fn a_vendor_text_starts_at_x_and_ours_follows_its_align() {
+    let sandbox = Sandbox::with(&[]);
+    let path = sandbox.file("71_480_480_Labels.json");
+    let item = |id: &str, kind: &str, align: &str| {
+        serde_json::json!({ "id": id, "type": kind, "children": {
+            "x": 100, "y": 50, "text": id, "dataSource": "cpuLayout_temperature", "align": align,
+        }})
+    };
+    let json = serde_json::json!({
+        "id": "LABELS", "label": "Labels", "deviceWidth": 480, "deviceHeight": 480,
+        "children": [item("1_mid", "text", "center"), item("1_end", "text", "right"),
+            item("1_num", "data", "center")],
+    });
+    fs::write(&path, json.to_string()).unwrap();
+    let aligns = |doc: &ThemeDocument| -> Vec<Align> {
+        doc.theme().widgets.iter().map(|w| w.align).collect()
+    };
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    assert_eq!(aligns(&doc), [Align::Left, Align::Left, Align::Center]);
+
+    // The Edited Copy keeps what was shown, and the text aligned since.
+    doc.set("1_end", &[Property::Align(Align::Right)]).unwrap();
+    let edited = [Align::Left, Align::Right, Align::Center];
+    assert_eq!(aligns(&doc), edited);
+    let copy = doc.save().unwrap().path;
+    assert_eq!(aligns(&ThemeDocument::open(&copy).unwrap()), edited);
 }

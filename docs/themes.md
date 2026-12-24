@@ -26,7 +26,15 @@ The Theme Editor's **Background…** copies the chosen file into `media\image` o
 | `block` | A coloured box (below) |
 | `lineChart`, `media`, `image`, `group`, … | Parsed, not drawn yet |
 
-Position is `children.x`/`y` plus the element's `tx`/`ty`. `scale` scales the whole element about its centre, so it scales the font. `align` anchors the text at `x` (left edge, centre or right edge). `fontFamily` is a CSS list; the first family installed in the Windows font folders (system and per-user) wins, found by its family name ignoring case, spaces and punctuation, whatever its file is called; else a plain system font stands in. Bold (`fontStyle` holding `bold`) takes the family's face nearest weight 700, or sets a variable font's weight axis to 700; a family with no bold face draws in its regular one. `textShadow` is drawn at its offset without the blur.
+Position is `children.x`/`y` plus the element's `tx`/`ty`. `scale` scales the whole element about its centre, so it scales the font. `align` anchors the text at `x` (left edge, centre or right edge). That holds for readings; a fixed text of a Vendor Theme starts at `x` whatever its `align` (below). `fontFamily` is a CSS list; the first family installed in the Windows font folders (system and per-user) wins, found by its family name ignoring case, spaces and punctuation, whatever its file is called; else a plain system font stands in. Bold (`fontStyle` holding `bold`) takes the family's face nearest weight 700, or sets a variable font's weight axis to 700; a family with no bold face draws in its regular one. `textShadow` is drawn at its offset without the blur.
+
+### Fixed texts
+
+Written from the Vendor App's Item component (`6857.async.js`; Jungle Leopard Display's `1138.async.js` is the same):
+
+- An Item is moved by `left: -50%` for `center` and `-100%` for `right`, a share of its parent's width. Only `data` Items give that parent a width, by a hidden copy of themselves. A `text` Item's parent is 0 px wide, so the text starts at `x` and `align` does nothing. A Vendor Theme's texts are read as aligned `left`, and its Edited Copy says so. In a Theme this app has written, `align` works on texts too.
+- Its `font` shorthand resets the line height to `normal`, which includes the font's line gap, half of it above the letters. Fixed texts are drawn that much lower. Readings are not.
+- A family that is not installed is not in the Theme's files either: the label is then drawn in the stand-in font, with that font's width. "DejaVu Math TeX Gyre", which several square Themes name, is one that Windows does not have.
 
 ### Progress bars
 

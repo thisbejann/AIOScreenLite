@@ -304,8 +304,15 @@ impl Renderer {
 
     /// Where a text widget's line box lands on the frame, and its size.
     fn place_text(&self, w: &Widget, font: &FontArc, text: &str) -> TextPlace {
-        let (x, y) = (w.x * self.ratio, w.y * self.ratio);
+        let (x, mut y) = (w.x * self.ratio, w.y * self.ratio);
         let base = (w.font_size * self.ratio) as f32;
+        // The Vendor App's lines include the font's line gap, half of it above
+        // the letters. Readings have it too, but are drawn without it: they are
+        // mostly scaled up a lot, and there its rounding of the font's measures
+        // to whole pixels takes about as much back.
+        if w.kind == WidgetKind::Text {
+            y += f64::from(font.as_scaled(PxScale::from(base)).line_gap()) / 2.0;
+        }
         // The Vendor App scales the whole element about its centre, so a
         // scaled widget grows around the middle of its unscaled box.
         let (width, height) = text_box(font, base, text);
