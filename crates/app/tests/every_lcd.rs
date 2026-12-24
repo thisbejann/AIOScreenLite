@@ -50,6 +50,8 @@ struct Panel {
     wedged: bool,
     opens: usize,
     frames: usize,
+    /// The frames that were not the one before sent again.
+    pictures: usize,
     last_frame: Vec<u8>,
     off: bool,
 }
@@ -173,6 +175,7 @@ impl Transport for Wired {
             }
             if bytes.len() > 500 {
                 p.frames += 1;
+                p.pictures += usize::from(p.last_frame != bytes);
                 p.last_frame = bytes.to_vec();
                 p.off = false;
             } else if bytes == encode_command(Wire::LcdOff, &[0, 0]) {
@@ -653,18 +656,23 @@ fn cost() {
         playing.iter().all(|uid| pc.frames(uid) > 60)
     });
     assert_eq!(engine.status().theme_label, "Yamamoto", "not a fallback");
-    let frames = || playing.iter().map(|uid| pc.frames(uid)).collect::<Vec<_>>();
+    let frames = || {
+        let counts = |uid: &&str| pc.on(uid, |p| (p.pictures, p.frames));
+        playing.iter().map(counts).collect::<Vec<_>>()
+    };
     let (before, cpu, began) = (frames(), usage().0, Instant::now());
     std::thread::sleep(Duration::from_secs(seconds));
     let took = began.elapsed().as_secs_f64();
     let (cpu, private, working) = (usage().0 - cpu, usage().1, usage().2);
     let cores = std::thread::available_parallelism().unwrap().get() as f64;
-    let fps = frames().into_iter().zip(before);
-    let fps: Vec<_> = fps
-        .map(|(now, then)| format!("{:.1}", (now - then) as f64 / took))
+    let rate = |now: usize, then: usize| (now - then) as f64 / took;
+    let fps: Vec<_> = frames()
+        .into_iter()
+        .zip(before)
+        .map(|(now, then)| format!("{:.1}/{:.1}", rate(now.0, then.0), rate(now.1, then.1)))
         .collect();
     println!(
-        "fans={fans} cpu={:.2}% private={private:.1}MB working_set={working:.1}MB fps={}",
+        "fans={fans} cpu={:.2}% private={private:.1}MB working_set={working:.1}MB pictures/writes per second={}",
         cpu / took / cores * 100.0,
         fps.join(",")
     );
