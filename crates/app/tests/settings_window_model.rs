@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use aioscreen_lcd::fake::{Event, FakeTransport};
 use aioscreen_lcd::protocol::{encode_command, Command};
-use aioscreen_lcd::Lcd;
+use aioscreen_lcd::{Lcd, LcdKind};
 use aioscreen_player::fake::{FakeClock, FakeSignals};
 use aioscreen_player::{
     load_scene, Clock, FontBook, LocalTime, NoSensors, PlaybackState, Player, Renderer, RuleWhen,
@@ -288,4 +288,27 @@ fn the_default_brightness_is_sent_when_the_player_starts() {
         .into_iter()
         .any(|e| matches!(e, Event::Write(bytes) if bytes == wanted));
     assert!(sent, "the LCD was given the default level");
+}
+
+/// The window edits the AIO LCD: where a `[[lcd]]` table of its own says a
+/// value, the edit goes there, and no other LCD's table changes.
+#[test]
+fn an_edit_goes_to_the_table_the_aio_lcds_value_comes_from() {
+    let (_dir, path) = scratch("own-table");
+    let fan = "[[lcd]]\nuid = \"FAN\"\ntheme = \"F\"\nbrightness = 30\n";
+    let text = format!("theme = \"TOP\"\n[[lcd]]\nuid = \"TEST\"\nbrightness = 70\n{fan}");
+    std::fs::write(&path, text).unwrap();
+    let mut model = SettingsModel::load(&path).for_aio(Some("TEST".into()));
+    assert_eq!(
+        (model.aio().theme, model.aio().brightness),
+        (Some("TOP".into()), 70)
+    );
+
+    model.set_theme("NEW").unwrap();
+    model.set_brightness(55).unwrap();
+    let saved = Settings::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let aio = saved.for_lcd(LcdKind::Aio, "TEST").unwrap();
+    assert_eq!((aio.theme.as_deref(), aio.brightness), (Some("NEW"), 55));
+    let fan = saved.for_lcd(LcdKind::Fan, "FAN").unwrap();
+    assert_eq!((fan.theme.as_deref(), fan.brightness), (Some("F"), 30));
 }

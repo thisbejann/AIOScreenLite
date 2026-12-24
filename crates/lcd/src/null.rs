@@ -1,9 +1,9 @@
 //! A made-up LCD for `--dry-run`: it answers the handshake like the user's
 //! 6.67" panel, or like a fan LCD, and throws away everything written to it.
 
-use std::cell::Cell;
 use std::io;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::protocol::{encode_command, Command};
@@ -14,12 +14,12 @@ const FAN_INFO: &str = r#"{"data":{"uid":"DRYRUN-FAN","width":360,"height":360,"
 
 pub struct NullTransport {
     reply: Option<Vec<u8>>,
-    sent: Rc<Cell<usize>>,
+    sent: Arc<AtomicUsize>,
 }
 
 impl Transport for NullTransport {
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.sent.set(self.sent.get() + bytes.len());
+        self.sent.fetch_add(bytes.len(), Ordering::Relaxed);
         Ok(())
     }
 
@@ -36,20 +36,20 @@ impl Transport for NullTransport {
 }
 
 /// An AIO LCD that goes nowhere, and the count of bytes written to it.
-pub fn connect() -> Result<(Lcd<NullTransport>, Rc<Cell<usize>>), LcdError> {
+pub fn connect() -> Result<(Lcd<NullTransport>, Arc<AtomicUsize>), LcdError> {
     connect_kind(LcdKind::Aio)
 }
 
 /// [`connect`], for either kind of LCD.
-pub fn connect_kind(kind: LcdKind) -> Result<(Lcd<NullTransport>, Rc<Cell<usize>>), LcdError> {
+pub fn connect_kind(kind: LcdKind) -> Result<(Lcd<NullTransport>, Arc<AtomicUsize>), LcdError> {
     let info = match kind {
         LcdKind::Aio => AIO_INFO,
         LcdKind::Fan => FAN_INFO,
     };
-    let sent = Rc::new(Cell::new(0));
+    let sent = Arc::new(AtomicUsize::new(0));
     let transport = NullTransport {
         reply: Some(encode_command(Command::GetDeviceInfo, info.as_bytes())),
-        sent: Rc::clone(&sent),
+        sent: Arc::clone(&sent),
     };
     Ok((Lcd::connect(transport)?, sent))
 }

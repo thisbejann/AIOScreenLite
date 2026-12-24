@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use aioscreen_lcd::{null, Lcd, SerialTransport};
-use aioscreen_player::{default_cache_root, PlaybackState, Settings};
+use aioscreen_player::{default_cache_root, LiveSensors, PlaybackState, Settings};
 use aioscreen_theme::Library;
-use aioscreenlite::engine::{Command, Engine, Options, Status, ThemeEntry};
+use aioscreenlite::engine::{Command, Engine, Hardware, Options, SerialFans, Status, ThemeEntry};
 use aioscreenlite::model::{action_at, action_index, when_at, when_index, SettingsModel, TRIGGERS};
 use aioscreenlite::programs::{self, Program};
 use aioscreenlite::ui::{RuleRow, SettingsWindow, ThemeCard, TriggerRow};
@@ -159,11 +159,14 @@ pub fn run(args: Args) -> Result<(), String> {
         Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, changed)
     } else {
         let port = args.port.clone();
-        Engine::start(
-            move || Lcd::connect(SerialTransport::open(port.as_deref())?),
-            options,
-            changed,
-        )
+        let hardware = Hardware {
+            fans: Some(std::sync::Arc::new(SerialFans {
+                taken: port.clone(),
+            })),
+            aio: Box::new(move || Lcd::connect(SerialTransport::open(port.as_deref())?)),
+            sensors: Box::new(LiveSensors::start),
+        };
+        Engine::start_on(hardware, options, changed)
     };
 
     let (tray, menu) = build_tray()?;
@@ -476,6 +479,14 @@ impl App {
                 window.ui.set_themes(theme_cards(&status.themes));
             }
         }
+        // The LCD was found while the window was open: show its own settings.
+        if status.device != self.shown.device {
+            let model = self.settings_model();
+            if let Some(window) = &mut self.window {
+                window.model = model;
+                fill(&window.ui, &window.model);
+            }
+        }
         self.shown = status;
         if let Some(editor) = &self.editor {
             editor.sync(&self.shown);
@@ -506,9 +517,15 @@ impl App {
     fn edit(&mut self, f: impl FnOnce(&mut SettingsModel) -> Result<(), String>) {
         let result = match &mut self.window {
             Some(window) => f(&mut window.model),
-            None => f(&mut SettingsModel::load(&self.settings_path)),
+            None => f(&mut self.settings_model()),
         };
         self.saved(result);
+    }
+
+    /// The settings as they are in the file, of the AIO LCD if it was found.
+    fn settings_model(&self) -> SettingsModel {
+        let uid = self.engine.status().device.map(|device| device.uid);
+        SettingsModel::load(&self.settings_path).for_aio(uid)
     }
 
     /// Makes `id` the Theme the LCD plays: the tray's Theme menu and the
@@ -632,7 +649,7 @@ fn fill(ui: &SettingsWindow, model: &SettingsModel) {
         ui.set_triggers(m)
     });
     sync(ui.get_rules(), rule_rows(model), |m| ui.set_rules(m));
-    ui.set_brightness(i32::from(s.brightness));
+    ui.set_brightness(i32::from(model.aio().brightness));
     ui.set_hide_camera_hole(s.hide_camera_hole);
     ui.set_fps(s.fps as i32);
     ui.set_debounce_ms(s.debounce_ms.min(10_000) as i32);
@@ -667,7 +684,7 @@ fn open_settings() {
         }
         let ui = SettingsWindow::new().map_err(|e| e.to_string())?;
         ui.set_scheme(app.scheme);
-        let model = SettingsModel::load(&app.settings_path);
+        let model = app.settings_model();
         fill(&ui, &model);
         let status = app.engine.status();
         ui.set_themes(theme_cards(&status.themes));
