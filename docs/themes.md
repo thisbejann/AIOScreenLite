@@ -77,6 +77,4 @@ Selecting a video Theme runs ffmpeg once over its video: the picture is scaled t
 
 - Cache folder: `%LOCALAPPDATA%\AIOScreenLite\cache\<theme>-<media hash>-<frame size>-<box>-<fps>-<budget>-v<format>\` holding `frames.bin` and `index.bin`. It is built in a `.tmp` folder and renamed whole.
 - The least recently used caches are deleted past 2 GB (`--cache-limit-mb`); the one in use is kept. Use time is the modified time of `index.bin`.
-- ffmpeg is looked for at `--ffmpeg`, then on `PATH`, then in the Vendor App (`...\LOVINGCOOL MONITOR
-esourcespp.asar.unpacked
-ode_modules\@ffmpeg-installer\win32-x64fmpeg.exe`). With none, `play` stops with a message saying so. Only a first-time build needs ffmpeg.
+- ffmpeg is looked for at `--ffmpeg`, then on `PATH` (never when elevated), then beside the player's exe, where `install.ps1` puts it, then in the Vendor App (`...\LOVINGCOOL MONITOR\resources\app.asar.unpacked\node_modules\@ffmpeg-installer\win32-x64\ffmpeg.exe`). With none, `play` stops with a message saying so. Only a first-time build needs ffmpeg.

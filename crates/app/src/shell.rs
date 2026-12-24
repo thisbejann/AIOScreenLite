@@ -298,7 +298,8 @@ fn single_instance() -> Result<isize, String> {
 }
 
 /// Refuses to start beside the Vendor App unless the user lets us close it,
-/// then offers once to turn its autostart off.
+/// then offers once to turn its autostart off, and that of Jungle Leopard
+/// Display (JLD) once we drive a fan.
 fn check_vendor(settings_path: &Path) -> Result<(), String> {
     let running = vendor::vendor_processes(&vendor::processes());
     if !running.is_empty() {
@@ -312,24 +313,47 @@ fn check_vendor(settings_path: &Path) -> Result<(), String> {
         }
         vendor::close(&running)?;
     }
-    let dir = settings_path.parent().unwrap_or(Path::new("."));
-    let marker = vendor::asked_marker(dir);
-    if vendor::offer_autostart_off(vendor::autostart(), marker.exists()) {
-        let off = message(
-            "LOVINGCOOL MONITOR starts when you sign in, and would take the LCD back.\n\n\
-             Turn its autostart off? You will not be asked again; the install script's \
-             -RestoreVendorAutostart switch turns it back on.",
-            true,
+    offer_autostart_off(
+        settings_path,
+        vendor::VENDOR_TASK,
+        "LOVINGCOOL MONITOR",
+        "the LCD",
+    );
+    let settings = std::fs::read_to_string(settings_path).unwrap_or_default();
+    if Settings::parse(&settings).is_ok_and(|s| !s.lcds.is_empty()) {
+        offer_autostart_off(
+            settings_path,
+            vendor::JLD_TASK,
+            "Jungle Leopard Display",
+            "the fan LCDs",
         );
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(&marker, if off { "disabled\n" } else { "kept\n" });
-        if off {
-            if let Err(why) = vendor::disable_autostart() {
-                message(&why, false);
-            }
-        }
     }
     Ok(())
+}
+
+/// Asks once whether to turn off the logon task of the vendor app `name`,
+/// which would take `lcds` back.
+fn offer_autostart_off(settings_path: &Path, task: &str, name: &str, lcds: &str) {
+    let dir = settings_path.parent().unwrap_or(Path::new("."));
+    let marker = vendor::asked_marker(dir, task);
+    if !vendor::offer_autostart_off(vendor::autostart(task), marker.exists()) {
+        return;
+    }
+    let off = message(
+        &format!(
+            "{name} starts when you sign in, and would take {lcds} back.\n\n\
+             Turn its autostart off? You will not be asked again; the install script's \
+             -RestoreVendorAutostart switch turns it back on."
+        ),
+        true,
+    );
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&marker, if off { "disabled\n" } else { "kept\n" });
+    if off {
+        if let Err(why) = vendor::disable_autostart(task) {
+            message(&why, false);
+        }
+    }
 }
 
 /// Lets Windows draw this app's popup menus dark when the system (or

@@ -69,8 +69,8 @@ fn square_lcd(side: u32) -> Lcd<FakeTransport> {
 
 fn ffmpeg() -> PathBuf {
     // PATH on purpose: CI runs elevated, where the player itself skips PATH.
-    let (_, vendor) = ffmpeg_places(false);
-    find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor)).expect("these tests need ffmpeg")
+    let (_, installed) = ffmpeg_places(false);
+    find_ffmpeg_in(None, std::env::var_os("PATH"), &installed).expect("these tests need ffmpeg")
 }
 
 /// One second of 480×480 video at 10 fps: red and green over blue and white

@@ -738,9 +738,9 @@ fn the_theme_editor_edits_the_background_and_picks_a_still_frame() {
     let library = app.dir.join("library");
     let clip = library.join("media/video/redblue.mp4");
     std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
-    let (_, vendor) = aioscreen_player::frame_cache::ffmpeg_places(false);
+    let (_, installed) = aioscreen_player::frame_cache::ffmpeg_places(false);
     let ffmpeg =
-        aioscreen_player::frame_cache::find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor))
+        aioscreen_player::frame_cache::find_ffmpeg_in(None, std::env::var_os("PATH"), &installed)
             .expect("this test needs ffmpeg on PATH or the Vendor App installed");
     let made = Command::new(ffmpeg)
         .args(["-v", "error", "-y"])

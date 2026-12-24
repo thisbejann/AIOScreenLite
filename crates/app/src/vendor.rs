@@ -16,6 +16,9 @@ pub const VENDOR_DIR: &str = r"C:\Program Files\LOVINGCOOL MONITOR";
 /// The scheduled task that starts the Vendor App at logon.
 pub const VENDOR_TASK: &str = "LOVINGCOOL_MONITOR_INTERNAL";
 
+/// The scheduled task that starts Jungle Leopard Display (JLD) at logon.
+pub const JLD_TASK: &str = "Jungle_Leopard_Display";
+
 /// One running process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -52,16 +55,16 @@ fn starts_with_ci(path: &Path, dir: &Path) -> bool {
         && matches!(path[dir.len()], b'\\' | b'/')
 }
 
-/// The Vendor App's logon task, as `schtasks` reports it.
+/// A vendor app's logon task, as `schtasks` reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Autostart {
     Enabled,
     Disabled,
-    /// No such task: the Vendor App is not set to start, or not installed.
+    /// No such task: the app is not set to start, or not installed.
     Missing,
 }
 
-/// Whether to offer to turn the Vendor App's autostart off: only while it
+/// Whether to offer to turn a vendor app's autostart off: only while it
 /// is on, and only once (`asked` is whether the user has already answered).
 pub fn offer_autostart_off(autostart: Autostart, asked: bool) -> bool {
     autostart == Autostart::Enabled && !asked
@@ -86,9 +89,13 @@ pub fn parse_task_status(csv: &str) -> Autostart {
     }
 }
 
-/// The marker that records the autostart question was answered.
-pub fn asked_marker(settings_dir: &Path) -> PathBuf {
-    settings_dir.join("vendor-autostart-asked")
+/// The marker that records the question about `task` was answered.
+pub fn asked_marker(settings_dir: &Path, task: &str) -> PathBuf {
+    settings_dir.join(if task == JLD_TASK {
+        "jld-autostart-asked"
+    } else {
+        "vendor-autostart-asked"
+    })
 }
 
 #[cfg(windows)]
@@ -110,7 +117,7 @@ mod real {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
-    use super::{parse_task_status, Autostart, Process, VENDOR_TASK};
+    use super::{parse_task_status, Autostart, Process};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -184,9 +191,9 @@ mod real {
         Ok(())
     }
 
-    pub fn autostart() -> Autostart {
+    pub fn autostart(task: &str) -> Autostart {
         let out = Command::new(aioscreen_player::sysdirs::system32().join("schtasks.exe"))
-            .args(["/Query", "/TN", VENDOR_TASK, "/FO", "CSV", "/NH"])
+            .args(["/Query", "/TN", task, "/FO", "CSV", "/NH"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         match out {
@@ -197,9 +204,9 @@ mod real {
         }
     }
 
-    pub fn disable_autostart() -> Result<(), String> {
+    pub fn disable_autostart(task: &str) -> Result<(), String> {
         let out = Command::new(aioscreen_player::sysdirs::system32().join("schtasks.exe"))
-            .args(["/Change", "/TN", VENDOR_TASK, "/DISABLE"])
+            .args(["/Change", "/TN", task, "/DISABLE"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| e.to_string())?;
@@ -207,7 +214,7 @@ mod real {
             Ok(())
         } else {
             Err(format!(
-                "schtasks could not disable {VENDOR_TASK} (it needs administrator rights): {}",
+                "schtasks could not disable {task} (it needs administrator rights): {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ))
         }
