@@ -255,3 +255,44 @@ fn a_family_found_only_by_name_is_drawn_in_its_own_face_and_weight() {
         &renderer.draw(&RgbImage::new(600, 140), &samples),
     );
 }
+
+/// The top of a fixed text's box and of its ink, in a font whose line gap is
+/// `gap` thousandths of its size: the fixture's Source Code Pro, changed.
+fn text_tops(gap: i16) -> (f64, u32) {
+    let mut font = std::fs::read(manifest(
+        "tests/fixtures/fonts/SourceCodePro-VariableFont_wght.ttf",
+    ))
+    .unwrap();
+    let entry = (12..)
+        .step_by(16)
+        .find(|&at| &font[at..at + 4] == b"OS/2")
+        .unwrap();
+    let os2 = u32::from_be_bytes(font[entry + 8..entry + 12].try_into().unwrap()) as usize;
+    font[os2 + 72..os2 + 74].copy_from_slice(&gap.to_be_bytes());
+    let dir = std::env::temp_dir().join(format!("aioscreen-gap-{gap}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("gap.ttf"), font).unwrap();
+
+    let json = r#"{"id":"t","deviceWidth":300,"deviceHeight":200,"children":[
+        {"type":"text","scale":[1.5,1.5],"children":{"x":50,"y":50,"text":"HHH","fontSize":40,
+          "fontFamily":"Source Code Pro","color":"255,255,255,1"}}]}"#;
+    let theme = aioscreen_theme::parse_theme(json).unwrap();
+    let mut fonts = aioscreen_player::FontBook::new(vec![dir.clone()]);
+    let renderer = aioscreen_player::Renderer::new(&theme, 300, &mut fonts);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let samples = renderer.samples(&afternoon(), &mut NoSensors);
+    let frame = renderer.draw(&RgbImage::new(300, 200), &samples);
+    let ink = frame.enumerate_pixels().find(|(_, _, p)| p.0[0] > 128);
+    (renderer.bounds(&samples)[0].top, ink.unwrap().1)
+}
+
+#[test]
+/// Issue #65: the Vendor App's lines are as high as the font asks, line gap
+/// included, so a fixed text sits half the gap lower than its letters alone.
+fn a_fixed_text_and_its_box_sit_half_the_line_gap_lower() {
+    let (box_top, ink_top) = text_tops(0);
+    let (gap_box_top, gap_ink_top) = text_tops(1257);
+    // The font's lines are 1257 thousandths high, and drawn 40 pixels high.
+    assert!((gap_box_top - box_top - 20.0).abs() < 0.01);
+    assert_eq!(gap_ink_top - ink_top, 20);
+}
