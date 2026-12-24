@@ -5,6 +5,7 @@ use std::fmt;
 use aioscreen_theme::{Align, Bar, BarFill, Rgba, Theme, Widget, WidgetKind, STEPS};
 use image::{GrayImage, Rgb, RgbImage};
 
+use crate::shapes::{arc_bounds, arc_units, block_bounds, draw_arc, draw_block};
 use crate::timefmt::format_time;
 use crate::{FontBook, LocalTime, Rotation, SensorSource};
 
@@ -12,8 +13,8 @@ use crate::{FontBook, LocalTime, Rotation, SensorSource};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sample {
     Text(String),
-    /// The share of a bar filled, 0 to 1, or `None` with no reading: the
-    /// bar then shows its trail alone.
+    /// The share of a bar or arc filled, 0 to 1, or `None` with no reading:
+    /// it then shows its trail alone.
     Fill(Option<f64>),
 }
 
@@ -29,14 +30,10 @@ impl fmt::Display for Sample {
 
 /// What a widget shows right now.
 pub fn sample(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSource) -> Sample {
+    let mut reading = || widget.source.as_deref().and_then(|s| sensors.read(s));
     match &widget.kind {
-        WidgetKind::Progress(bar) => Sample::Fill(
-            widget
-                .source
-                .as_deref()
-                .and_then(|source| sensors.read(source))
-                .map(|value| bar.fill_of(value)),
-        ),
+        WidgetKind::Progress(bar) => Sample::Fill(reading().map(|value| bar.fill_of(value))),
+        WidgetKind::Arc(arc) => Sample::Fill(reading().map(|value| arc.fill_of(value))),
         _ => Sample::Text(widget_text(widget, time, sensors)),
     }
 }
@@ -72,7 +69,9 @@ pub fn widget_text(widget: &Widget, time: &LocalTime, sensors: &mut dyn SensorSo
                 None => "--".to_owned(),
             }
         }
-        WidgetKind::Progress(_) | WidgetKind::Other => String::new(),
+        WidgetKind::Progress(_) | WidgetKind::Arc(_) | WidgetKind::Block(_) | WidgetKind::Other => {
+            String::new()
+        }
     }
 }
 
@@ -161,7 +160,7 @@ impl Renderer {
             .filter(|w| w.kind != WidgetKind::Other)
             .map(|widget| Drawn {
                 font: match widget.kind {
-                    WidgetKind::Progress(_) => None,
+                    WidgetKind::Progress(_) | WidgetKind::Arc(_) | WidgetKind::Block(_) => None,
                     _ => fonts.resolve(&widget.font_families, widget.bold),
                 },
                 widget: widget.clone(),
@@ -189,18 +188,25 @@ impl Renderer {
     /// What every drawn widget shows at this moment.
     pub fn samples(&self, time: &LocalTime, sensors: &mut dyn SensorSource) -> Vec<Sample> {
         self.widgets()
-            .map(|w| match (sample(w, time, sensors), &w.kind) {
+            .map(|w| {
                 // Snap the fill to what can be seen, whole pixels or whole
                 // steps: a static Theme sends a frame only when a sample
                 // changes, so a reading that moves less costs nothing.
-                (Sample::Fill(Some(share)), WidgetKind::Progress(bar)) => {
-                    let units = match bar.fill {
-                        BarFill::Gradient(..) => self.fill_width(w, bar).max(1.0),
+                let units = match &w.kind {
+                    WidgetKind::Progress(bar) => match bar.fill {
+                        BarFill::Gradient(..) => self.fill_width(w, bar),
                         BarFill::Steps(_) => STEPS as f64,
-                    };
-                    Sample::Fill(Some((share * units).round() / units))
+                    },
+                    WidgetKind::Arc(arc) => arc_units(w, arc, self.ratio),
+                    _ => 1.0,
                 }
-                (other, _) => other,
+                .max(1.0);
+                match sample(w, time, sensors) {
+                    Sample::Fill(Some(share)) => {
+                        Sample::Fill(Some((share * units).round() / units))
+                    }
+                    other => other,
+                }
             })
             .collect()
     }
@@ -245,6 +251,14 @@ impl Renderer {
             let text = match (&w.kind, sample) {
                 (WidgetKind::Progress(bar), Sample::Fill(share)) => {
                     self.draw_bar(&mut frame, w, bar, share.unwrap_or(0.0));
+                    continue;
+                }
+                (WidgetKind::Arc(arc), Sample::Fill(share)) => {
+                    draw_arc(&mut frame, w, arc, share.unwrap_or(0.0), self.ratio);
+                    continue;
+                }
+                (WidgetKind::Block(block), _) => {
+                    draw_block(&mut frame, w, block, self.ratio);
                     continue;
                 }
                 (_, Sample::Text(text)) => text,
@@ -303,27 +317,25 @@ impl Renderer {
             .zip(samples)
             .map(|(drawn, sample)| {
                 let w = &drawn.widget;
-                let (left, top, width, height) = match (&w.kind, sample, &drawn.font) {
-                    (WidgetKind::Progress(bar), _, _) => {
-                        let b = bar_box(w, bar);
-                        (b.left, b.top, b.width, b.height)
-                    }
+                match (&w.kind, sample, &drawn.font) {
+                    (WidgetKind::Progress(bar), _, _) => bar_box(w, bar),
+                    (WidgetKind::Arc(arc), _, _) => arc_bounds(w, arc),
+                    (WidgetKind::Block(block), _, _) => block_bounds(w, block),
                     (_, Sample::Text(text), Some(font)) => {
                         let p = self.place_text(w, font, text);
-                        (
-                            p.origin.0 / self.ratio,
-                            p.origin.1 / self.ratio,
-                            f64::from(p.width) / self.ratio,
-                            f64::from(p.height) / self.ratio,
-                        )
+                        Bounds {
+                            left: p.origin.0 / self.ratio,
+                            top: p.origin.1 / self.ratio,
+                            width: f64::from(p.width) / self.ratio,
+                            height: f64::from(p.height) / self.ratio,
+                        }
                     }
-                    _ => (w.x, w.y, 0.0, 0.0),
-                };
-                Bounds {
-                    left,
-                    top,
-                    width,
-                    height,
+                    _ => Bounds {
+                        left: w.x,
+                        top: w.y,
+                        width: 0.0,
+                        height: 0.0,
+                    },
                 }
             })
             .collect()
@@ -440,7 +452,7 @@ impl RoundRect {
     }
 }
 
-fn lerp(from: Rgba, to: Rgba, t: f64) -> Rgba {
+pub(crate) fn lerp(from: Rgba, to: Rgba, t: f64) -> Rgba {
     let mix = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
     Rgba {
         r: mix(from.r, to.r),
@@ -451,7 +463,7 @@ fn lerp(from: Rgba, to: Rgba, t: f64) -> Rgba {
 }
 
 /// Paints `color` over `pixel` on `coverage` of its area.
-fn blend(pixel: &mut Rgb<u8>, color: Rgba, coverage: f64) {
+pub(crate) fn blend(pixel: &mut Rgb<u8>, color: Rgba, coverage: f64) {
     let alpha = coverage * f64::from(color.a) / 255.0;
     if alpha <= 0.0 {
         return;

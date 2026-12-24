@@ -42,7 +42,7 @@ pub struct Inspector {
     pub y: f64,
     pub scale: f64,
     pub content: Content,
-    /// `None` for an Item that draws no text: a bar or a Placeholder.
+    /// `None` for an Item that draws no text: a bar, say, or a Placeholder.
     pub style: Option<Style>,
     pub mixed: Vec<Mixed>,
 }
@@ -61,7 +61,7 @@ pub enum Content {
     Bar {
         source: String,
     },
-    /// A Placeholder: position and scale only.
+    /// An arc, a block or a Placeholder: position and scale only.
     None,
     /// The Background: its x and y are those of its crop window, in percent
     /// of the picture.
@@ -188,7 +188,7 @@ fn content(widget: &Widget) -> Content {
         }
         WidgetKind::Text => Content::Text(widget.text.clone()),
         WidgetKind::Progress(_) => Content::Bar { source },
-        WidgetKind::Other => Content::None,
+        WidgetKind::Arc(_) | WidgetKind::Block(_) | WidgetKind::Other => Content::None,
     }
 }
 

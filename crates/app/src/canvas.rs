@@ -169,9 +169,12 @@ impl Worker {
         let mut wanted: Option<(Theme, usize)> = None;
         loop {
             let moving = wanted.as_ref().is_some_and(|(t, _)| {
-                t.widgets
-                    .iter()
-                    .any(|w| matches!(w.kind, WidgetKind::Data | WidgetKind::Progress(_)))
+                t.widgets.iter().any(|w| {
+                    matches!(
+                        w.kind,
+                        WidgetKind::Data | WidgetKind::Progress(_) | WidgetKind::Arc(_)
+                    )
+                })
             });
             let wait = if self.building.is_some() {
                 Some(Duration::from_millis(200))

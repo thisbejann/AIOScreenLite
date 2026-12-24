@@ -57,6 +57,8 @@ pub fn item_label(widget: &Widget) -> String {
         WidgetKind::Data => widget.source.clone().unwrap_or_else(|| "reading".into()),
         WidgetKind::Text => format!("Text \"{}\"", widget.text),
         WidgetKind::Progress(_) => format!("Bar {}", widget.source.as_deref().unwrap_or("")),
+        WidgetKind::Arc(_) => format!("Arc {}", widget.source.as_deref().unwrap_or("")),
+        WidgetKind::Block(_) => "Block".into(),
         WidgetKind::Other => widget.item_type.clone(),
     };
     format!("{} ({short})", what.trim())

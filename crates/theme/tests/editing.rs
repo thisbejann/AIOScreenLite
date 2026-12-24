@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use aioscreen_theme::{EditError, Library, ThemeDocument};
+use aioscreen_theme::{EditError, Library, NewItem, ThemeDocument, Toward};
 use serde_json::Value;
 
 const WATCHING_UNIVERSE: &str = "46_2400_1080_WatchingUniverse_clock.json";
@@ -607,4 +607,46 @@ fn a_rename_that_cannot_be_written_leaves_the_file_as_it_was() {
     assert!(doc.save().is_err());
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(doc.path(), path);
+}
+
+/// A Vendor original whose label sits on two blocks: the first of the list
+/// is the one on top (issue #58).
+fn stacked(sandbox: &Sandbox) -> PathBuf {
+    let path = sandbox.file("70_2400_1080_Stacked.json");
+    let item = |id: &str, kind: &str, index: u32| {
+        serde_json::json!({ "id": id, "type": kind, "index": index, "children": {
+            "x": 0, "y": 0, "width": 200, "height": 60, "text": id,
+            "backgroundColor": ["1,2,3,1"],
+        }})
+    };
+    let json = serde_json::json!({
+        "id": "STACK", "label": "Stacked", "deviceWidth": 2400, "deviceHeight": 1080,
+        "children": [item("1_top", "block", 1), item("1_low", "block", 2), item("1_txt", "text", 0),
+            { "id": "1_lost", "type": "text", "parentId": "gone", "children": {} }],
+    });
+    fs::write(&path, json.to_string()).unwrap();
+    path
+}
+
+fn ids(doc: &ThemeDocument) -> Vec<&str> {
+    doc.theme().widgets.iter().map(|w| w.id.as_str()).collect()
+}
+
+#[test]
+fn a_theme_with_blocks_opens_and_saves_in_drawing_order() {
+    let sandbox = Sandbox::with(&[]);
+    let path = stacked(&sandbox);
+    let mut doc = ThemeDocument::open(&path).unwrap();
+    assert_eq!(ids(&doc), ["1_lost", "1_low", "1_top", "1_txt"]);
+
+    // The edits' own idea of on top and in front holds for it.
+    let added = doc.add(NewItem::Text("new".into()), 5.0, 5.0).unwrap();
+    assert!(doc.reorder("1_low", Toward::Front).unwrap());
+    let edited = ["1_lost", "1_top", "1_low", "1_txt", added.as_str()];
+    assert_eq!(ids(&doc), edited);
+
+    // The Edited Copy is ours, so it reads back as it was laid out.
+    let copy = doc.save().unwrap().path;
+    assert_ne!(copy, path);
+    assert_eq!(ids(&ThemeDocument::open(&copy).unwrap()), edited);
 }

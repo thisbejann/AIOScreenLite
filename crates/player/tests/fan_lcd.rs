@@ -247,3 +247,36 @@ fn a_rotation_is_any_whole_degree_and_wraps() {
     assert_eq!(Rotation::from_degrees(-5), Rotation::from_degrees(355));
     assert_eq!(Rotation::from_degrees(178).degrees(), 178);
 }
+
+#[test]
+fn an_arc_and_its_block_play_on_a_fan_at_any_angle() {
+    let scratch = Scratch::new("arc");
+    RgbImage::from_pixel(480, 480, image::Rgb([60, 60, 60]))
+        .save(scratch.0.join("library/media/grey.png"))
+        .unwrap();
+    // A ring 48 px thick with a quarter open at the bottom, green on blue,
+    // around a white block that is under a red one.
+    let theme = scratch.theme(
+        "grey.png",
+        r#"[{"id":"1_a","type":"arc","children":{"dataSource":"cpuLayout_temperature","x":120,"y":120,"width":240,"height":240,"rotate":0,"strokeWidth":10,"gapDegree":90,"trailColor":"0,0,204,1","borderBgType":"single","borderBgColor":["0,204,0,1","0,0,0,1"]},"scale":[1.95,1.95]},
+            {"id":"1_r","type":"block","children":{"x":215,"y":215,"width":50,"height":50,"backgroundColor":["204,0,0,1"]}},
+            {"id":"1_w","type":"block","children":{"x":180,"y":180,"width":120,"height":120,"backgroundColor":["204,204,204,1"]}}]"#,
+    );
+    for degrees in [0, 5, 270] {
+        let frame = tapped(&scratch, &theme, 360, degrees).remove(0);
+        // `angle` clockwise from the Theme's top, `r` panel pixels out.
+        let spot = |angle: f64, r: f64| {
+            let (sin, cos) = (angle + f64::from(degrees)).to_radians().sin_cos();
+            ((180.0 + r * sin) as u32, (180.0 - r * cos) as u32)
+        };
+        // 45 °C fills 45 % of 270 degrees from 225: to 346.5.
+        assert_colour(&frame, spot(235.0, 158.0), GREEN);
+        assert_colour(&frame, spot(340.0, 158.0), GREEN);
+        assert_colour(&frame, spot(353.0, 158.0), BLUE);
+        assert_colour(&frame, spot(125.0, 158.0), BLUE);
+        assert_colour(&frame, spot(180.0, 158.0), [60, 60, 60]);
+        assert_colour(&frame, spot(0.0, 100.0), [60, 60, 60]);
+        assert_colour(&frame, spot(0.0, 35.0), WHITE);
+        assert_colour(&frame, spot(0.0, 0.0), RED);
+    }
+}

@@ -1,15 +1,83 @@
 use serde_json::Value;
 
 use crate::{
-    Align, Background, Bar, BarFill, Border, Media, MediaKind, Placement, Rgba, TextShadow, Theme,
-    ThemeError, Widget, WidgetKind, STEPS,
+    Align, Arc, ArcFill, Background, Bar, BarFill, Block, BlockFill, Border, Media, MediaKind,
+    Placement, Rgba, TextShadow, Theme, ThemeError, Widget, WidgetKind, STEPS,
 };
 
 /// Parses the text of one Vendor App Theme file.
 pub fn parse_theme(json: &str) -> Result<Theme, ThemeError> {
-    let root: Value =
-        serde_json::from_str(json).map_err(|err| ThemeError::Invalid(err.to_string()))?;
-    theme_from_value(&root)
+    theme_from_value(&read_json(json)?)
+}
+
+/// The JSON of a Theme file, its Items listed from back to front.
+pub(crate) fn read_json(text: &str) -> Result<Value, ThemeError> {
+    let mut root: Value =
+        serde_json::from_str(text).map_err(|err| ThemeError::Invalid(err.to_string()))?;
+    list_back_to_front(&mut root);
+    Ok(root)
+}
+
+/// Whether a Theme carries the marker of one AIOScreenLite saved.
+pub(crate) fn is_ours(root: &Value) -> bool {
+    root["aioscreenlite"].is_object()
+}
+
+/// The Vendor App stacks Items by `index`, then by their place in the list,
+/// the first on top. The player and the editor take the last as the top one.
+/// That shows only where Items overlap, as a block does with its label, so a
+/// Vendor original with neither `arc` nor `block` keeps the order it has
+/// always been drawn in.
+fn list_back_to_front(root: &mut Value) {
+    if is_ours(root) {
+        return;
+    }
+    let Some(items) = root.get_mut("children").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if !items
+        .iter()
+        .any(|item| matches!(item["type"].as_str(), Some("arc" | "block")))
+    {
+        return;
+    }
+    let mut order = Vec::with_capacity(items.len());
+    stack(items, None, &mut order);
+    // Items whose group is missing go to the back, so an edit keeps them.
+    for i in 0..items.len() {
+        if !order.contains(&i) {
+            order.push(i);
+        }
+    }
+    *items = order.iter().rev().map(|&i| items[i].take()).collect();
+}
+
+/// Adds the Items of the group `parent` to `order`, front to back, each group
+/// followed by its own Items.
+fn stack(items: &[Value], parent: Option<&str>, order: &mut Vec<usize>) {
+    let mut siblings: Vec<usize> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if item["parentId"].as_str() != parent {
+            continue;
+        }
+        // As the Vendor App's sort: an Item with no `index` passes nothing
+        // and is passed by nothing.
+        let after = |&s: &usize| match (items[s]["index"].as_f64(), item["index"].as_f64()) {
+            (Some(before), Some(index)) => before <= index,
+            _ => true,
+        };
+        let at = siblings.iter().rposition(after).map_or(0, |s| s + 1);
+        siblings.insert(at, i);
+    }
+    for i in siblings {
+        if order.contains(&i) {
+            continue;
+        }
+        order.push(i);
+        if let Some(id) = items[i]["id"].as_str() {
+            stack(items, Some(id), order);
+        }
+    }
 }
 
 /// The model of a Theme already read as JSON.
@@ -114,6 +182,8 @@ fn widget(entry: &Value) -> Option<Widget> {
         "data" => WidgetKind::Data,
         "text" => WidgetKind::Text,
         "progress" => bar(style).map_or(WidgetKind::Other, WidgetKind::Progress),
+        "arc" => WidgetKind::Arc(arc(style)),
+        "block" => WidgetKind::Block(block(style)),
         _ => WidgetKind::Other,
     };
     let (scale, scale_y) = match entry.get("scale") {
@@ -191,14 +261,7 @@ fn bar(style: &Value) -> Option<Bar> {
     if number(style, "rotate", 0.0) != 0.0 {
         return None;
     }
-    let color_at = |key: &str| style.get(key).and_then(Value::as_str).and_then(color);
-    let stops: Vec<Rgba> = style
-        .get("borderBgColor")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(|c| color(c.as_str()?)).collect())
-        .unwrap_or_default();
-    let first = stops.first().copied().unwrap_or(Rgba::TRANSPARENT);
-    let second = stops.get(1).copied().unwrap_or(first);
+    let (first, second) = color_pair(style, "borderBgColor");
     // The Vendor App's default is `single`: the first colour alone.
     let fill = match style.get("borderBgType").and_then(Value::as_str) {
         Some("normal") => BarFill::Gradient(first, second),
@@ -217,6 +280,84 @@ fn bar(style: &Value) -> Option<Bar> {
         })),
         _ => BarFill::Gradient(first, first),
     };
+    Some(Bar {
+        width: number(style, "width", 100.0).max(0.0),
+        height: number(style, "height", 100.0).max(0.0),
+        radius: number(style, "borderRadius", 0.0).max(0.0),
+        range: data_range(style),
+        trail: color_at(style, "trailColor"),
+        fill,
+        border: border(style),
+    })
+}
+
+/// The Vendor App draws an `arc` widget as antd's dashboard Progress, whose
+/// sizes are in percent of its width (`6857.async.js` and `7955.async.js` in
+/// its UI bundle; JLD's `1138.async.js` adds `strokeLinecap`).
+fn arc(style: &Value) -> Arc {
+    let (first, second) = color_pair(style, "borderBgColor");
+    let cap = style.get("strokeLinecap").and_then(Value::as_str);
+    let width = number(style, "width", 100.0).max(0.0);
+    Arc {
+        width,
+        height: number(style, "height", 100.0).max(0.0),
+        thickness: width * number(style, "strokeWidth", 6.0).clamp(0.0, 100.0) / 100.0,
+        gap: number(style, "gapDegree", 75.0).clamp(0.0, 360.0),
+        rotate: number(style, "rotate", 0.0),
+        range: data_range(style),
+        track: color_at(style, "trailColor"),
+        fill: match style.get("borderBgType").and_then(Value::as_str) {
+            Some("normal") if cap == Some("round") => ArcFill::Across(first, second),
+            Some("normal") => ArcFill::Along(first, second),
+            // Every lit step has the first colour, without its alpha.
+            Some("cut") => ArcFill::Steps(Rgba { a: 255, ..first }),
+            _ => ArcFill::Single {
+                color: first,
+                round: cap.is_none_or(|cap| cap == "round"),
+            },
+        },
+    }
+}
+
+fn block(style: &Value) -> Block {
+    let (first, second) = color_pair(style, "backgroundColor");
+    Block {
+        width: number(style, "width", 0.0).max(0.0),
+        height: number(style, "height", 0.0).max(0.0),
+        radius: number(style, "borderRadius", 0.0).max(0.0),
+        rotate: number(style, "rotate", 0.0),
+        fill: match style.get("linearGradient").and_then(Value::as_str) {
+            Some("to right") => BlockFill::Right(first, second),
+            Some("to bottom") => BlockFill::Down(first, second),
+            Some("circle") => BlockFill::Circle(first, second),
+            _ => BlockFill::Solid(first),
+        },
+        border: border(style),
+    }
+}
+
+fn color_at(style: &Value, key: &str) -> Rgba {
+    style
+        .get(key)
+        .and_then(Value::as_str)
+        .and_then(color)
+        .unwrap_or(Rgba::TRANSPARENT)
+}
+
+/// The first two colours of a list; a list of one gives it twice.
+fn color_pair(style: &Value, key: &str) -> (Rgba, Rgba) {
+    let mut colors = style
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| color(c.as_str()?));
+    let first = colors.next().unwrap_or(Rgba::TRANSPARENT);
+    (first, colors.next().unwrap_or(first))
+}
+
+/// The readings an empty and a full bar or arc stand for.
+fn data_range(style: &Value) -> (f64, f64) {
     let range = style.get("dataRange").and_then(Value::as_array);
     let bound = |i: usize, default: f64| {
         range
@@ -224,18 +365,14 @@ fn bar(style: &Value) -> Option<Bar> {
             .and_then(Value::as_f64)
             .unwrap_or(default)
     };
-    let border_width = number(style, "borderWidth", 0.0);
-    Some(Bar {
-        width: number(style, "width", 100.0).max(0.0),
-        height: number(style, "height", 100.0).max(0.0),
-        radius: number(style, "borderRadius", 0.0).max(0.0),
-        range: (bound(0, 0.0), bound(1, 100.0)),
-        trail: color_at("trailColor").unwrap_or(Rgba::TRANSPARENT),
-        fill,
-        border: (border_width > 0.0).then(|| Border {
-            width: border_width,
-            color: color_at("borderColor").unwrap_or(Rgba::TRANSPARENT),
-        }),
+    (bound(0, 0.0), bound(1, 100.0))
+}
+
+fn border(style: &Value) -> Option<Border> {
+    let width = number(style, "borderWidth", 0.0);
+    (width > 0.0).then(|| Border {
+        width,
+        color: color_at(style, "borderColor"),
     })
 }
 
