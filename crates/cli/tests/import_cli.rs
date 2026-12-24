@@ -54,3 +54,67 @@ fn import_copies_the_themes_and_only_fans_gives_the_fans_tables() {
     assert!(written.contains("rotation = 5"), "{written}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Issue #61: Quit during the first copy ends the process where it is. What is
+/// in the library then is whole, and the next run finishes.
+#[test]
+fn an_import_killed_while_it_copies_leaves_whole_themes_and_can_run_again() {
+    const THEMES: usize = 40;
+    const BYTES: u64 = 3_000_000;
+    let dir = std::env::temp_dir().join(format!("aioscreen-import-kill-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for n in 0..THEMES {
+        let theme = format!(
+            r#"{{"id":"{n}_kill","label":"{n}","deviceWidth":480,"deviceHeight":480,"bgMedia":["media/{n}.png"],"children":[]}}"#
+        );
+        put(&dir, &format!("jld/themes/{n}_a.json"), &theme);
+        put(&dir, &format!("jld/media/{n}.png"), &format!("picture {n}"));
+        let media = fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(format!("jld/media/{n}.png")));
+        media.unwrap().set_len(BYTES).unwrap();
+    }
+    let import = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aioscreen"));
+        command
+            .args(["import", "--from-vendor"])
+            .arg(dir.join("vendor"))
+            .arg("--from-jld")
+            .arg(dir.join("jld"))
+            .arg("--settings")
+            .arg(dir.join("app/settings.toml"))
+            .stdout(std::process::Stdio::null());
+        command
+    };
+    let library = dir.join("app/library");
+    let whole_themes = || {
+        let files = fs::read_dir(library.join("themes")).into_iter().flatten();
+        let files = files.map(|file| file.unwrap().path());
+        let themes: Vec<_> = files
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+            .collect();
+        for theme in &themes {
+            let name = theme.file_stem().unwrap().to_string_lossy();
+            let n = name.split('_').next().unwrap();
+            let media = library.join(format!("media/{n}.png"));
+            assert_eq!(fs::metadata(&media).unwrap().len(), BYTES, "{name}");
+        }
+        themes.len()
+    };
+
+    let mut first = import().spawn().unwrap();
+    while !library.join("media").is_dir() && first.try_wait().unwrap().is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let before = whole_themes();
+    println!("{before} of {THEMES} Themes at the kill");
+    assert!(before < THEMES, "killed while it copied");
+
+    assert!(import().status().unwrap().success());
+    assert_eq!(whole_themes(), THEMES);
+    let media = fs::read_dir(library.join("media")).unwrap().count();
+    assert_eq!(media, THEMES, "nothing half-copied is left");
+    let _ = fs::remove_dir_all(&dir);
+}

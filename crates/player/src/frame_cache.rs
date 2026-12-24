@@ -99,11 +99,21 @@ pub struct BuildProgress {
     done: AtomicU64,
     total: AtomicU64,
     cancelled: AtomicBool,
+    /// Nobody asks for the share built, so ffmpeg is not asked the length.
+    unmeasured: bool,
 }
 
 impl BuildProgress {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// For a build that may be cancelled and is not shown.
+    pub(crate) fn unmeasured() -> Self {
+        Self {
+            unmeasured: true,
+            ..Self::default()
+        }
     }
 
     /// Asks the build to stop: it ends with an error at the next frame, and
@@ -204,7 +214,7 @@ impl FrameCacheStore {
             return Err(media("the build was cancelled".to_owned()));
         }
         let mut writer = FrameCacheWriter::create(&tmp, request.fps)?;
-        if let Some(progress) = progress {
+        if let Some(progress) = progress.filter(|p| !p.unmeasured) {
             progress.done.store(0, Ordering::Relaxed);
             let frames = probe_frames(ffmpeg, request.video, request.fps);
             progress.total.store(frames.unwrap_or(0), Ordering::Relaxed);

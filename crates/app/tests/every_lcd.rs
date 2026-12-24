@@ -13,7 +13,8 @@ use aioscreen_lcd::{Lcd, LcdError, Transport};
 use aioscreen_player::import::{self, VendorFolders};
 use aioscreen_player::{LiveSensors, PlaybackState, Reader, Readings};
 use aioscreen_theme::Library;
-use aioscreenlite::engine::{Command, Engine, FanPorts, FanStatus, Hardware, Options};
+use aioscreenlite::engine::{Command, Engine, FanPorts, FanStatus, Hardware, NewFans, Options};
+use aioscreenlite::takeover;
 use image::{Rgb, RgbImage};
 
 mod common;
@@ -256,6 +257,7 @@ fn start(name: &str, settings: &str, hardware: Hardware<Wired>) -> (Scratch, Eng
         diag_pipe: None,
         test_signals: true,
         preview_file: None,
+        copying: false,
     };
     let engine = Engine::start_on(hardware, options, || {});
     (dir, engine)
@@ -654,6 +656,7 @@ fn cost() {
         diag_pipe: None,
         test_signals: false,
         preview_file: None,
+        copying: false,
     };
     let hardware = Hardware {
         sensors: Box::new(LiveSensors::start),
@@ -715,18 +718,11 @@ fn usage() -> (f64, f64, f64) {
     }
 }
 
-/// Issue #60: after the import, all four LCDs play with both vendor apps' data
-/// folders renamed away.
-#[test]
-fn four_lcds_play_what_was_imported_with_both_vendor_folders_gone() {
-    let dir = Scratch::new("aioscreenlite-every-imported");
-    let folders = VendorFolders {
-        vendor_app: dir.join("LOVINGCOOL_MONITOR_INTERNAL"),
-        jld: dir.join("Jungle_Leopard_Display"),
-    };
+/// The two vendor apps' data folders, with JLD playing on all three fans.
+fn fill_vendor_folders(dir: &Path, folders: &VendorFolders) {
     // The made-up library, split as the two apps would hold it: the square
     // Themes are JLD's.
-    let all = library(&dir);
+    let all = library(dir);
     std::fs::rename(all.root(), &folders.vendor_app).unwrap();
     std::fs::create_dir_all(folders.jld.join("themes")).unwrap();
     std::fs::create_dir_all(folders.jld.join("media")).unwrap();
@@ -750,6 +746,18 @@ fn four_lcds_play_what_was_imported_with_both_vendor_folders_gone() {
     ];
     let config = serde_json::json!({ "deviceConfig": format!("{{{}}}", devices.join(",")) });
     std::fs::write(folders.jld.join("config.json"), config.to_string()).unwrap();
+}
+
+/// Issue #60: after the import, all four LCDs play with both vendor apps' data
+/// folders renamed away.
+#[test]
+fn four_lcds_play_what_was_imported_with_both_vendor_folders_gone() {
+    let dir = Scratch::new("aioscreenlite-every-imported");
+    let folders = VendorFolders {
+        vendor_app: dir.join("LOVINGCOOL_MONITOR_INTERNAL"),
+        jld: dir.join("Jungle_Leopard_Display"),
+    };
+    fill_vendor_folders(&dir, &folders);
 
     let settings_path = dir.join("settings.toml");
     std::fs::write(&settings_path, KEEP_ALL).unwrap();
@@ -769,11 +777,155 @@ fn four_lcds_play_what_was_imported_with_both_vendor_folders_gone() {
         diag_pipe: None,
         test_signals: true,
         preview_file: None,
+        copying: false,
     };
     let engine = Engine::start_on(pc.hardware(), options, || {});
     all_play(&pc, &[AIO, FAN_1, FAN_2, FAN_3]);
     assert_eq!(engine.status().theme_id, "1796304118000_77aM");
     let themes = [FAN_1, FAN_2, FAN_3].map(|uid| fan(&engine, uid).theme_id);
     assert_eq!(themes, ["SOLID", "QUARTERS", "QUARTERS"]);
+    engine.quit();
+}
+
+fn look(engine: &Engine) -> NewFans {
+    let answer = engine.look_for_fans();
+    let mut found = answer.recv_timeout(Duration::from_secs(5)).unwrap();
+    found.uids.sort();
+    found
+}
+
+/// Issue #61: a fan with no table is found when the user asks, and not before.
+#[test]
+fn new_fans_are_counted_without_opening_them_and_named_when_asked() {
+    let pc = Pc::with_four_lcds();
+    let (dir, engine) = start("look", &playing(&[FAN_2]), pc.hardware());
+    all_play(&pc, &[AIO, FAN_2]);
+    within(5, "counted", || engine.new_fans() == 2);
+    assert_eq!(look(&engine).uids, [FAN_1, FAN_3]);
+    let left = [FAN_1, FAN_3].map(|uid| pc.on(uid, |p| (p.open, p.frames)));
+    assert_eq!(left, [(false, 0); 2], "asked, not taken");
+
+    // Another program took one since.
+    pc.on(FAN_3, |p| p.held = true);
+    let found = look(&engine);
+    assert_eq!((found.uids.len(), found.held), (1, vec!["COM7".to_owned()]));
+    pc.on(FAN_3, |p| p.held = false);
+
+    // A listed fan is gone and a new one is there: it is still a new one.
+    save(&dir, &engine, &playing(&[FAN_1, FAN_2]));
+    all_play(&pc, &[FAN_1, FAN_2]);
+    pc.unplug(FAN_1);
+    within(10, "one new fan", || {
+        !fan(&engine, FAN_1).connected && engine.new_fans() == 1
+    });
+    engine.quit();
+
+    let pc = Pc::with_four_lcds();
+    let (_dir, engine) = start("count", KEEP_ALL, pc.hardware());
+    all_play(&pc, &[AIO]);
+    assert_eq!(engine.new_fans(), 3);
+    assert_eq!(FANS.map(|uid| pc.on(uid, |p| p.opens)), [0, 0, 0]);
+    engine.quit();
+}
+
+#[test]
+fn identify_shows_each_fan_its_number_and_then_its_theme() {
+    let pc = Pc::with_four_lcds();
+    let (_dir, engine) = start("identify", &playing(&FANS), pc.hardware());
+    all_play(&pc, &[AIO, FAN_1, FAN_2, FAN_3]);
+    let aio = pc.quarters(AIO);
+    let is_theme = |uid: &str| pc.quarters(uid).iter().all(|c| c[1] > 150 && c[0] < 60);
+    assert!(FANS.iter().all(|uid| is_theme(uid)));
+    engine.identify();
+    // The first number waits for a debug build to scan the fonts.
+    within(20, "numbers", || FANS.iter().all(|uid| !is_theme(uid)));
+    let shown = FANS.map(|uid| pc.on(uid, |p| p.last_frame.clone()));
+    assert!(shown[0] != shown[1] && shown[1] != shown[2] && shown[0] != shown[2]);
+    assert_eq!(pc.quarters(AIO), aio, "the AIO LCD needs none");
+    let took = within(8, "Themes", || FANS.iter().all(|uid| is_theme(uid)));
+    assert!(took > Duration::from_secs(3), "time to look: {took:?}");
+    engine.quit();
+}
+
+/// Issue #61: what the gallery shows for a fan, also one never connected.
+#[test]
+fn each_fan_lists_the_themes_that_fit_it_and_keeps_them_when_it_is_gone() {
+    let pc = Pc::with_four_lcds();
+    pc.unplug(FAN_3);
+    let (_dir, engine) = start("themes", &playing(&[FAN_1, FAN_3]), pc.hardware());
+    all_play(&pc, &[AIO, FAN_1]);
+    let ids =
+        |uid: &str| -> Vec<String> { fan(&engine, uid).themes.into_iter().map(|t| t.id).collect() };
+    let fits = ["QUARTERS", "SOLID"];
+    let sorted = |uid: &str| {
+        let mut ids = ids(uid);
+        ids.sort();
+        ids
+    };
+    assert_eq!(sorted(FAN_1), fits);
+    assert_eq!(sorted(FAN_3), fits);
+    assert!(!fan(&engine, FAN_3).connected);
+    let aio = engine.status().themes;
+    assert!(!aio.is_empty() && aio.iter().all(|t| !fits.contains(&t.id.as_str())));
+    pc.unplug(FAN_1);
+    within(5, "disconnected", || !fan(&engine, FAN_1).connected);
+    assert_eq!(sorted(FAN_1), fits);
+    engine.quit();
+}
+
+/// Issue #61: the click that takes the fans over from JLD.
+#[test]
+fn taking_the_fans_over_waits_for_jld_to_let_go_and_brings_its_settings() {
+    let pc = Pc::with_four_lcds();
+    for uid in FANS {
+        pc.on(uid, |p| p.held = true);
+    }
+    let (dir, engine) = start("take-over", KEEP_ALL, pc.hardware());
+    let folders = VendorFolders {
+        vendor_app: dir.join("LOVINGCOOL_MONITOR_INTERNAL"),
+        jld: dir.join("Jungle_Leopard_Display"),
+    };
+    // The engine keeps a library with neither fan Theme in it.
+    let made = dir.join("vendor");
+    std::fs::create_dir_all(&made).unwrap();
+    fill_vendor_folders(&made, &folders);
+    let ours = Library::new(dir.join("library"));
+    for id in ["SOLID", "QUARTERS"] {
+        std::fs::remove_file(ours.theme_file(id).unwrap()).unwrap();
+    }
+    all_play(&pc, &[AIO]);
+    let settings = dir.join("settings.toml");
+    let take = || takeover::run(&engine.look_for_fans(), Some(&folders), &ours, &settings);
+
+    let refused = take().unwrap_err();
+    assert!(refused.contains("Jungle Leopard Display"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), KEEP_ALL);
+    assert!(ours.theme_file("SOLID").is_err(), "nothing was copied");
+
+    for uid in FANS {
+        pc.on(uid, |p| p.held = false);
+    }
+    take().unwrap();
+    engine.send(Command::SettingsSaved);
+    all_play(&pc, &[AIO, FAN_1, FAN_2, FAN_3]);
+    let themes = FANS.map(|uid| fan(&engine, uid).theme_id);
+    assert_eq!(themes, ["SOLID", "QUARTERS", "QUARTERS"]);
+    assert_eq!(engine.new_fans(), 0);
+    assert!(take().is_err_and(|why| why.contains("No new fan")));
+    engine.quit();
+}
+
+/// Without JLD, a new fan plays the first Theme that fits.
+#[test]
+fn a_new_fan_is_added_without_jld() {
+    let pc = Pc::with_four_lcds();
+    let (dir, engine) = start("add", &playing(&[FAN_2]), pc.hardware());
+    all_play(&pc, &[AIO, FAN_2]);
+    let ours = Library::new(dir.join("library"));
+    let settings = dir.join("settings.toml");
+    takeover::run(&engine.look_for_fans(), None, &ours, &settings).unwrap();
+    engine.send(Command::SettingsSaved);
+    all_play(&pc, &FANS);
+    assert_eq!(engine.status().fans[0].uid, FAN_2, "it stays Fan 1");
     engine.quit();
 }

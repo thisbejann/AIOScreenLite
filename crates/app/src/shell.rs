@@ -9,12 +9,14 @@ use aioscreen_lcd::{null, Lcd, SerialTransport};
 use aioscreen_player::import::{self, VendorFolders};
 use aioscreen_player::{default_cache_root, LiveSensors, PlaybackState, Settings};
 use aioscreen_theme::Library;
-use aioscreenlite::engine::{Command, Engine, Hardware, Options, SerialFans, Status, ThemeEntry};
-use aioscreenlite::model::{action_at, action_index, when_at, when_index, SettingsModel, TRIGGERS};
+use aioscreenlite::engine::{Command, Engine, Hardware, Options, SerialFans, Status};
+use aioscreenlite::model::{action_at, when_at, SettingsModel, Target, TRIGGERS};
 use aioscreenlite::programs::{self, Program};
-use aioscreenlite::ui::{RuleRow, SettingsWindow, ThemeCard, TriggerRow};
+use aioscreenlite::settings_view::{fill, show_status, status_line, sync, target_at, Gallery};
+use aioscreenlite::takeover;
+use aioscreenlite::ui::{FanOffer, SettingsWindow};
 use aioscreenlite::vendor;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
@@ -29,6 +31,8 @@ use editor_window::Editor;
 
 /// The title of the hidden window `ui.ps1` posts to (with `--test-ui`).
 const TEST_HOOK_TITLE: &str = "AIOScreenLite test hook";
+/// How often an open settings window looks for new fans.
+const OFFER_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// Opens the tray menu, as a right-click on the icon does.
 const WM_SHOW_TRAY_MENU: u32 = wm::WM_APP + 1;
 /// Opens the settings window, as a left-click on the icon does (for
@@ -62,6 +66,28 @@ struct Window {
     ui: SettingsWindow,
     model: SettingsModel,
     programs: Vec<Program>,
+    /// The LCD the page of Themes, rotation and brightness is about.
+    picked: Target,
+    gallery: Gallery,
+    /// Looks for a fan plugged in while the window is open: with every fan of
+    /// the settings connected, no status changes then.
+    _new_fans: slint::Timer,
+}
+
+impl Window {
+    fn fill(&self) {
+        fill(&self.ui, &self.model, &self.picked);
+    }
+
+    fn show(&mut self, status: &Status) {
+        show_status(
+            &self.ui,
+            status,
+            &self.model,
+            &mut self.picked,
+            &mut self.gallery,
+        );
+    }
 }
 
 thread_local! {
@@ -83,10 +109,16 @@ fn refresh_tray() {
 
 /// Runs `job` on the app now, or shortly if a callback further up the
 /// stack holds it; not at all once the app is gone.
-fn run_in_app(job: fn(&mut App)) {
-    let busy = APP.with(|app| app.try_borrow().map_or(true, |app| app.is_some()))
-        && with_app(job).is_none();
-    if busy {
+fn run_in_app(job: impl FnOnce(&mut App) + 'static) {
+    let mut job = Some(job);
+    APP.with(|app| {
+        if let Ok(mut app) = app.try_borrow_mut() {
+            if let (Some(app), Some(job)) = (app.as_mut(), job.take()) {
+                job(app);
+            }
+        }
+    });
+    if let Some(job) = job {
         slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
             run_in_app(job)
         });
@@ -138,12 +170,14 @@ pub fn run(args: Args) -> Result<(), String> {
         Some(guard)
     };
     set_menu_scheme(args.scheme);
+    // A settings file of one's own is a developer's or a test's: copy nothing
+    // beside it unasked.
+    let to_copy = if args.library.is_none() && args.settings.is_none() {
+        not_yet_imported(&library)
+    } else {
+        None
+    };
     if args.library.is_none() {
-        // A settings file of one's own is a developer's or a test's: copy
-        // nothing beside it unasked.
-        if args.settings.is_none() {
-            first_import(&library);
-        }
         let themes = library.root().join("themes");
         std::fs::create_dir_all(&themes)
             .map_err(|e| format!("cannot make {}: {e}", themes.display()))?;
@@ -160,6 +194,7 @@ pub fn run(args: Args) -> Result<(), String> {
         diag_pipe: args.diag_pipe.clone(),
         test_signals: args.test_signals,
         preview_file: args.preview_file.clone(),
+        copying: to_copy.is_some(),
     };
     let changed = || {
         let _ = slint::invoke_from_event_loop(refresh_tray);
@@ -209,6 +244,9 @@ pub fn run(args: Args) -> Result<(), String> {
         })
     });
     with_app(App::refresh);
+    if let Some(folders) = to_copy {
+        with_app(|app| app.first_import(folders));
+    }
     if args.test_ui {
         test_hook()?;
     }
@@ -225,27 +263,21 @@ pub fn run(args: Args) -> Result<(), String> {
     Ok(())
 }
 
-/// Copies the vendor apps' Themes into our library, until it has been done
-/// once. It never gives a fan LCD a table, so no fan is taken from JLD.
-fn first_import(library: &Library) {
+/// The vendor apps' folders, until their Themes have been copied into our
+/// library once.
+fn not_yet_imported(library: &Library) -> Option<VendorFolders> {
     let folders = VendorFolders::installed().filter(VendorFolders::found);
-    if let Some(folders) = folders.filter(|_| !library.import_finished()) {
-        match import::run(&folders, library, None, &mut |_| {}) {
-            Ok(left_out) if left_out.is_empty() => {}
-            Ok(left_out) => {
-                message(
-                    &format!(
-                        "Some vendor files could not be copied:\n\n{}",
-                        left_out.join("\n")
-                    ),
-                    false,
-                );
-            }
-            // What was copied before the failure plays; the next start goes on.
-            Err(why) => {
-                message(&why, false);
-            }
-        }
+    folders.filter(|_| !library.import_finished())
+}
+
+/// Tells which vendor files a copy left out, if any.
+fn say_left_out(left_out: &[String]) {
+    if !left_out.is_empty() {
+        let files = left_out.join("\n");
+        message(
+            &format!("Some vendor files could not be copied:\n\n{files}"),
+            false,
+        );
     }
 }
 
@@ -434,35 +466,10 @@ fn build_tray() -> Result<(TrayIcon, TrayMenu), String> {
     ))
 }
 
-fn state_label(state: Option<PlaybackState>) -> &'static str {
-    match state {
-        None => "Starting",
-        Some(PlaybackState::Playing) => "Playing",
-        Some(PlaybackState::Paused) => "Paused",
-        Some(PlaybackState::Stopped) => "Stopped",
-        Some(PlaybackState::LcdOff) => "LCD Off",
-    }
-}
-
-/// One line on what the player does and why, for the menu and the window.
-fn status_line(status: &Status) -> String {
-    if let Some(note) = &status.note {
-        return note.clone();
-    }
-    let state = state_label(status.state);
-    let cause = status.reason.split(" -> ").next().unwrap_or("");
-    if status.held && status.reason.starts_with("tray") {
-        format!("{state} from the tray")
-    } else if status.state.is_none() || cause.is_empty() || cause == "no Trigger fired" {
-        state.to_owned()
-    } else {
-        format!("{state}: {cause}")
-    }
-}
-
 impl App {
     /// Brings the tray (and an open window) up to date with the player.
     fn refresh(&mut self) {
+        self.offer_fans();
         let status = self.engine.status();
         if status == self.shown {
             return;
@@ -505,19 +512,20 @@ impl App {
         for (id, item) in &self.menu.theme_items {
             item.set_checked(*id == status.theme_id);
         }
-        if let Some(window) = &self.window {
-            window.ui.set_status(line.into());
-            window.ui.set_theme_id(status.theme_id.clone().into());
-            if status.themes != self.shown.themes {
-                window.ui.set_themes(theme_cards(&status.themes));
-            }
-        }
-        // The LCD was found while the window was open: show its own settings.
-        if status.device != self.shown.device {
-            let model = self.settings_model();
-            if let Some(window) = &mut self.window {
+        // The LCD was found, or a fan got a table, while the window was open:
+        // show the settings as they are now.
+        let uids = |status: &Status| -> Vec<String> {
+            status.fans.iter().map(|fan| fan.uid.clone()).collect()
+        };
+        let reread = status.device != self.shown.device || uids(&status) != uids(&self.shown);
+        let model = reread.then(|| self.settings_model());
+        if let Some(window) = &mut self.window {
+            if let Some(model) = model {
                 window.model = model;
-                fill(&window.ui, &window.model);
+                window.show(&status);
+                window.fill();
+            } else {
+                window.show(&status);
             }
         }
         self.shown = status;
@@ -564,9 +572,80 @@ impl App {
     /// Makes `id` the Theme the LCD plays: the tray's Theme menu and the
     /// editor's "Use this Theme".
     fn choose_theme(&mut self, id: &str) {
-        self.edit(|m| m.set_theme(id));
+        self.edit(|m| m.set_theme(&Target::Aio, id));
         if let Some(window) = &self.window {
-            window.ui.set_theme_id(id.into());
+            if window.picked == Target::Aio {
+                window.ui.set_theme_id(id.into());
+            }
+        }
+    }
+
+    /// Copies the vendor apps' Themes, while the tray says so. It never gives
+    /// a fan LCD a table, so no fan is taken from JLD. Quit does not wait for
+    /// it: whole Themes are kept, and the next start goes on.
+    fn first_import(&self, folders: VendorFolders) {
+        let library = self.library.clone();
+        std::thread::spawn(move || {
+            let result = import::run(&folders, &library, None, &mut |_| {});
+            let _ = slint::invoke_from_event_loop(move || {
+                run_in_app(|app| app.engine.set_copying(false));
+                match result {
+                    Ok(left_out) => say_left_out(&left_out),
+                    Err(why) => {
+                        message(&why, false);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Offers to add fan LCDs that are connected and have no table.
+    fn offer_fans(&self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let jld = || VendorFolders::installed().is_some_and(|f| takeover::from_jld(&f));
+        window.ui.set_offer(match self.engine.new_fans() {
+            0 => FanOffer::None,
+            _ if jld() => FanOffer::TakeOver,
+            _ => FanOffer::Add,
+        });
+    }
+
+    /// The user's click on that offer.
+    fn take_fans(&mut self) {
+        if self.engine.status().copying {
+            return;
+        }
+        self.engine.set_copying(true);
+        if let Some(window) = &self.window {
+            window.ui.set_offer_problem(SharedString::new());
+        }
+        let look = self.engine.look_for_fans();
+        let (library, settings) = (self.library.clone(), self.settings_path.clone());
+        std::thread::spawn(move || {
+            let folders = VendorFolders::installed();
+            let result = takeover::run(&look, folders.as_ref(), &library, &settings);
+            let _ = slint::invoke_from_event_loop(move || {
+                run_in_app(|app| app.took_fans(result));
+            });
+        });
+    }
+
+    fn took_fans(&mut self, result: Result<Vec<String>, String>) {
+        self.engine.set_copying(false);
+        self.refresh();
+        // Boxes are shown once this has returned, so they do not hold the app.
+        match (&self.window, result) {
+            (_, Ok(left_out)) => {
+                let _ = slint::invoke_from_event_loop(move || say_left_out(&left_out));
+            }
+            (Some(window), Err(why)) => window.ui.set_offer_problem(why.into()),
+            (None, Err(why)) => {
+                let _ = slint::invoke_from_event_loop(move || {
+                    message(&why, false);
+                });
+            }
         }
     }
 }
@@ -589,63 +668,6 @@ fn on_menu(id: &str) {
     }
 }
 
-fn theme_cards(themes: &[ThemeEntry]) -> ModelRc<ThemeCard> {
-    let cards: Vec<ThemeCard> = themes
-        .iter()
-        .map(|t| {
-            let preview = t.preview.as_deref().and_then(preview_image);
-            ThemeCard {
-                id: t.id.clone().into(),
-                label: t.label.clone().into(),
-                has_preview: preview.is_some(),
-                preview: preview.unwrap_or_default(),
-                video: t.video,
-                editable: t.editable,
-                cjk: t.label.chars().any(|c| {
-                    ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{F900}'..='\u{FAFF}').contains(&c)
-                }),
-            }
-        })
-        .collect();
-    ModelRc::new(VecModel::from(cards))
-}
-
-/// A small copy of the Vendor App's preview picture: 400 px wide is sharp in
-/// a 240 px tile at 150 % scaling and costs about 170 KB a Theme.
-fn preview_image(path: &Path) -> Option<slint::Image> {
-    let picture = image::open(path).ok()?.thumbnail(400, 180).to_rgb8();
-    let buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(
-        picture.as_raw(),
-        picture.width(),
-        picture.height(),
-    );
-    Some(slint::Image::from_rgb8(buffer))
-}
-
-fn trigger_rows(model: &SettingsModel) -> Vec<TriggerRow> {
-    TRIGGERS
-        .iter()
-        .map(|(trigger, label, detail)| TriggerRow {
-            label: (*label).into(),
-            detail: (*detail).into(),
-            action: action_index(model.trigger(*trigger)) as i32,
-        })
-        .collect()
-}
-
-fn rule_rows(model: &SettingsModel) -> Vec<RuleRow> {
-    model
-        .settings()
-        .app_rules
-        .iter()
-        .map(|rule| RuleRow {
-            program: rule.program.clone().into(),
-            when: when_index(rule.when) as i32,
-            action: action_index(rule.action) as i32,
-        })
-        .collect()
-}
-
 fn program_names(programs: &[Program]) -> ModelRc<SharedString> {
     let names: Vec<SharedString> = std::iter::once("Choose a running program".into())
         .chain(programs.iter().map(|p| {
@@ -656,47 +678,6 @@ fn program_names(programs: &[Program]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(names))
 }
 
-/// Updates the rows that changed in place, so the controls in the other rows
-/// (and the one the user is working, with its keyboard focus) stay as they
-/// are; a different row count replaces the model.
-fn sync<T: Clone + PartialEq + 'static>(
-    current: ModelRc<T>,
-    rows: Vec<T>,
-    replace: impl FnOnce(ModelRc<T>),
-) {
-    if current.row_count() != rows.len() {
-        replace(ModelRc::new(VecModel::from(rows)));
-        return;
-    }
-    for (i, row) in rows.into_iter().enumerate() {
-        if current.row_data(i).as_ref() != Some(&row) {
-            current.set_row_data(i, row);
-        }
-    }
-}
-
-/// Puts every value of the model into the window.
-fn fill(ui: &SettingsWindow, model: &SettingsModel) {
-    let s = model.settings();
-    sync(ui.get_triggers(), trigger_rows(model), |m| {
-        ui.set_triggers(m)
-    });
-    sync(ui.get_rules(), rule_rows(model), |m| ui.set_rules(m));
-    ui.set_brightness(i32::from(model.aio().brightness));
-    ui.set_hide_camera_hole(s.hide_camera_hole);
-    ui.set_fps(s.fps as i32);
-    ui.set_debounce_ms(s.debounce_ms.min(10_000) as i32);
-    ui.set_cache_mb(s.cache_limit_mb.min(65_536) as i32);
-    ui.set_settings_path(model.path().display().to_string().into());
-    ui.set_problem(
-        model
-            .problem()
-            .map(|why| format!("The settings file has a mistake, so the defaults are shown: {why}"))
-            .unwrap_or_default()
-            .into(),
-    );
-}
-
 /// Runs `f` on the open window and its model, then saves and refreshes.
 fn edit_window(f: impl FnOnce(&mut Window) -> Result<(), String>) {
     with_app(|app| {
@@ -704,7 +685,7 @@ fn edit_window(f: impl FnOnce(&mut Window) -> Result<(), String>) {
             return;
         };
         let result = f(window);
-        fill(&window.ui, &window.model);
+        window.fill();
         app.saved(result);
     });
 }
@@ -717,15 +698,24 @@ fn open_settings() {
         }
         let ui = SettingsWindow::new().map_err(|e| e.to_string())?;
         ui.set_scheme(app.scheme);
-        let model = app.settings_model();
-        fill(&ui, &model);
-        let status = app.engine.status();
-        ui.set_themes(theme_cards(&status.themes));
-        ui.set_theme_id(status.theme_id.clone().into());
-        ui.set_status(status_line(&status).into());
         let programs = programs::with_windows();
         ui.set_programs(program_names(&programs));
         wire(&ui);
+        let new_fans = slint::Timer::default();
+        new_fans.start(slint::TimerMode::Repeated, OFFER_EVERY, || {
+            with_app(|app| app.offer_fans());
+        });
+        let mut window = Window {
+            ui,
+            model: app.settings_model(),
+            programs,
+            picked: Target::Aio,
+            gallery: Gallery::default(),
+            _new_fans: new_fans,
+        };
+        window.show(&app.engine.status());
+        window.fill();
+        let ui = &window.ui;
         ui.window().on_close_requested(|| {
             // Dropped after this callback returns: the window and everything
             // it drew are freed while it is closed.
@@ -735,11 +725,8 @@ fn open_settings() {
             slint::CloseRequestResponse::HideWindow
         });
         ui.show().map_err(|e| e.to_string())?;
-        app.window = Some(Window {
-            ui,
-            model,
-            programs,
-        });
+        app.window = Some(window);
+        app.offer_fans();
         Ok::<(), String>(())
     });
     if let Some(Err(why)) = opened {
@@ -760,7 +747,7 @@ fn wire(ui: &SettingsWindow) {
     ui.on_choose_theme(|id| {
         edit_window(|w| {
             w.ui.set_theme_id(id.clone());
-            w.model.set_theme(&id)
+            w.model.set_theme(&w.picked, &id)
         })
     });
     ui.on_set_trigger(|index, action| {
@@ -833,7 +820,26 @@ fn wire(ui: &SettingsWindow) {
             });
         }
     });
-    ui.on_set_brightness(|v| edit_window(|w| w.model.set_brightness(v.clamp(0, 100) as u8)));
+    ui.on_set_brightness(|v| {
+        edit_window(|w| w.model.set_brightness(&w.picked, v.clamp(0, 100) as u8))
+    });
+    ui.on_set_rotation(|v| edit_window(|w| w.model.set_rotation(&w.picked, v)));
+    ui.on_pick_lcd(|index| {
+        with_app(|app| {
+            let status = app.engine.status();
+            if let Some(window) = &mut app.window {
+                window.picked = target_at(&status, index as usize);
+                window.show(&status);
+                window.fill();
+            }
+        });
+    });
+    ui.on_identify(|| {
+        with_app(|app| app.engine.identify());
+    });
+    ui.on_take_fans(|| {
+        with_app(App::take_fans);
+    });
     ui.on_set_hide_camera_hole(|hide| edit_window(|w| w.model.set_hide_camera_hole(hide)));
     ui.on_set_fps(|v| edit_window(|w| w.model.set_fps(v.max(1) as u32)));
     ui.on_set_debounce(|v| edit_window(|w| w.model.set_debounce_ms(v.max(0) as u64)));

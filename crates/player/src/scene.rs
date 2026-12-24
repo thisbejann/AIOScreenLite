@@ -2,6 +2,7 @@
 //! that brings the Background back after a Stop.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 use aioscreen_lcd::DeviceInfo;
 use aioscreen_theme::{Library, Theme};
@@ -60,6 +61,8 @@ impl Scene {
         done: impl FnOnce() + Send + 'static,
     ) -> Preparing {
         let (tx, rx) = mpsc::channel();
+        let progress = Arc::new(BuildProgress::unmeasured());
+        let preparing = Preparing(rx, Arc::clone(&progress));
         if !theme
             .background
             .media
@@ -68,18 +71,19 @@ impl Scene {
         {
             // Nothing to build: `open` loads the Background itself.
             let _ = tx.send(Ok(()));
-            return Preparing(rx);
+            return preparing;
         }
         let (theme, library, info) = (theme.clone(), library.clone(), info.clone());
         std::thread::Builder::new()
             .name("frame-cache".into())
             .spawn(move || {
-                let built = Self::prepare(&theme, &library, &info, &video);
+                let progress = Some(progress.as_ref());
+                let built = Self::prepare_reporting(&theme, &library, &info, &video, progress);
                 let _ = tx.send(built.map_err(|e| e.to_string()));
                 done();
             })
             .expect("spawn the Frame Cache thread");
-        Preparing(rx)
+        preparing
     }
 
     /// Loads `theme` for the LCD that `info` describes. A video Background
@@ -111,8 +115,15 @@ impl Scene {
     }
 }
 
-/// A [`Scene::prepare_off_thread`] under way.
-pub struct Preparing(Receiver<Result<(), String>>);
+/// A [`Scene::prepare_off_thread`] under way. Dropping it ends the build, so
+/// turning a fan degree by degree does not leave a queue of videos to turn.
+pub struct Preparing(Receiver<Result<(), String>>, Arc<BuildProgress>);
+
+impl Drop for Preparing {
+    fn drop(&mut self) {
+        self.1.cancel();
+    }
+}
 
 impl Preparing {
     /// The build's result, once it is done; then [`Scene::open`] is quick.

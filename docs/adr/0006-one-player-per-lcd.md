@@ -29,7 +29,7 @@ brightness = 80               # left out: 100
 
 ## A fan plays only when it has a table
 
-A fan LCD with no `[[lcd]]` table is not played, and with no fan's table in the file the app opens no fan port at all. Jungle Leopard Display (JLD) therefore keeps its fans after an update to this version. The tray and the settings window do not offer the fans yet. The import (#60) writes the tables from JLD's own settings, and the picker (#61) is where a user adds one by hand.
+A fan LCD with no `[[lcd]]` table is not played, and with no fan's table in the file the app opens no fan port at all. Jungle Leopard Display (JLD) therefore keeps its fans after an update to this version. The settings window offers to add them, and one click does it (below).
 
 A fan tells its uid only after its port is open. When a table waits for its LCD, the app must open ports to find it, so a fan that is not in the settings can be asked who it is. It is asked once, its port is closed again, and nothing is drawn on it. It is asked again only after it was unplugged or after a playing fan was lost.
 
@@ -51,14 +51,20 @@ The table's uid can also be the AIO LCD's own. The fans wait until the AIO LCD w
 - **Triggers.** Each player keeps its own place in the one stream of changes, and all of them read the same Triggers and App Rules.
 - **Frame Cache.** Loading a video evicts the least recently used caches. A Scene now holds its cache (`CacheHold`), also while Stopped, so one LCD's load cannot delete the cache another LCD plays. The caches in use can together exceed `cache_limit_mb`.
 
-## What #60 and #61 can rely on
+## The settings window
+
+With one LCD the window is as it was before there were fans. With more, the first page has a picker, and its Theme gallery, rotation and brightness are the picked LCD's. Triggers, App Rules and the General page say or show that they are for all.
+
+- **A fan is "Fan 1", "Fan 2", in the file's order.** `Engine::identify` shows that number on each connected fan for five seconds, turned as its Theme is, also while the LCD is off. While the AIO LCD has a table and has not been found yet, its table cannot be told from a fan's, so it is listed as a fan too. Its table is written last, so the fans keep their numbers.
+- **Connected fans without a table are offered.** `Engine::new_fans` counts them from the USB list, which opens nothing. The click asks each free port who it is (`Engine::look_for_fans`). If another program holds one, nothing is copied or written and the window says so. Otherwise the import with the fans runs (ADR 0007), and a fan JLD has nothing for plays the first Theme that fits.
+- **A rotation applies on release or on each step of the number.** A video's Frame Cache is turned too, so each angle is built once. `Preparing` cancels its build when dropped, so quick steps leave no queue.
+
+## What other code can rely on
 
 - Adding, changing or removing a `[[lcd]]` table in the file takes effect while the app runs. No restart and no command is needed; `Command::SettingsSaved` only makes it immediate.
 - A uid must not be empty or appear twice, or the whole file is refused and the last good settings stay.
-- `Settings::lcds` is the list to edit. `LcdSettings` leaves unset values out of the file.
-- `Status::fans` has a `FanStatus` for each fan's table, in the file's order, also while the fan is disconnected. `connected`, `note` and `device` say which.
-- A connected fan without a table is **not** in `Status::fans`. A picker that offers new fans has to look for them, and should do so only when the user asks, because looking opens ports.
-- The Edit Preview, `Status::themes`, Diag and `--preview-file` are still the AIO LCD's alone. Frame Tap writes a fan's frames to a subfolder named by its uid.
+- `Status::fans` has a `FanStatus` for each fan's table, in the file's order, also while the fan is disconnected. `connected`, `note` and `device` say which, and `themes` lists the Themes that fit it.
+- The Edit Preview, `Status::themes`, Diag and `--preview-file` are the AIO LCD's alone. Frame Tap writes a fan's frames to a subfolder named by its uid.
 
 ## Cost
 

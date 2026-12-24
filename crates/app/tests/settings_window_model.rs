@@ -15,7 +15,7 @@ use aioscreen_player::{
     Settings, SettingsFile, TriggerAction,
 };
 use aioscreen_theme::{find, Library};
-use aioscreenlite::model::{SettingsModel, Trigger};
+use aioscreenlite::model::{SettingsModel, Target, Trigger};
 
 mod common;
 use common::Scratch;
@@ -162,7 +162,7 @@ fn brightness_from_the_window_reaches_the_lcd_live() {
     let mut model = SettingsModel::load(&path);
     let mut player = player(&path, &signals);
     run_for(&mut player, 2);
-    model.set_brightness(40).unwrap();
+    model.set_brightness(&Target::Aio, 40).unwrap();
     run_for(&mut player, 2);
     let (lcd, _) = player.into_parts();
     let wanted = encode_command(Command::SetBacklight, &[40]);
@@ -178,7 +178,7 @@ fn brightness_from_the_window_reaches_the_lcd_live() {
 fn the_window_saves_a_file_that_reads_back_as_the_same_settings() {
     let (_dir, path) = scratch("roundtrip");
     let mut model = SettingsModel::load(&path);
-    model.set_theme("1796304118000_77aM").unwrap();
+    model.set_theme(&Target::Aio, "1796304118000_77aM").unwrap();
     model.set_fps(45).unwrap();
     model.set_cache_limit_mb(4096).unwrap();
     model.set_debounce_ms(750).unwrap();
@@ -217,7 +217,7 @@ fn a_hand_edit_with_a_mistake_is_reported_and_never_overwritten() {
     // Neither the window nor the tray (a fresh model) saves over it.
     let refused = model.set_trigger(Trigger::Audio, TriggerAction::Pause);
     assert!(refused.is_err_and(|why| why.contains("nothing was saved")));
-    let refused = SettingsModel::load(&path).set_theme("1796304118000_77aM");
+    let refused = SettingsModel::load(&path).set_theme(&Target::Aio, "1796304118000_77aM");
     assert!(refused.is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), typo, "untouched");
     // Fixed by hand, the next change keeps what was typed.
@@ -304,11 +304,91 @@ fn an_edit_goes_to_the_table_the_aio_lcds_value_comes_from() {
         (Some("TOP".into()), 70)
     );
 
-    model.set_theme("NEW").unwrap();
-    model.set_brightness(55).unwrap();
+    model.set_theme(&Target::Aio, "NEW").unwrap();
+    model.set_brightness(&Target::Aio, 55).unwrap();
     let saved = Settings::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let aio = saved.for_lcd(LcdKind::Aio, "TEST").unwrap();
     assert_eq!((aio.theme.as_deref(), aio.brightness), (Some("NEW"), 55));
     let fan = saved.for_lcd(LcdKind::Fan, "FAN").unwrap();
     assert_eq!((fan.theme.as_deref(), fan.brightness), (Some("F"), 30));
+}
+
+/// The file with the AIO LCD's Theme and two fans' tables.
+const TWO_FANS: &str = "theme = \"TOP\"\nbrightness = 80\n\
+    [[lcd]]\nuid = \"F1\"\ntheme = \"A\"\nrotation = 178\n\
+    [[lcd]]\nuid = \"F2\"\n";
+
+fn saved(path: &Path) -> Settings {
+    Settings::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn an_edit_of_a_fan_changes_its_table_and_nothing_else() {
+    let (_dir, path) = scratch("fan");
+    std::fs::write(&path, TWO_FANS).unwrap();
+    let mut model = SettingsModel::load(&path).for_aio(Some("TEST".into()));
+    let second = Target::Fan("F2".into());
+    let before = model.of(&second).unwrap();
+    assert_eq!((before.theme, before.brightness), (None, 100));
+
+    model.set_theme(&second, "B").unwrap();
+    model.set_brightness(&second, 35).unwrap();
+    model.set_rotation(&second, -5).unwrap();
+    let after = saved(&path);
+    let fan = after.for_lcd(LcdKind::Fan, "F2").unwrap();
+    assert_eq!((fan.theme.as_deref(), fan.brightness), (Some("B"), 35));
+    assert_eq!(fan.rotation.degrees(), 355);
+    let first = Settings::parse(TWO_FANS).unwrap();
+    assert_eq!(after.lcds[0], first.lcds[0]);
+    assert_eq!(
+        (after.theme.as_deref(), after.brightness),
+        (Some("TOP"), 80)
+    );
+}
+
+#[test]
+fn an_edit_of_a_fan_whose_table_is_gone_is_refused() {
+    let (_dir, path) = scratch("gone");
+    std::fs::write(&path, TWO_FANS).unwrap();
+    let mut model = SettingsModel::load(&path);
+    let gone = Target::Fan("F9".into());
+    assert_eq!(model.of(&gone), None);
+    assert!(model.set_theme(&gone, "B").is_err());
+    assert!(model.set_rotation(&gone, 5).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), TWO_FANS);
+}
+
+#[test]
+fn the_aio_lcd_gets_a_table_only_once_it_is_turned() {
+    let (_dir, path) = scratch("turn-aio");
+    std::fs::write(&path, TWO_FANS).unwrap();
+    assert!(SettingsModel::load(&path)
+        .set_rotation(&Target::Aio, 180)
+        .is_err_and(|why| why.contains("Connect")));
+
+    let mut model = SettingsModel::load(&path).for_aio(Some("TEST".into()));
+    model.set_rotation(&Target::Aio, 0).unwrap();
+    assert_eq!(saved(&path).lcds.len(), 2);
+    model.set_rotation(&Target::Aio, 180).unwrap();
+    model.set_theme(&Target::Aio, "NEW").unwrap();
+    let after = saved(&path);
+    // Last, so the fans keep their numbers.
+    assert_eq!(after.lcds[2].uid, "TEST");
+    assert_eq!((after.lcds[2].rotation, &after.lcds[2].theme), (180, &None));
+    assert_eq!(after.theme.as_deref(), Some("NEW"));
+    assert_eq!(model.aio().rotation.degrees(), 180);
+}
+
+#[test]
+fn an_added_fan_plays_with_the_defaults_and_a_listed_one_is_left_alone() {
+    let (_dir, path) = scratch("add");
+    std::fs::write(&path, TWO_FANS).unwrap();
+    let mut model = SettingsModel::load(&path);
+    model.add_fans(&["F1".into(), "F3".into()]).unwrap();
+    let after = saved(&path);
+    let uids: Vec<_> = after.lcds.iter().map(|lcd| lcd.uid.as_str()).collect();
+    assert_eq!(uids, ["F1", "F2", "F3"]);
+    assert_eq!(after.lcds[0].rotation, 178);
+    let new = after.for_lcd(LcdKind::Fan, "F3").unwrap();
+    assert_eq!((new.theme, new.brightness), (None, 100));
 }

@@ -13,7 +13,10 @@ use aioscreen_lcd::protocol::{encode_command, Command as Wire};
 use aioscreen_lcd::Lcd;
 use aioscreen_player::fake::{FakeClock, FakeSensors};
 use aioscreen_player::frame_cache::{ffmpeg_places, find_ffmpeg_in};
-use aioscreen_player::{Clock, FrameTap, LocalTime, Player, Rotation, Scene, VideoOptions};
+use aioscreen_player::{
+    number_picture, Clock, FrameTap, LocalTime, Player, Rotation, Scene, Settings, TriggerAction,
+    VideoOptions,
+};
 use aioscreen_theme::{Library, Theme};
 use common::fonts;
 use image::RgbImage;
@@ -281,4 +284,130 @@ fn an_arc_and_its_block_play_on_a_fan_at_any_angle() {
         assert_colour(&frame, spot(0.0, 35.0), WHITE);
         assert_colour(&frame, spot(0.0, 0.0), RED);
     }
+}
+
+/// Issue #61: Identify. The number replaces the Theme for a few seconds,
+/// turned as the Theme is, and then the Theme is back.
+#[test]
+fn a_number_shows_upright_for_a_while_and_then_the_theme_returns() {
+    let scratch = Scratch::new("number");
+    let green = RgbImage::from_pixel(480, 480, image::Rgb([0, 255, 0]));
+    green.save(scratch.0.join("library/media/a.png")).unwrap();
+    let theme = scratch.theme("a.png", "[]");
+    // The frames sent while a player of `settings` runs, and their second.
+    let frames = |settings: Settings, pause: Option<TriggerAction>| {
+        let lcd = square_lcd(360);
+        let video = options(&scratch, 0);
+        let scene = Scene::open(&theme, &scratch.library(), lcd.info(), &video, &mut fonts());
+        let scene = scene.unwrap();
+        let clock = FakeClock::starting_at(LocalTime::new(2026, 12, 12, 22, 0, 0));
+        let mut player = Player::new(
+            lcd,
+            scene.renderer,
+            scene.backdrop,
+            FakeSensors::default(),
+            clock,
+        )
+        .with_settings(settings);
+        player.set_hold(pause);
+        player
+            .run(|c| c.monotonic() < Duration::from_secs(2))
+            .unwrap();
+        let info = square_lcd(360).info().clone();
+        let two = number_picture(2, &info, &mut fonts());
+        player.show_number(two, Duration::from_secs(3));
+        player
+            .run(|c| c.monotonic() < Duration::from_secs(8))
+            .unwrap();
+        let (lcd, _) = player.into_parts();
+        let writes = lcd.into_transport().events.into_iter();
+        let writes = writes.filter_map(|event| match event {
+            aioscreen_lcd::fake::Event::Write(bytes) => Some(bytes),
+            _ => None,
+        });
+        writes.collect::<Vec<_>>()
+    };
+    let picture = |bytes: &Vec<u8>| {
+        let start = bytes.windows(2).position(|b| b == [0xFF, 0xD8])?;
+        Some(image::load_from_memory(&bytes[start..]).unwrap().to_rgb8())
+    };
+    let is_theme = |p: &RgbImage| p.get_pixel(20, 20).0[1] > 150;
+
+    let sent = frames(Settings::default(), None);
+    let shown: Vec<RgbImage> = sent.iter().filter_map(picture).collect();
+    let order: String = shown
+        .iter()
+        .map(|p| if is_theme(p) { 'T' } else { '2' })
+        .collect();
+    let mut runs: Vec<char> = order.chars().collect();
+    runs.dedup();
+    assert_eq!(runs, ['T', '2', 'T'], "{order}");
+    let upright = shown.iter().find(|p| !is_theme(p)).unwrap();
+    let ink = upright.pixels().filter(|p| p.0[0] > 100).count();
+    assert!((4_000..40_000).contains(&ink), "a large digit: {ink}");
+
+    // Turned with the picture: half a turn more is the same digit reversed.
+    let half = Settings {
+        rotation: Rotation::from_degrees(180),
+        ..Settings::default()
+    };
+    let turned: Vec<RgbImage> = frames(half, None).iter().filter_map(picture).collect();
+    let turned = turned.iter().find(|p| !is_theme(p)).unwrap();
+    let back = image::imageops::rotate180(turned);
+    let differs = |a: &RgbImage, b: &RgbImage| {
+        let pairs = a.pixels().zip(b.pixels());
+        pairs.filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 60).count()
+    };
+    assert!(differs(upright, &back) < 200);
+    assert!(differs(upright, turned) > 2_000);
+
+    // An LCD that is off lights up for it and goes off again.
+    let sent = frames(Settings::default(), Some(TriggerAction::LcdOff));
+    let off = encode_command(Wire::LcdOff, &[0, 0]);
+    let numbers = sent
+        .iter()
+        .rposition(|b| picture(b).is_some_and(|p| !is_theme(&p)));
+    let offs: Vec<usize> = (0..sent.len()).filter(|i| sent[*i] == off).collect();
+    assert_eq!(offs.len(), 2, "off before and after");
+    let number = numbers.unwrap();
+    assert!(offs[0] < number && number < offs[1]);
+    let light = encode_command(Wire::SetBacklight, &[100]);
+    assert!(sent[offs[0]..number].contains(&light));
+}
+
+/// A build nobody waits for any more ends, so nudging the rotation of a video
+/// leaves no queue of caches being built.
+#[test]
+fn a_frame_cache_build_ends_when_it_is_no_longer_wanted() {
+    let scratch = Scratch::new("dropped");
+    let clip = scratch.0.join("library/media/a.mp4");
+    let made = Command::new(ffmpeg())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=480x480:r=30:d=120",
+        ])
+        .args(["-c:v", "mpeg4", "-q:v", "5"])
+        .arg(&clip)
+        .status();
+    assert!(made.unwrap().success());
+    let theme = scratch.theme("a.mp4", "[]");
+    let lcd = square_lcd(360);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let began = std::time::Instant::now();
+    let build = Scene::prepare_off_thread(
+        &theme,
+        &scratch.library(),
+        lcd.info(),
+        options(&scratch, 5),
+        move || tx.send(()).unwrap(),
+    );
+    drop(build);
+    rx.recv_timeout(Duration::from_secs(20)).expect("it ended");
+    println!("ended after {:?}", began.elapsed());
+    let caches = fs::read_dir(scratch.0.join("cache")).into_iter().flatten();
+    assert_eq!(caches.count(), 0, "nothing is left of it");
 }

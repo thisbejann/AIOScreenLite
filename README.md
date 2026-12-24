@@ -43,9 +43,9 @@ You need Windows 10 1903 or later, an AMD Ryzen CPU for CPU temperature and powe
 
 ### Your Themes
 
-AIOScreenLite keeps its own library in `%APPDATA%\AIOScreenLite\library`. At its first start it copies the Themes and media of the Vendor App and of Jungle Leopard Display (JLD) there. It only reads their folders, and it gives no fan LCD any settings, so JLD keeps its fans.
+AIOScreenLite keeps its own library in `%APPDATA%\AIOScreenLite\library`. At its first start it copies the Themes and media of the Vendor App and of Jungle Leopard Display (JLD) there, while the tray icon says so. It only reads their folders, and it gives no fan LCD any settings, so JLD keeps its fans.
 
-To copy what is new since, or to take over the fans with JLD's Theme, rotation and brightness for each:
+To take over the fans with JLD's Theme, rotation and brightness for each, quit JLD and click **Take over** in the settings window. Or use a terminal, also to copy what is new since:
 
 ```powershell
 cargo run --release -p aioscreen -- import          # Themes and media that are new
@@ -77,10 +77,10 @@ The icon is solid while the LCD plays and faded while it is Paused, Stopped or o
 
 | Page | What it sets |
 | --- | --- |
-| **Theme** | The Theme the LCD plays, from a gallery of the Themes' previews. Only Themes that fit the LCD are listed. |
+| **Theme** | The Theme the LCD plays, from a gallery of the Themes' previews. Only Themes that fit the LCD are listed. With fan LCDs set up the page is called **LCDs**: pick one at the top to set its Theme, rotation and brightness. **Identify** shows each fan its number for five seconds. |
 | **Triggers** | The **Trigger Action** for each **Trigger**: another app focused, maximized, fullscreen or playing audio, and the display asleep. Each can Keep running, Pause, Stop or turn the LCD Off; when several fire, the strongest wins (LCD Off, then Stop, then Pause). Also the **Debounce**: how long a change must hold before the LCD follows it. |
 | **App Rules** | A Trigger Action for one program, while it runs or while it has the focus. Pick a program that has a window open, or browse to any `.exe`. An App Rule takes precedence over every Trigger. |
-| **General** | LCD brightness, the frame rate of video Backgrounds (up to 60), and how much disk the Frame Caches may use. |
+| **General** | LCD brightness (with one LCD), the frame rate of video Backgrounds (up to 60), and how much disk the Frame Caches may use. |
 
 The window follows Windows' light or dark mode.
 
@@ -127,7 +127,7 @@ aioscreen play "<theme>" --port COM5 --rotate 5
 
 `--rotate` turns the picture clockwise by whole degrees, and square Themes scale to the fan. When it ends, `play` prints the fps it reached and what limited it. Without `--port`, every command uses the AIO LCD.
 
-The tray app plays fan LCDs beside the AIO LCD. A fan plays once it has an `[[lcd]]` table in `settings.toml`; `aioscreen import --fans` writes one for each fan JLD knows. The settings window has no page for the fans yet, so to add one by hand, quit Jungle Leopard Display, copy the fan's uid from `aioscreen lcds` (with AIOScreenLite quit) and add a table as `docs/settings.md` shows, with a square Theme.
+The tray app plays fan LCDs beside the AIO LCD. A fan plays once it has an `[[lcd]]` table in `settings.toml`. The settings window offers to write one for each connected fan (**Take over**, or **Add** without JLD); `aioscreen import --fans` writes one for each fan JLD knows. To stop playing a fan, delete its table (`docs/settings.md`).
 
 ## Troubleshooting
 
