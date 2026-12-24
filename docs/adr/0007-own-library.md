@@ -19,7 +19,7 @@ A table makes the app open that fan's port (ADR 0006), so only an explicit comma
 - `library\imported.json` notes each source Theme by id and a hash of its content. A later run adds what it does not list, so a Theme the user deleted from the library stays deleted, and a Theme changed in a vendor app comes across beside the old copy.
 - A media file is copied once however many Themes name it. Two files of one name and different bytes both stay, the second renamed and its Theme pointed at it.
 - A Theme whose id another Theme already has gets the id with `_2` added. The Vendor App's Themes are taken first, so the AIO LCD's chosen id keeps resolving.
-- Only picture and video files are copied, because the tray app runs elevated.
+- Only picture and video files that are really in the vendor folder are copied, because the tray app runs elevated. One reached through a link to another place is refused and reported.
 - A missing or half-written vendor file is reported and the rest is copied. A Theme without its Background is left for a later run.
 
 ## The fans' settings

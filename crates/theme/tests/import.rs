@@ -360,6 +360,37 @@ fn a_media_path_outside_the_vendor_folder_is_refused() {
     assert!(done.problems.join("\n").contains("secret.txt"));
 }
 
+/// A junction needs no administrator to make, and the tray app that follows
+/// it is one.
+#[cfg(windows)]
+#[test]
+fn a_media_folder_linked_from_elsewhere_is_refused() {
+    let sandbox = Sandbox::new();
+    put_theme(
+        &sandbox.vendor(),
+        "1_480_480_A_a.json",
+        &theme("a", "A", "media/linked/secret.jpg"),
+        b"",
+    );
+    let linked = sandbox.vendor().join("media").join("linked");
+    fs::remove_dir_all(&linked).unwrap();
+    put(&sandbox.0, "elsewhere/secret.jpg", b"secret");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([&linked, &sandbox.0.join("elsewhere")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    assert_eq!(fs::read(linked.join("secret.jpg")).unwrap(), b"secret");
+
+    let done = sandbox.import();
+
+    assert_eq!(done.themes, 0);
+    assert_eq!(done.problems.len(), 1, "{:?}", done.problems);
+    let library = sandbox.library();
+    assert!(!library.media_path("media/linked/secret.jpg").exists());
+}
+
 #[test]
 fn a_library_inside_a_vendor_folder_is_refused() {
     let sandbox = Sandbox::new();
