@@ -67,7 +67,7 @@ pub fn rotation_from_jld(rotate: f64) -> i32 {
 
 /// Fails unless `needed` bytes fit in `free`, with some to spare.
 pub fn enough_space(needed: u64, free: u64) -> Result<(), String> {
-    if needed.saturating_add(SPARE_BYTES) <= free {
+    if needed == 0 || needed.saturating_add(SPARE_BYTES) <= free {
         return Ok(());
     }
     Err(format!(

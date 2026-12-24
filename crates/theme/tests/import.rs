@@ -372,3 +372,26 @@ fn a_library_inside_a_vendor_folder_is_refused() {
     let inside = Library::new(sandbox.vendor().join("library"));
     assert!(inside.plan_import(&sandbox.sources()).is_err());
 }
+
+/// The tray app imports as administrator, so only what a Theme can show is
+/// copied, whatever a vendor file asks for.
+#[test]
+fn a_reference_that_is_no_picture_or_video_is_not_copied() {
+    let sandbox = Sandbox::new();
+    put_theme(
+        &sandbox.vendor(),
+        "1_a.json",
+        &theme("100_aaaa", "One", "media/video/evil.dll"),
+        b"MZ",
+    );
+
+    let done = sandbox.import();
+
+    assert_eq!(done.themes, 0);
+    assert!(!sandbox
+        .library()
+        .root()
+        .join("media/video/evil.dll")
+        .exists());
+    assert!(done.problems.join("\n").contains("evil.dll"));
+}

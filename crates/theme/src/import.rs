@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::parse::theme_from_value;
-use crate::{file_number, Library};
+use crate::{file_number, Library, PICTURE_EXTENSIONS, VIDEO_EXTENSIONS};
 
 /// What was taken from the vendor folders, in the library's root.
 const NOTES: &str = "imported.json";
@@ -332,13 +332,13 @@ impl<'a> Planner<'a> {
             let relative = reference.replace('\\', "/");
             let relative = relative.trim_start_matches('/');
             let from = source.join(relative);
-            let found = safe(relative)
+            let found = (safe(relative) && shown(relative))
                 .then(|| fs::metadata(&from).ok())
                 .flatten()
                 .filter(|m| m.is_file());
             let Some(found) = found else {
                 let why = format!(
-                    "{}: {} is missing from {}",
+                    "{}: {} is not a picture or video in {}",
                     file.display(),
                     reference,
                     source.display()
@@ -495,6 +495,18 @@ fn is_media(text: &str) -> bool {
         && Path::new(&String::from_utf8_lossy(text).into_owned())
             .extension()
             .is_some()
+}
+
+/// Whether a Theme can show the file. The tray app imports as administrator,
+/// so it copies nothing else a vendor file may name.
+fn shown(relative: &str) -> bool {
+    let ending = Path::new(relative).extension().and_then(|e| e.to_str());
+    ending.is_some_and(|ending| {
+        PICTURE_EXTENSIONS
+            .iter()
+            .chain(VIDEO_EXTENSIONS)
+            .any(|known| ending.eq_ignore_ascii_case(known))
+    })
 }
 
 /// Only plain names, so no reference reaches outside its folder.

@@ -245,6 +245,8 @@ fn the_space_needed_is_said_before_copying_and_too_little_stops_it() {
     let why = import::enough_space(5_000_000_000, 1_000_000_000).unwrap_err();
     assert!(why.contains("5000 MB") && why.contains("1000 MB"), "{why}");
     import::enough_space(1_000_000, 13_000_000_000).unwrap();
+    // Nothing to copy needs no room.
+    import::enough_space(0, 1_000).unwrap();
 }
 
 #[test]
