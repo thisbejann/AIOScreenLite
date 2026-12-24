@@ -57,12 +57,12 @@ pub fn default_library() -> Option<Library> {
     Settings::default_path().map(|settings| library_beside(&settings))
 }
 
-/// How far we turn a fan's picture for the `rotate` JLD saved. Both are
-/// degrees clockwise, applied on top of the 180 degrees a fan reports. That
-/// JLD counts from there too is not yet checked on a fan (#62); this is the
-/// only place to change if it does not.
+/// How far we turn a fan's picture for the `rotate` JLD saved. Both turn the
+/// same way, but ours counts from the 180 degrees a fan reports and JLD's
+/// does not, so the same picture is half a turn further in ours. Seen on
+/// three fans.
 pub fn rotation_from_jld(rotate: f64) -> i32 {
-    (rotate.round() as i64).rem_euclid(360) as i32
+    (rotate.round() as i64 + 180).rem_euclid(360) as i32
 }
 
 /// Fails unless `needed` bytes fit in `free`, with some to spare.

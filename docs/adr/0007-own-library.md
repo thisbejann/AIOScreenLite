@@ -29,7 +29,7 @@ The first copy runs on a thread of its own, so the tray icon is there at once an
 
 ## The fans' settings
 
-JLD keeps `themeId`, `rotate` and `brightness` per uid in the `deviceConfig` string of its `config.json`. `rotation_from_jld` (`crates/player/src/import.rs`) is the one place that turns JLD's `rotate` into our rotation. It passes the degrees through. Whether JLD counts them from the same place as we do, on top of the 180 degrees a fan reports, is not yet checked on a fan (#62).
+JLD keeps `themeId`, `rotate` and `brightness` per uid in the `deviceConfig` string of its `config.json`. `rotation_from_jld` (`crates/player/src/import.rs`) is the one place that turns JLD's `rotate` into our rotation. It adds 180 degrees: both turn the same way, but ours counts from the 180 degrees a fan reports and JLD's does not. On three fans with 170, 5 and 178 in JLD, the pictures were upside down with those values and upright with 350, 185 and 358 (2026-12-24, by eye). Tables written before this fix keep their values, as every table does: turn those fans in the settings window.
 
 ## Considered
 

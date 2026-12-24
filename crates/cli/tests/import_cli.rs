@@ -51,7 +51,7 @@ fn import_copies_the_themes_and_only_fans_gives_the_fans_tables() {
     assert!(said.contains("copied 0 Themes"), "{said}");
     let written = fs::read_to_string(&settings).unwrap();
     assert!(written.contains("uid = \"FA0000000001\""), "{written}");
-    assert!(written.contains("rotation = 5"), "{written}");
+    assert!(written.contains("rotation = 185"), "{written}");
     let _ = fs::remove_dir_all(&dir);
 }
 

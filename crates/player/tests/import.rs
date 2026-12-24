@@ -127,7 +127,7 @@ fn each_fans_theme_rotation_and_brightness_carry_over_by_uid() {
     sandbox.theme("jld", "100_aaaa", "One");
     sandbox.theme("jld", "200_bbbb", "Two");
     sandbox.jld_devices(&[
-        (FAN_1, device("100_aaaa", 178, 95)),
+        (FAN_1, device("100_aaaa", 170, 95)),
         (FAN_2, device("200_bbbb", 5, 40)),
     ]);
     fs::create_dir_all(sandbox.settings().parent().unwrap()).unwrap();
@@ -144,8 +144,8 @@ fn each_fans_theme_rotation_and_brightness_carry_over_by_uid() {
     assert_eq!(
         saved.lcds,
         [
-            table(FAN_1, "100_aaaa", 178, 95),
-            table(FAN_2, "200_bbbb", 5, 40)
+            table(FAN_1, "100_aaaa", 350, 95),
+            table(FAN_2, "200_bbbb", 185, 40)
         ]
     );
     // The AIO LCD's choices stay.
@@ -173,7 +173,17 @@ fn a_table_the_user_has_is_not_overwritten_and_a_second_run_changes_nothing() {
     let lcds = sandbox.saved().lcds;
     assert_eq!(lcds.len(), 2);
     assert_eq!((lcds[0].rotation, lcds[0].theme.clone()), (3, None));
-    assert_eq!(lcds[1], table(FAN_2, "100_aaaa", 0, 50));
+    // Turned once, by the first run.
+    assert_eq!(lcds[1], table(FAN_2, "100_aaaa", 180, 50));
+}
+
+/// The first three are what JLD had for three fans, and what showed their
+/// pictures upright.
+#[test]
+fn a_fan_is_turned_half_a_turn_further_than_in_jld() {
+    let ours = [170.0, 5.0, 178.0, 0.0, 180.0, 359.6, -5.0].map(import::rotation_from_jld);
+
+    assert_eq!(ours, [350, 185, 358, 180, 0, 180, 175]);
 }
 
 #[test]
