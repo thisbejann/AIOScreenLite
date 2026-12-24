@@ -4,7 +4,7 @@ What the player reads from `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL\` and how it d
 
 ## Files
 
-- `themes\<n>_<w>_<h>_<label>_<id>.json`: one Theme. The number orders the list. `deviceWidth` × `deviceHeight` is the canvas it was designed for; the picker shows only Themes equal to the LCD's content size (2400×1080 here).
+- `themes\<n>_<w>_<h>_<label>_<id>.json`: one Theme. The number orders the list. `deviceWidth` × `deviceHeight` is the canvas it was designed for; the picker shows only Themes equal to the LCD's content size (2400×1080 here), and on a square LCD every square Theme, scaled.
 - `media\image\*`, `media\video\*`: Backgrounds and picture widgets, referenced by relative path.
 
 ## Background

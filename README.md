@@ -103,7 +103,15 @@ Everything the window sets lives in `%APPDATA%\AIOScreenLite\settings.toml`, whi
 
 ## The `aioscreen` command line
 
-`aioscreen.exe` (`cargo build --release -p aioscreen`) exercises each layer without the tray: `aioscreen themes`, `aioscreen play <theme>`, `aioscreen show <image>`, `aioscreen brightness <0-100>`, `aioscreen off`, `aioscreen info`, and `aioscreen diag`, which prints a running player's Playback State, its reason, frames, CPU and memory. `aioscreen --help` lists every option. Quit the tray app first: only one program can hold the LCD.
+`aioscreen.exe` (`cargo build --release -p aioscreen`) exercises each layer without the tray: `aioscreen themes`, `aioscreen play <theme>`, `aioscreen show <image>`, `aioscreen brightness <0-100>`, `aioscreen off`, `aioscreen info`, `aioscreen lcds`, and `aioscreen diag`, which prints a running player's Playback State, its reason, frames, CPU and memory. `aioscreen --help` lists every option. Quit the tray app first: only one program can hold the LCD.
+
+It also plays on a Jungle Leopard fan LCD. Quit Jungle Leopard Display, find the fan's port with `aioscreen lcds`, then:
+
+```powershell
+aioscreen play "<theme>" --port COM5 --library "$env:APPDATA\Jungle_Leopard_Display" --rotate 5
+```
+
+`--rotate` turns the picture clockwise by whole degrees, and square Themes scale to the fan. When it ends, `play` prints the fps it reached and what limited it. Without `--port`, every command uses the AIO LCD.
 
 ## Troubleshooting
 
@@ -124,7 +132,7 @@ The LCD cannot be screenshotted, so the player proves itself:
 
 - **Frame Tap** (`--tap DIR`) writes every frame it sends to the LCD into a folder, stamped with the Playback State. It is the LCD's screenshot.
 - **Diag** (`--diag-pipe NAME`, read with `aioscreen diag --pipe NAME`) reports the Playback State, why, the Theme, frames, CPU and memory from inside the player.
-- `--dry-run` plays on a made-up LCD, so all of this runs without the cooler and beside the Vendor App.
+- `--dry-run` plays on a made-up LCD (`--dry-run=fan` on a made-up fan LCD), so all of this runs without the cooler and beside the Vendor App.
 
 Tests (`cargo test --workspace`, also run by CI on every PR):
 
