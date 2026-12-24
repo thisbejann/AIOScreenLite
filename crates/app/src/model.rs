@@ -4,7 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use aioscreen_player::{AppRule, RuleWhen, Settings, TriggerAction, MAX_FPS};
+use aioscreen_lcd::LcdKind;
+use aioscreen_player::{AppRule, LcdSettings, RuleWhen, Settings, TriggerAction, MAX_FPS};
 
 /// The general Triggers in the order the window lists them, with the label
 /// it shows.
@@ -83,9 +84,19 @@ fn read(path: &Path) -> Result<Settings, String> {
     }
 }
 
+/// The AIO LCD's own table. What it leaves out is said at the top level, so
+/// an edit goes where the value in force comes from.
+fn own_table(settings: &mut Settings, uid: Option<String>) -> Option<&mut LcdSettings> {
+    let uid = uid?;
+    settings.lcds.iter_mut().find(|lcd| lcd.uid == uid)
+}
+
 pub struct SettingsModel {
     path: PathBuf,
     settings: Settings,
+    /// The AIO LCD's uid, once it is known: a `[[lcd]]` table of its own
+    /// comes before the file's top level.
+    aio: Option<String>,
     /// Why the file could not be read, when it could not. The window shows
     /// it, and nothing is saved over the file until it reads again: it may
     /// hold App Rules and Triggers the user typed by hand.
@@ -104,8 +115,23 @@ impl SettingsModel {
         Self {
             path,
             settings,
+            aio: None,
             problem,
         }
+    }
+
+    /// The model of the AIO LCD with this uid.
+    pub fn for_aio(mut self, uid: Option<String>) -> Self {
+        self.aio = uid;
+        self
+    }
+
+    /// The settings as the AIO LCD has them.
+    pub fn aio(&self) -> Settings {
+        let uid = self.aio.as_deref().unwrap_or_default();
+        self.settings
+            .for_lcd(LcdKind::Aio, uid)
+            .expect("the AIO LCD always has settings")
     }
 
     pub fn path(&self) -> &Path {
@@ -231,11 +257,19 @@ impl SettingsModel {
     }
 
     pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
-        self.edit(|s| s.theme = Some(id.to_owned()))
+        let aio = self.aio.clone();
+        self.edit(|s| match own_table(s, aio).map(|lcd| &mut lcd.theme) {
+            Some(theme @ Some(_)) => *theme = Some(id.to_owned()),
+            _ => s.theme = Some(id.to_owned()),
+        })
     }
 
     pub fn set_brightness(&mut self, level: u8) -> Result<(), String> {
-        self.edit(|s| s.brightness = level.min(100))
+        let (aio, level) = (self.aio.clone(), level.min(100));
+        self.edit(|s| match own_table(s, aio).map(|lcd| &mut lcd.brightness) {
+            Some(brightness @ Some(_)) => *brightness = Some(level),
+            _ => s.brightness = level,
+        })
     }
 
     pub fn set_hide_camera_hole(&mut self, hide: bool) -> Result<(), String> {

@@ -196,6 +196,17 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         self
     }
 
+    /// The settings turned the LCD: the next edit is drawn turned, over a
+    /// Background loaded again to match.
+    pub(super) fn turn_previews(&mut self, rotation: Rotation) {
+        if let Some(host) = &mut self.preview_host {
+            host.host.rotation = rotation;
+        }
+        if let Some(preview) = &mut self.preview {
+            preview.shown_bg = None;
+        }
+    }
+
     /// Previews the Theme document in the file at `path` while it exists,
     /// and again each time it is saved (a developer's way to drive an Edit
     /// Preview without the Theme Editor). Needs a [preview host](Self::with_preview_host).

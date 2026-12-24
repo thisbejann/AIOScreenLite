@@ -316,6 +316,15 @@ impl Waker {
 }
 
 impl WatchedSignals {
+    /// The same watchers for another player: each follows every change.
+    pub fn share(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            seen: 0,
+            audio: self.audio.clone(),
+        }
+    }
+
     pub fn waker(&self) -> Waker {
         Waker(Arc::clone(&self.shared))
     }

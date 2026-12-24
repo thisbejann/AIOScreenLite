@@ -1,21 +1,28 @@
-//! The player, on a thread of its own. The tray and settings window talk to
-//! it through [`Command`]s and read its [`Status`]; settings reach it through
-//! the settings file, which it reads whenever it is saved.
+//! The players, each LCD's on a thread of its own (ADR 0006). The tray and
+//! settings window talk to them through [`Command`]s and read their
+//! [`Status`]; settings reach them through the settings file, which they read
+//! whenever it is saved. [`run`] plays one LCD, the AIO LCD or a fan LCD;
+//! [`fans`] finds the fan LCDs and keeps a player for each.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
+use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, LcdKind, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Preparing, PreviewHost,
-    PreviewStatus, Rotation, Scene, Settings, SettingsFile, SharedReadings, SystemClock,
-    ThemeWatch, TriggerAction, VideoOptions,
+    PreviewStatus, Rotation, Scene, SensorHub, Settings, SettingsFile, SharedReadings, SystemClock,
+    ThemeWatch, TriggerAction, VideoOptions, WatchedSignals,
 };
 use aioscreen_theme::{Library, Theme};
+
+mod fans;
+
+pub use fans::{FanPorts, FanStatus, SerialFans};
 
 /// What the tray asks of the player.
 #[derive(Debug)]
@@ -53,9 +60,11 @@ pub struct ThemeEntry {
 /// The canvas size the Theme Editor edits.
 pub const EDITABLE_SIZE: (u32, u32) = (2400, 1080);
 
-/// What the player is doing, for the tray.
+/// What the AIO LCD's player is doing, for the tray, and the fan LCDs'.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
+    /// The LCD is there; `device` stays after it is lost.
+    pub connected: bool,
     pub state: Option<PlaybackState>,
     pub reason: String,
     pub theme_id: String,
@@ -71,6 +80,18 @@ pub struct Status {
     /// The LCD, once the player has found it: the Theme Editor draws its
     /// canvas at this LCD's frame size.
     pub device: Option<DeviceInfo>,
+    /// Every fan LCD the settings have a table for, in the file's order.
+    pub fans: Vec<FanStatus>,
+}
+
+/// The hardware the engine drives; tests hand it made-up pieces.
+pub struct Hardware<T: Transport> {
+    /// Opens the AIO LCD, at start and again after it is lost.
+    pub aio: Box<dyn FnMut() -> Result<Lcd<T>, LcdError> + Send>,
+    /// The ports fan LCDs are on; `None` plays no fan.
+    pub fans: Option<Arc<dyn FanPorts<T>>>,
+    /// Opens the one set of sensors, on a thread of its own.
+    pub sensors: Box<dyn FnOnce() -> LiveSensors + Send>,
 }
 
 pub struct Options {
@@ -89,59 +110,82 @@ pub struct Options {
 
 pub struct Engine {
     tx: Sender<Command>,
-    waker: Arc<Mutex<Option<aioscreen_player::Waker>>>,
+    pc: Arc<Pc>,
     status: Arc<Mutex<Status>>,
-    readings: SharedReadings,
+    fans: Option<fans::Fans>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Engine {
-    /// Starts the player thread. `connect` opens the LCD, at start and again
-    /// after it is lost; `changed` is called (on the player thread) whenever
-    /// the [`Status`] changes.
-    pub fn start<T, F>(connect: F, options: Options, changed: impl Fn() + Send + 'static) -> Self
+    /// Plays the AIO LCD alone: `connect` opens it. See [`Engine::start_on`].
+    pub fn start<T, F>(
+        connect: F,
+        options: Options,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self
     where
-        T: Transport + 'static,
-        F: Fn() -> Result<Lcd<T>, LcdError> + Send + Clone + 'static,
+        T: Transport + Send + 'static,
+        F: FnMut() -> Result<Lcd<T>, LcdError> + Send + 'static,
     {
+        let hardware = Hardware {
+            aio: Box::new(connect),
+            fans: None,
+            sensors: Box::new(LiveSensors::start),
+        };
+        Self::start_on(hardware, options, changed)
+    }
+
+    /// Starts a player thread for the AIO LCD, and one for each fan LCD the
+    /// settings have a table for. `changed` is called (on a player thread)
+    /// whenever the [`Status`] changes.
+    pub fn start_on<T: Transport + Send + 'static>(
+        hardware: Hardware<T>,
+        options: Options,
+        changed: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
-        let waker = Arc::new(Mutex::new(None));
-        let readings = SharedReadings::new();
-        let shared = Shared {
-            readings: readings.clone(),
-            status: Arc::clone(&status),
-            waker: Arc::clone(&waker),
+        let pc = Arc::new(Pc {
+            options,
+            sensors: SensorHub::start(hardware.sensors),
+            signals: Mutex::new(None),
+            held: AtomicBool::new(false),
             changed: Box::new(changed),
+        });
+        let shared = Shared {
+            kind: LcdKind::Aio,
+            pc: Arc::clone(&pc),
+            status: Arc::clone(&status),
         };
+        let connect = hardware.aio;
         let thread = std::thread::Builder::new()
             .name("player".into())
-            .spawn(move || run(connect, options, rx, shared))
+            .spawn(move || run(connect, rx, shared))
             .expect("spawn the player thread");
+        let fans = hardware
+            .fans
+            .map(|ports| fans::Fans::start(ports, Arc::clone(&pc), Arc::clone(&status)));
         Self {
             tx,
-            waker,
+            pc,
             status,
-            readings,
+            fans,
             thread: Some(thread),
         }
     }
 
     pub fn send(&self, command: Command) {
-        let _ = self.tx.send(command);
-        if let Some(waker) = self.waker.lock().unwrap().as_ref() {
-            waker.wake();
+        if let Some(fans) = &self.fans {
+            fans.send(&command);
         }
+        let _ = self.tx.send(command);
+        self.pc.wake();
     }
 
     /// The tray's Pause and Resume. The wanted state flips here, at once,
     /// so a second click undoes the first even before the player has seen it.
     pub fn toggle_hold(&self) -> bool {
-        let held = {
-            let mut status = self.status.lock().unwrap();
-            status.held = !status.held;
-            status.held
-        };
+        let held = !self.pc.held.fetch_xor(true, Ordering::Relaxed);
         self.send(Command::Hold(held));
         held
     }
@@ -149,11 +193,15 @@ impl Engine {
     /// The readings the LCD shows, for the Theme Editor's canvas to draw
     /// with: the one set of sensors is the player's.
     pub fn readings(&self) -> SharedReadings {
-        self.readings.clone()
+        self.pc.sensors.readings()
     }
 
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        Status {
+            held: self.pc.held.load(Ordering::Relaxed),
+            fans: self.fans.as_ref().map_or(Vec::new(), fans::Fans::status),
+            ..self.status.lock().unwrap().clone()
+        }
     }
 
     /// Starts or updates the Edit Preview with `theme`, the document as it
@@ -167,12 +215,13 @@ impl Engine {
         self.send(Command::EndPreview);
     }
 
-    /// Turns the LCD off and waits for the player to end (at most a few
+    /// Turns every LCD off and waits for the players to end (at most a few
     /// seconds: a Frame Cache being built is abandoned with the process).
     pub fn quit(mut self) {
         self.send(Command::Quit);
-        if let Some(thread) = self.thread.take() {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let fans = self.fans.take().map(fans::Fans::into_thread);
+        for thread in self.thread.take().into_iter().chain(fans) {
             while !thread.is_finished() && std::time::Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -183,11 +232,40 @@ impl Engine {
     }
 }
 
+/// What every LCD's player shares.
+struct Pc {
+    options: Options,
+    sensors: SensorHub,
+    /// Started by the first player.
+    signals: Mutex<Option<WatchedSignals>>,
+    /// The tray's Pause is on.
+    held: AtomicBool,
+    changed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Pc {
+    fn signals(&self) -> std::io::Result<WatchedSignals> {
+        let mut signals = self.signals.lock().unwrap();
+        if signals.is_none() {
+            *signals = Some(WatchedSignals::start(self.options.test_signals)?);
+        }
+        Ok(signals.as_ref().expect("started above").share())
+    }
+
+    /// Ends every player's wait early.
+    fn wake(&self) {
+        if let Some(signals) = self.signals.lock().unwrap().as_ref() {
+            signals.waker().wake();
+        }
+    }
+}
+
+/// One LCD's player, as the rest of the engine sees it.
 struct Shared {
-    readings: SharedReadings,
+    /// Whose settings it plays by: the AIO LCD's, or a fan LCD's own table.
+    kind: LcdKind,
+    pc: Arc<Pc>,
     status: Arc<Mutex<Status>>,
-    waker: Arc<Mutex<Option<aioscreen_player::Waker>>>,
-    changed: Box<dyn Fn() + Send>,
 }
 
 impl Shared {
@@ -198,7 +276,7 @@ impl Shared {
         let differs = *status != before;
         drop(status);
         if differs {
-            (self.changed)();
+            (self.pc.changed)();
         }
     }
 
@@ -222,10 +300,12 @@ fn quit_within(rx: &Receiver<Command>, wait: Duration) -> bool {
     )
 }
 
-fn read_settings(path: &std::path::Path) -> Settings {
+/// The settings in the file as the LCD `uid` has them.
+fn read_settings(path: &std::path::Path, kind: LcdKind, uid: &str) -> Settings {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| Settings::parse(&text).ok())
+        .and_then(|settings| settings.for_lcd(kind, uid))
         .unwrap_or_default()
 }
 
@@ -240,7 +320,7 @@ fn chosen<'a>(themes: &'a [Theme], settings: &Settings) -> Option<&'a Theme> {
 
 fn video_options(options: &Options, settings: &Settings) -> VideoOptions {
     VideoOptions {
-        rotation: Rotation::NONE,
+        rotation: settings.rotation,
         ffmpeg: options.ffmpeg.clone(),
         cache_root: options.cache_root.clone(),
         cache_limit_bytes: settings.cache_limit_bytes(),
@@ -267,6 +347,7 @@ struct Build {
 #[derive(Clone, PartialEq)]
 struct Loaded {
     theme: Theme,
+    rotation: Rotation,
     fps: u32,
     cache_limit_mb: u64,
 }
@@ -295,18 +376,31 @@ impl OnLcd {
 }
 
 impl Loaded {
+    fn new(theme: &Theme, settings: &Settings) -> Self {
+        Self {
+            theme: theme.clone(),
+            rotation: settings.rotation,
+            fps: settings.fps,
+            cache_limit_mb: settings.cache_limit_mb,
+        }
+    }
+
     fn is(&self, theme: &Theme, settings: &Settings) -> bool {
         self.theme == *theme
+            && self.rotation == settings.rotation
             && self.fps == settings.fps
             && self.cache_limit_mb == settings.cache_limit_mb
     }
 }
 
-fn run<T, F>(connect: F, options: Options, rx: Receiver<Command>, shared: Shared)
+/// Plays one LCD until Quit. `connect` opens it, at start and again after it
+/// is lost.
+fn run<T, F>(mut connect: F, rx: Receiver<Command>, shared: Shared)
 where
     T: Transport + 'static,
-    F: Fn() -> Result<Lcd<T>, LcdError> + Send + Clone + 'static,
+    F: FnMut() -> Result<Lcd<T>, LcdError> + 'static,
 {
+    let options = &shared.pc.options;
     let mut lcd = loop {
         match connect() {
             Ok(lcd) => break lcd,
@@ -320,16 +414,15 @@ where
     };
     shared.note(None);
     let info = lcd.info().clone();
-    shared.update(|s| s.device = Some(info.clone()));
+    shared.update(|s| {
+        s.connected = true;
+        s.device = Some(info.clone());
+    });
     let (w, h) = info.content_size();
     // Watched from the start, so a Theme saved while the first one loads (or
     // while none can play) is not missed.
-    let waker = Arc::clone(&shared.waker);
-    let watch = match ThemeWatch::start(&options.library, move || {
-        if let Some(waker) = waker.lock().unwrap().as_ref() {
-            waker.wake();
-        }
-    }) {
+    let pc = Arc::clone(&shared.pc);
+    let watch = match ThemeWatch::start(&options.library, move || pc.wake()) {
         Ok(watch) => Some(watch),
         Err(why) => {
             shared.note(Some(format!("Themes saved on disk need a restart: {why}")));
@@ -351,13 +444,9 @@ where
     };
     // After a build, so the Frame Cache is there and this is quick.
     let open = |theme: &Theme, settings: &Settings, fonts: &mut FontBook| {
-        let video = video_options(&options, settings);
+        let video = video_options(options, settings);
         let scene = Scene::open(theme, &options.library, &info, &video, fonts);
-        let loaded = Loaded {
-            theme: theme.clone(),
-            fps: settings.fps,
-            cache_limit_mb: settings.cache_limit_mb,
-        };
+        let loaded = Loaded::new(theme, settings);
         match &scene {
             Ok(_) => {
                 shared.note(None);
@@ -372,6 +461,7 @@ where
     };
 
     let mut themes;
+    let mut settings;
     let (scene, mut loaded, mut on_lcd) = loop {
         themes = match options.library.themes_for(w, h) {
             Ok(themes) => themes,
@@ -384,7 +474,7 @@ where
         if themes.is_empty() && shared.status.lock().unwrap().note.is_none() {
             shared.note(Some(no_theme(w, h)));
         }
-        let settings = read_settings(&options.settings_path);
+        settings = read_settings(&options.settings_path, shared.kind, &info.uid);
         // A Theme that will not load leaves the next one to try. Its Frame Cache
         // is built off this thread, so Quit is answered while it builds.
         let mut first = None;
@@ -394,7 +484,7 @@ where
                 theme,
                 &options.library,
                 &info,
-                video_options(&options, &settings),
+                video_options(options, &settings),
                 || {},
             );
             let result = loop {
@@ -430,44 +520,45 @@ where
         }
     };
 
-    let reconnect = connect.clone();
     let mut player = Player::new(
         lcd,
         scene.renderer,
         scene.backdrop,
-        LiveSensors::start().publishing_to(shared.readings.clone()),
+        shared.pc.sensors.clone(),
         SystemClock::new(),
     )
     .with_loader(scene.loader)
-    .with_reconnect(Box::new(reconnect))
-    .with_settings_file(SettingsFile::new(&options.settings_path))
+    .with_reconnect(Box::new(connect))
+    .with_settings_file(SettingsFile::new(&options.settings_path).for_lcd(shared.kind, &info.uid))
     .with_preview_host(PreviewHost {
-        rotation: Rotation::NONE,
+        rotation: settings.rotation,
         library: options.library.clone(),
         ffmpeg: options.ffmpeg.clone(),
         cache_root: options.cache_root.clone(),
         font_dirs: None,
-    });
-    if let Some(file) = &options.preview_file {
+    })
+    // Before the signals, which every player shares: they watch what the
+    // settings of the last one to start or reload need.
+    .with_settings(settings);
+    let aio = shared.kind == LcdKind::Aio;
+    if let Some(file) = options.preview_file.as_ref().filter(|_| aio) {
         player = player.with_preview_file(file);
     }
-    #[cfg(windows)]
-    match aioscreen_player::WatchedSignals::start(options.test_signals) {
-        Ok(signals) => {
-            *shared.waker.lock().unwrap() = Some(signals.waker());
-            player = player.with_signals(signals);
-        }
+    match shared.pc.signals() {
+        Ok(signals) => player = player.with_signals(signals),
         Err(why) => shared.note(Some(format!(
             "Cannot watch the PC, so Triggers are off: {why}"
         ))),
     }
     if let Some(dir) = &options.tap {
+        let dir = if aio { dir } else { &dir.join(&info.uid) };
         match FrameTap::create(dir, FrameTap::DEFAULT_KEEP) {
             Ok(tap) => player = player.with_tap(tap),
             Err(why) => shared.note(Some(format!("Frame Tap is off: {why}"))),
         }
     }
-    let hub = options.diag_pipe.as_deref().and_then(|pipe| {
+    let pipe = options.diag_pipe.as_deref().filter(|_| aio);
+    let hub = pipe.and_then(|pipe| {
         let hub = DiagHub::new(&loaded.theme.label, &info);
         match diag::serve(Arc::clone(&hub), pipe) {
             Ok(()) => Some(hub),
@@ -495,7 +586,7 @@ where
                 Command::Quit => break 'run,
             }
         }
-        let held = shared.status.lock().unwrap().held;
+        let held = shared.pc.held.load(Ordering::Relaxed);
         if held != player.hold().is_some() {
             player.set_hold(held.then_some(TriggerAction::Pause));
         }
@@ -504,7 +595,9 @@ where
         let stepped = player.step_then(|player| {
             let (state, reason) = (player.playback_state(), player.reason().to_owned());
             let preview = player.preview_status();
+            let connected = player.is_connected();
             shared.update(|s| {
+                s.connected = connected;
                 s.state = Some(state);
                 s.reason = reason;
                 s.preview = preview;
@@ -565,11 +658,7 @@ where
                 building = None;
                 continue;
             }
-            let wanted = Loaded {
-                theme: theme.clone(),
-                fps: settings.fps,
-                cache_limit_mb: settings.cache_limit_mb,
-            };
+            let wanted = Loaded::new(theme, &settings);
             // A build for what is no longer wanted is dropped; one of the
             // same Frame Cache waits for it (FrameCacheStore::ensure).
             if building.as_ref().is_some_and(|b| b.wanted != wanted) {
@@ -577,18 +666,14 @@ where
             }
             if building.is_none() {
                 preparing(theme);
-                let waker = shared.waker.lock().unwrap().clone();
+                let pc = Arc::clone(&shared.pc);
                 building = Some(Build {
                     done: Scene::prepare_off_thread(
                         theme,
                         &options.library,
                         &info,
-                        video_options(&options, &settings),
-                        move || {
-                            if let Some(waker) = waker {
-                                waker.wake();
-                            }
-                        },
+                        video_options(options, &settings),
+                        move || pc.wake(),
                     ),
                     wanted: wanted.clone(),
                 });

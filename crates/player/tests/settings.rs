@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aioscreen_lcd::fake::FakeTransport;
+use aioscreen_lcd::LcdKind;
 use aioscreen_player::fake::{FakeClock, FakeSignals};
 use aioscreen_player::{
     load_scene, Clock, LocalTime, NoSensors, PlaybackState, Player, Reload, RuleWhen, Settings,
@@ -179,4 +180,90 @@ fn a_misspelled_key_is_reported_not_silently_ignored() {
     ] {
         assert!(Settings::parse(bad).is_err(), "{bad}");
     }
+}
+
+/// Three fans and the AIO LCD, as a user or the import writes them.
+const FOUR_LCDS: &str = r#"
+theme = "AIO-THEME"
+brightness = 60
+
+[[lcd]]
+uid = "FA0000000001"
+theme = "FAN-THEME"
+rotation = 178
+brightness = 40
+
+[[lcd]]
+uid = "FA0000000002"
+rotation = -5
+
+[[lcd]]
+uid = "A10000000001"
+rotation = 180
+"#;
+
+#[test]
+fn an_old_settings_file_means_the_aio_lcd_and_no_fan() {
+    let old = "theme = \"1796304118000_77aM\"\nbrightness = 60\nfps = 24\n";
+    let settings = Settings::parse(old).unwrap();
+    let aio = settings.for_lcd(LcdKind::Aio, "A10000000001").unwrap();
+    assert_eq!(aio, settings, "the AIO LCD plays what the file always said");
+    assert!(aio.rotation.is_none());
+    assert_eq!(settings.for_lcd(LcdKind::Fan, "FA0000000001"), None);
+    assert!(
+        !settings.to_toml().contains("lcd]]"),
+        "a save adds no table: {}",
+        settings.to_toml()
+    );
+}
+
+#[test]
+fn each_lcd_has_its_own_theme_rotation_and_brightness() {
+    let settings = Settings::parse(FOUR_LCDS).unwrap();
+    let of = |kind, uid| {
+        let s = settings.for_lcd(kind, uid).expect("it has a table");
+        (s.theme.clone(), s.rotation.degrees(), s.brightness)
+    };
+    assert_eq!(
+        of(LcdKind::Fan, "FA0000000001"),
+        (Some("FAN-THEME".into()), 178, 40)
+    );
+    // What a fan's table leaves out is the default, never the AIO LCD's.
+    assert_eq!(of(LcdKind::Fan, "FA0000000002"), (None, 355, 100));
+    // What the AIO LCD's table leaves out is the file's top level.
+    assert_eq!(
+        of(LcdKind::Aio, "A10000000001"),
+        (Some("AIO-THEME".into()), 180, 60)
+    );
+    assert_eq!(settings.for_lcd(LcdKind::Fan, "FA0000000003"), None);
+    assert_eq!(Settings::parse(&settings.to_toml()).unwrap(), settings);
+}
+
+#[test]
+fn an_lcd_table_that_cannot_be_right_is_reported() {
+    for bad in [
+        "[[lcd]]\nrotation = 5",
+        "[[lcd]]\nuid = \"\"",
+        "[[lcd]]\nuid = \"FA1\"\nbrightness = 101",
+        "[[lcd]]\nuid = \"FA1\"\nrotation = 1.5",
+        "[[lcd]]\nuid = \"FA1\"\nport = \"COM5\"",
+        "[[lcd]]\nuid = \"FA1\"\n[[lcd]]\nuid = \"FA1\"",
+    ] {
+        assert!(Settings::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_followed_file_gives_one_lcds_settings() {
+    let path = scratch("one-lcd");
+    std::fs::write(&path, FOUR_LCDS).unwrap();
+    let mut file = SettingsFile::new(&path).for_lcd(LcdKind::Fan, "FA0000000001");
+    let Reload::Loaded(settings) = file.poll() else {
+        panic!("the file is read")
+    };
+    assert_eq!(settings.brightness, 40);
+    // Its table is gone: it keeps what it had until it is closed.
+    std::fs::write(&path, "brightness = 10\n").unwrap();
+    assert_eq!(file.poll(), Reload::Unchanged);
+    std::fs::remove_file(&path).unwrap();
 }

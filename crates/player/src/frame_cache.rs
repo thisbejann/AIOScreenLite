@@ -13,7 +13,7 @@ use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::{encode_jpeg, PlayerError, Rotation};
@@ -250,7 +250,8 @@ impl FrameCacheStore {
     }
 
     /// Deletes least recently used caches until the rest fit the cap.
-    /// `protect` is never deleted, even alone over the cap.
+    /// `protect` and the caches held ([`CacheHold`]) are never deleted, even
+    /// over the cap.
     pub fn evict(&self, protect: Option<&Path>) {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return;
@@ -274,7 +275,7 @@ impl FrameCacheStore {
             if total <= self.limit_bytes {
                 break;
             }
-            if Some(path.as_path()) == protect {
+            if Some(path.as_path()) == protect || CacheHold::is_held(&path) {
                 continue;
             }
             if fs::remove_dir_all(&path).is_ok() {
@@ -308,6 +309,35 @@ impl Drop for BuildTurn {
         let mut building = BUILDING.lock().unwrap();
         building.retain(|d| *d != self.0);
         BUILT.notify_all();
+    }
+}
+
+/// Keeps a Frame Cache from eviction while it lives. Each LCD's player evicts
+/// after a load, and must not take what another LCD plays.
+#[derive(Clone)]
+pub struct CacheHold(#[allow(dead_code)] Arc<Held>);
+
+struct Held(PathBuf);
+
+static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl CacheHold {
+    fn new(dir: &Path) -> Self {
+        HELD.lock().unwrap().push(dir.to_owned());
+        Self(Arc::new(Held(dir.to_owned())))
+    }
+
+    fn is_held(dir: &Path) -> bool {
+        HELD.lock().unwrap().iter().any(|held| held == dir)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut held = HELD.lock().unwrap();
+        if let Some(at) = held.iter().position(|dir| *dir == self.0) {
+            held.swap_remove(at);
+        }
     }
 }
 
@@ -611,6 +641,7 @@ pub struct FrameCache {
     file: File,
     fps: u32,
     offsets: Vec<u64>,
+    hold: CacheHold,
 }
 
 impl FrameCache {
@@ -641,7 +672,16 @@ impl FrameCache {
             return Err(bad("index does not match"));
         }
         let file = File::open(dir.join("frames.bin")).map_err(|e| bad(&e.to_string()))?;
-        Ok(Self { file, fps, offsets })
+        Ok(Self {
+            file,
+            fps,
+            offsets,
+            hold: CacheHold::new(dir),
+        })
+    }
+
+    pub fn hold(&self) -> CacheHold {
+        self.hold.clone()
     }
 
     pub fn fps(&self) -> u32 {

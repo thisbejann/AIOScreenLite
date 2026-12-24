@@ -182,7 +182,10 @@ fn run(args: Args) -> Result<(), String> {
         let reconnect: Reconnect<_> =
             Box::new(move || null::connect_kind(kind).map(|(lcd, _)| lcd));
         let result = act(lcd, args.action, &options, Some(reconnect));
-        eprintln!("dry run: {} bytes would have been written", sent.get());
+        eprintln!(
+            "dry run: {} bytes would have been written",
+            sent.load(std::sync::atomic::Ordering::Relaxed)
+        );
         return result;
     }
     let port = args.port.clone();

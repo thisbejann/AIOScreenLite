@@ -44,8 +44,8 @@ pub use encode::{encode_jpeg, FrameEncoder};
 pub use error::PlayerError;
 pub use fonts::FontBook;
 pub use frame_cache::{
-    default_cache_root, find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore,
-    FrameCacheWriter, DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
+    default_cache_root, find_ffmpeg, BuildProgress, CacheHold, CacheRequest, FrameCache,
+    FrameCacheStore, FrameCacheWriter, DEFAULT_FPS, DEFAULT_LIMIT_BYTES, MAX_FPS,
 };
 pub use panel::{mask_unseen, panel_marks, to_panel, PanelMarks};
 pub use player::preview::{PreviewHost, PreviewPhase, PreviewStatus, PREVIEW_EVERY};
@@ -57,12 +57,13 @@ pub use rotation::Rotation;
 pub use scene::{Preparing, Scene};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuPower, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
-    LiveSensors, Memory, MemoryStatus, MsrPort, NoSensors, Reader, Readings, SensorSource,
-    SharedReadings, SmnPort, SystemPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT, THM_TCON_CUR_TMP,
+    LiveSensors, Memory, MemoryStatus, MsrPort, NoSensors, Reader, Readings, SensorHub,
+    SensorSource, SharedReadings, SmnPort, SystemPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT,
+    THM_TCON_CUR_TMP,
 };
 pub use settings::{
-    AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_BRIGHTNESS,
-    DEFAULT_CACHE_LIMIT_MB, DEFAULT_DEBOUNCE_MS,
+    AppRule, LcdSettings, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers,
+    DEFAULT_BRIGHTNESS, DEFAULT_CACHE_LIMIT_MB, DEFAULT_DEBOUNCE_MS,
 };
 pub use signals::{AudioGate, Needs, NoSignals, Signals};
 pub use state::PlaybackState;

@@ -96,7 +96,12 @@ impl Scene {
         let backdrop = load_backdrop(theme, library, frame_size, max_bytes, video)?;
         let loader: Loader = {
             let (theme, library, video) = (theme.clone(), library.clone(), video.clone());
-            Box::new(move || load_backdrop(&theme, &library, frame_size, max_bytes, &video))
+            let hold = backdrop.cache_hold();
+            Box::new(move || {
+                // Held as long as the Scene, so a Stop does not lose the cache.
+                let _held = &hold;
+                load_backdrop(&theme, &library, frame_size, max_bytes, &video)
+            })
         };
         Ok(Self {
             renderer: Renderer::new(theme, frame_size.0, fonts).turned(video.rotation),

@@ -14,6 +14,7 @@ mod cpu_temp;
 #[cfg(windows)]
 pub(crate) mod dll;
 mod gpu;
+mod hub;
 #[cfg(windows)]
 mod pawnio;
 mod system;
@@ -24,6 +25,7 @@ use std::sync::{Arc, Mutex};
 pub use cpu_power::{CpuPower, MsrPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT};
 pub use cpu_temp::{tctl_celsius, CpuTemperature, SmnPort, THM_TCON_CUR_TMP};
 pub use gpu::{GpuMetrics, GpuSample, GpuSensors};
+pub use hub::SensorHub;
 pub use system::{CpuLoad, CpuTimes, Memory, MemoryStatus, SystemPort};
 
 /// Where Sensor Widgets get their readings.

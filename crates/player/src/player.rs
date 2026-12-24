@@ -200,6 +200,11 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         self
     }
 
+    /// Whether the LCD is there; a lost one is tried again every second.
+    pub fn is_connected(&self) -> bool {
+        self.lcd.is_some()
+    }
+
     pub fn playback_state(&self) -> PlaybackState {
         self.mode
     }
@@ -296,6 +301,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 let brightness = settings.brightness;
                 let changed = brightness != self.settings.brightness;
                 let relaid = settings.hide_camera_hole != self.settings.hide_camera_hole;
+                if settings.rotation != self.settings.rotation {
+                    self.turn_previews(settings.rotation);
+                }
                 self.settings = settings;
                 if self.mode != PlaybackState::LcdOff {
                     if changed {

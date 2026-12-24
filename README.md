@@ -91,12 +91,13 @@ Everything the window sets lives in `%APPDATA%\AIOScreenLite\settings.toml`, whi
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `theme` | the first Theme that fits | The Theme's id, as `aioscreen themes` lists it |
+| `theme` | the first Theme that fits | The AIO LCD's Theme: its id, as `aioscreen themes` lists it |
 | `debounce_ms` | `500` | How long a change must hold before the LCD follows it |
 | `fps` | `30` | Frame rate of video Backgrounds, 1 to 60 |
-| `brightness` | `100` | LCD backlight, 0 to 100 |
+| `brightness` | `100` | The AIO LCD's backlight, 0 to 100 |
 | `cache_limit_mb` | `2048` | Disk the Frame Caches may use; the least recently used go first |
 | `[triggers]` `focused`, `maximized`, `fullscreen`, `audio`, `display_asleep` | `keep`, `pause`, `stop`, `keep`, `lcd-off` | Each Trigger's action: `keep`, `pause`, `stop` or `lcd-off` |
+| `[[lcd]]` `uid`, `theme`, `rotation`, `brightness` | none | One LCD's own settings, by the uid it reports. A fan LCD plays only when it has this table |
 | `[[app_rule]]` `program`, `when`, `action` | none | A program's executable name, `running` or `focused`, and an action |
 
 `docs/settings.md` has a full example file; ADR 0003 explains how the policy decides.
@@ -112,6 +113,13 @@ aioscreen play "<theme>" --port COM5 --library "$env:APPDATA\Jungle_Leopard_Disp
 ```
 
 `--rotate` turns the picture clockwise by whole degrees, and square Themes scale to the fan. When it ends, `play` prints the fps it reached and what limited it. Without `--port`, every command uses the AIO LCD.
+
+The tray app plays fan LCDs beside the AIO LCD. The settings window has no page for them yet, so add a table for each to `settings.toml` by hand:
+
+1. Quit Jungle Leopard Display and AIOScreenLite. Only one program can hold an LCD's port.
+2. Run `aioscreen lcds` and copy each fan's uid.
+3. Add an `[[lcd]]` table per fan, as `docs/settings.md` shows. Its Theme must be a square one in the folder AIOScreenLite reads Themes from.
+4. Start AIOScreenLite. It plays each fan it finds, on any port. A fan without a table is left alone.
 
 ## Troubleshooting
 

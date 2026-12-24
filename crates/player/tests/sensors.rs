@@ -13,8 +13,8 @@ use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_player::fake::FakeClock;
 use aioscreen_player::{
     load_scene, Clock, CpuLoad, CpuPower, CpuTemperature, CpuTimes, GpuMetrics, GpuSample,
-    GpuSensors, LiveSensors, LocalTime, Memory, MemoryStatus, MsrPort, Player, SensorSource,
-    SmnPort, SystemPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT, THM_TCON_CUR_TMP,
+    GpuSensors, LiveSensors, LocalTime, Memory, MemoryStatus, MsrPort, Player, SensorHub,
+    SensorSource, SmnPort, SystemPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT, THM_TCON_CUR_TMP,
 };
 use common::*;
 
@@ -360,4 +360,34 @@ fn live_sensors_can_start_again_and_side_by_side() {
         let mut again = LiveSensors::start();
         assert_eq!(gpu(&mut again), has_gpu);
     }
+}
+
+/// Counts its samples, and gives the count as the reading.
+struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl aioscreen_player::Reader for Counting {
+    fn sample(&mut self, out: &mut aioscreen_player::Readings) {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        out.insert("cpuLayout_load", n as f64);
+    }
+}
+
+#[test]
+fn several_players_share_one_sample() {
+    let taken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reader = Counting(taken.clone());
+    let hub = SensorHub::start(move || LiveSensors::from_readers(vec![Box::new(reader)]));
+    let mut players = [hub.clone(), hub.clone(), hub.clone(), hub.clone()];
+    for player in &mut players {
+        player.refresh();
+        assert_eq!(player.read("cpuLayout_load"), Some(1.0));
+    }
+    // A second later the first to ask gets a new sample, for all of them.
+    std::thread::sleep(Duration::from_millis(1000));
+    for player in &mut players {
+        player.refresh();
+        assert_eq!(player.read("cpuLayout_load"), Some(2.0));
+    }
+    assert_eq!(hub.readings().read("cpuLayout_load"), Some(2.0));
+    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

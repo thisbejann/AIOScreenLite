@@ -35,7 +35,7 @@ The LCD on a Jungle Leopard Interstellar V4 fan speaks the same protocol. Jungle
 | Answers | each of `0x03`, `0x11` and `0x14` gets `55 AA 08 00 CC 00` and the sum, 1 to 22 ms later | `aioscreen-lcd` on COM ports, 2026-12-24 | yes, three fans |
 | Port closed before the answer is read | the fan stops answering and resets over USB 10 to 20 s after the next open, sometimes under another COM number. `SerialTransport` therefore reads until the LCD is quiet before it closes. A killed process can still cause it. | same | yes: every time it was tried, and never when the answer was read |
 
-A fan is used only when `--port` names it: without a port, every command takes the AIO LCD. `aioscreen lcds` lists the ports.
+On the command line, a fan is used only when `--port` names it: without a port, every command takes the AIO LCD. The tray app plays the fans the settings have an `[[lcd]]` table for (ADR 0006). `aioscreen lcds` lists the ports.
 
 ## Port
 

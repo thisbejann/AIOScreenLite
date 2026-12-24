@@ -10,10 +10,10 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Usage: aioscreenlite [options]
 
-Plays the chosen Theme on the LCD from the tray. Right-click the tray icon for
+Plays the chosen Themes on the LCDs from the tray. Right-click the tray icon for
 the Theme, Pause and Settings.
 
-  --port COMn        the LCD's port (default: found by its USB ID)
+  --port COMn        the AIO LCD's port (default: found by its USB ID)
   --settings FILE    settings file (default %APPDATA%\\AIOScreenLite\\settings.toml)
   --library DIR      read Themes from DIR, not the Vendor App's folder
   --cache DIR        Frame Cache folder (default %LOCALAPPDATA%\\AIOScreenLite\\cache)
@@ -21,7 +21,8 @@ the Theme, Pause and Settings.
 
 Developer options, for verification:
   --dry-run          play on a made-up LCD; skips the Vendor App checks
-  --tap DIR          Frame Tap: write every frame sent to DIR
+  --tap DIR          Frame Tap: write every frame sent to DIR, a fan LCD's to
+                     a subfolder named by its uid
   --diag-pipe NAME   serve Diag on NAME (--diag: the default pipe)
   --test-signals     let `testwin --post-display` fake a sleeping display
   --preview-file FILE

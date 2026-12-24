@@ -9,7 +9,11 @@ The display on the AIO cooler pump: a 6.67" 2400×1080 panel reached over USB se
 _Avoid_: screen, monitor, device (ambiguous with the PC's own monitors)
 
 **Fan LCD**:
-The round 1.5" 360×360 panel on a Jungle Leopard fan. It speaks the **LCD**'s protocol, and is used only when named by its port. Where the two must be told apart, the cooler's own is the **AIO LCD**.
+The round 1.5" 360×360 panel on a Jungle Leopard fan. It speaks the **LCD**'s protocol. The command line uses one only when named by its port, and the tray app plays one only when the settings have an **LCD table** for it. Where the two must be told apart, the cooler's own is the **AIO LCD**.
+
+**LCD table**:
+The `[[lcd]]` part of the settings file that gives one **LCD**, known by the uid it reports, its own **Theme**, **Rotation** and brightness (ADR 0006). The top of the file says these for the **AIO LCD**.
+_Avoid_: profile, entry
 
 **Rotation**:
 How far the finished picture is turned clockwise on an **LCD**, in whole degrees, because a fan can be mounted at any angle. What turns out of view is cut off and the corners left are black.

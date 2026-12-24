@@ -14,7 +14,6 @@ use aioscreen_theme::{EditError, Theme, ThemeDocument, Toward};
 use aioscreenlite::canvas::{Canvas, CanvasEnv, Frame};
 use aioscreenlite::editor::{DiskChange, ItemBox, Session};
 use aioscreenlite::engine::{Status, EDITABLE_SIZE};
-use aioscreenlite::model::SettingsModel;
 use aioscreenlite::recycle::recycle;
 use aioscreenlite::ui::{
     EditorBox, EditorDialog, EditorGuide, EditorLayer, EditorPanel, EditorRect, EditorWindow,
@@ -282,12 +281,12 @@ impl App {
     /// The settings changed: the canvas follows "hide camera hole", as the
     /// LCD does.
     pub(super) fn editor_settings_saved(&mut self) {
+        let settings = self.settings_model();
         if let Some(editor) = &mut self.editor {
-            let settings = SettingsModel::load(&self.settings_path);
             editor
                 .canvas
                 .set_screen(settings.settings().screen(&editor.device));
-            editor.chosen = settings.settings().theme.clone();
+            editor.chosen = settings.aio().theme;
             editor.ui.set_panel(panel_of(
                 editor.session.theme(),
                 &editor.device,
@@ -511,7 +510,7 @@ impl App {
         let id = theme_id.unwrap_or(&status.theme_id);
         let path = self.library.theme_file(id).map_err(|e| e.to_string())?;
         let session = Session::open(&path).map_err(|e| e.to_string())?;
-        let settings = SettingsModel::load(&self.settings_path);
+        let settings = self.settings_model();
         let env = CanvasEnv {
             library: self.library.clone(),
             readings: self.engine.readings(),
@@ -560,7 +559,7 @@ impl App {
             note: String::new(),
             problem: String::new(),
             after: After::Close,
-            chosen: settings.settings().theme.clone(),
+            chosen: settings.aio().theme,
             used: false,
             sent: None,
             send_later: slint::Timer::default(),
