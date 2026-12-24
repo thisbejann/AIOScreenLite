@@ -61,7 +61,25 @@ pub(crate) const READ_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// The LCD's USB serial port.
 pub struct SerialTransport {
-    port: Box<dyn SerialPort>,
+    port: Answered<Box<dyn SerialPort>>,
+}
+
+/// A port that closes only once the LCD has gone quiet. A fan LCD answers every
+/// command, within 22 ms where measured. If the port closes before that, it
+/// hangs, and is back only after its USB reset, 10 to 20 s later.
+struct Answered<P: Read>(P);
+
+impl<P: Read> Drop for Answered<P> {
+    fn drop(&mut self) {
+        let mut chunk = [0u8; 1024];
+        // A read that times out ([`READ_TIMEOUT`]) means the LCD has gone
+        // quiet. The limit is for one that never does.
+        for _ in 0..20 {
+            if !matches!(self.0.read(&mut chunk), Ok(1..)) {
+                break;
+            }
+        }
+    }
 }
 
 impl SerialTransport {
@@ -77,7 +95,9 @@ impl SerialTransport {
             .map_err(|err| open_error(&name, err))?;
         port.write_data_terminal_ready(true)
             .map_err(|err| LcdError::Io(err.into()))?;
-        Ok(Self { port })
+        Ok(Self {
+            port: Answered(port),
+        })
     }
 }
 
@@ -131,15 +151,61 @@ fn open_error(name: &str, err: serialport::Error) -> LcdError {
 
 impl Transport for SerialTransport {
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.port.write_all(bytes)?;
-        self.port.flush()
+        self.port.0.write_all(bytes)?;
+        self.port.0.flush()
     }
 
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.port.read(buf)
+        self.port.0.read(buf)
     }
 
     fn pause(&mut self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    use super::*;
+
+    /// A fan LCD's side of the port: what it has yet to say, and whether the
+    /// port closed on it before it was done.
+    struct Fan {
+        to_say: VecDeque<Vec<u8>>,
+        hung: Rc<Cell<bool>>,
+    }
+
+    impl Read for Fan {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let said = self.to_say.pop_front();
+            let said = said.ok_or(io::ErrorKind::TimedOut)?;
+            buf[..said.len()].copy_from_slice(&said);
+            Ok(said.len())
+        }
+    }
+
+    impl Drop for Fan {
+        fn drop(&mut self) {
+            self.hung.set(!self.to_say.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_port_closes_only_after_the_fan_has_answered() {
+        // What a real fan answered to a brightness and to LCD Off.
+        let light = vec![0x55, 0xAA, 0x08, 0x00, 0x03, 0x00, 0x0A, 0x01];
+        let off = vec![0x55, 0xAA, 0x08, 0x00, 0x14, 0x00, 0x1B, 0x01];
+        for to_say in [vec![], vec![light.clone()], vec![light, off]] {
+            let hung = Rc::new(Cell::new(false));
+            drop(Answered(Fan {
+                to_say: to_say.into(),
+                hung: Rc::clone(&hung),
+            }));
+            assert!(!hung.get());
+        }
     }
 }

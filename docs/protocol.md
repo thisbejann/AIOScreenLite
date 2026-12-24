@@ -28,10 +28,12 @@ The LCD on a Jungle Leopard Interstellar V4 fan speaks the same protocol. Jungle
 | Handshake and device info | model `TXW818-ST7716-1.5inch-hor`, firmware 3.2, 360×360, `angle` 180, region `fanCoolDevice_v4` | the reply to `aioscreen info --port COMn` | yes, three fans (#56) |
 | Live Mode with length and sum around each JPEG | as for firmware above 2.8 | code | yes: a 32 KB 360×360 JPEG shown for 30 s on one fan (#56) |
 | Frame size | 360×360, not scaled down | the size it reports | yes, same run |
-| Frame budget | at most 80 KB, up to 60 fps | JLD's region profile: 30 KB at 25 fps, 60 KB at 30 fps or 80 KB at 60 fps, by render mode | no: only 32 KB was sent |
-| Smooth video, and the fps it reaches | | | no |
+| Frame budget | at most 80 KB, up to 60 fps | JLD's region profile: 30 KB at 25 fps, 60 KB at 30 fps or 80 KB at 60 fps, by render mode | partly: 56 KB frames at about 22 fps, and 60 fps with small ones |
+| Smooth video, and the fps it reaches | 59.9 fps with a 60 fps video, 30.0 with a 30 fps one | `aioscreen play`, 2026-12-24 | yes; not checked by eye |
 | Which way is up, and which way `--rotate` turns | the driver turns frames by the reported `angle`, as it does for the AIO LCD, and by `--rotate` clockwise before that | inferred | no |
-| Backlight `0x03` and screen off `0x14` | as for the AIO LCD | inferred | no |
+| Backlight `0x03` and screen off `0x14` | as for the AIO LCD | inferred | accepted and answered by three fans; not checked by eye |
+| Answers | each of `0x03`, `0x11` and `0x14` gets `55 AA 08 00 CC 00` and the sum, 1 to 22 ms later | `aioscreen-lcd` on COM ports, 2026-12-24 | yes, three fans |
+| Port closed before the answer is read | the fan stops answering and resets over USB 10 to 20 s after the next open, sometimes under another COM number. `SerialTransport` therefore reads until the LCD is quiet before it closes. A killed process can still cause it. | same | yes: every time it was tried, and never when the answer was read |
 
 A fan is used only when `--port` names it: without a port, every command takes the AIO LCD. `aioscreen lcds` lists the ports.
 
