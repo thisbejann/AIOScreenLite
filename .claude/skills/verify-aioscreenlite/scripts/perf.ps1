@@ -10,7 +10,7 @@ Measures the player's CPU and memory over a window and prints a table to paste i
         WM_CLOSE: no UI Automation in the measured process)
   perf.ps1 -EditorWindow [-Seconds 20] [-Library <dir>]
         the same for the Theme Editor, opened on the Theme the LCD plays (use a scratch -Library:
-        the editor never writes until Save, but the Vendor App's folder is not for measuring)
+        the editor never writes until Save, but the real library is not for measuring)
 
 Always the real process, measured from outside (Get-Process once a second), on a made-up LCD so
 no hardware is touched. CPU% is of the whole machine: CPU seconds / wall seconds / logical processors.
@@ -25,6 +25,8 @@ $exe = Join-Path $RepoRoot 'target\release\aioscreen.exe'
 $app = Join-Path $RepoRoot 'target\release\aioscreenlite.exe'
 if (-not (Test-Path $exe) -or -not (Test-Path $app)) { Push-Location $RepoRoot; try { & cargo build --release --locked -p aioscreen -p aioscreenlite | Out-Null } finally { Pop-Location } }
 $cpus = [Environment]::ProcessorCount
+# The tray app looks beside its --settings file, which here is a temporary one.
+if (-not $Library) { $Library = Join-Path $env:APPDATA 'AIOScreenLite\library' }
 $libArgs = @(if ($Library) { '--library'; (Resolve-Path $Library).Path })
 $cacheArgs = @('--cache', (Join-Path $env:TEMP 'aioscreen-perf-cache'))
 if (-not $StaticTheme) {

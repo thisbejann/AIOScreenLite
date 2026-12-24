@@ -1,5 +1,7 @@
 # Settings
 
+The Themes the settings name are those of the library, the `library` folder beside this file (ADR 0007).
+
 The tray app's settings window and `aioscreen play` both use `%APPDATA%\AIOScreenLite\settings.toml` (or the file `--settings` names). The window saves it on every change; the player applies a save within a second, whoever made it. A missing file means the defaults; a file that does not parse leaves the last good settings in force and says so in `aioscreen diag` (`settings=`).
 
 ```toml

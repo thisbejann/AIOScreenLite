@@ -139,7 +139,14 @@ pub fn run(args: Args) -> Result<(), String> {
     };
     set_menu_scheme(args.scheme);
     if args.library.is_none() {
-        first_import(&library)?;
+        // A settings file of one's own is a developer's or a test's: copy
+        // nothing beside it unasked.
+        if args.settings.is_none() {
+            first_import(&library);
+        }
+        let themes = library.root().join("themes");
+        std::fs::create_dir_all(&themes)
+            .map_err(|e| format!("cannot make {}: {e}", themes.display()))?;
     }
 
     let (editor_library, editor_cache, editor_ffmpeg) =
@@ -220,7 +227,7 @@ pub fn run(args: Args) -> Result<(), String> {
 
 /// Copies the vendor apps' Themes into our library, until it has been done
 /// once. It never gives a fan LCD a table, so no fan is taken from JLD.
-fn first_import(library: &Library) -> Result<(), String> {
+fn first_import(library: &Library) {
     let folders = VendorFolders::installed().filter(VendorFolders::found);
     if let Some(folders) = folders.filter(|_| !library.import_finished()) {
         match import::run(&folders, library, None, &mut |_| {}) {
@@ -240,8 +247,6 @@ fn first_import(library: &Library) -> Result<(), String> {
             }
         }
     }
-    let themes = library.root().join("themes");
-    std::fs::create_dir_all(&themes).map_err(|e| format!("cannot make {}: {e}", themes.display()))
 }
 
 /// One player per user session: a second would fight the first for the LCD.

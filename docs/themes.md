@@ -1,6 +1,6 @@
 # Vendor App Themes
 
-What the player reads from `%APPDATA%\LOVINGCOOL_MONITOR_INTERNAL\` and how it draws it. Written from the Vendor App's `themes\*.json` files and its UI bundle (`app.asar`, `ui/.../8085.async.js` for data sources and time formats).
+What the player reads from its library, `%APPDATA%\AIOScreenLite\library\`, and how it draws it. The library holds copies of the Vendor App's and JLD's Themes and media (ADR 0007), laid out as theirs. Written from the Vendor App's `themes\*.json` files and its UI bundle (`app.asar`, `ui/.../8085.async.js` for data sources and time formats).
 
 ## Files
 

@@ -31,6 +31,12 @@ The **LCD** mode where the PC streams every frame to it, as opposed to the **LCD
 
 ## Content
 
+**Library**:
+Our own folder of **Themes** and their media, `%APPDATA%\AIOScreenLite\library`, laid out as the **Vendor App**'s. The player reads **Themes** from nowhere else (ADR 0007).
+
+**Import**:
+Copying the **Themes** and media of the **Vendor App** and **JLD** into the **Library**, and, only when asked, each **Fan LCD**'s choices in **JLD** into an **LCD table**. The vendor folders are only read.
+
 **Theme**:
 A layout the **Vendor App** saved: a **Background** plus **Sensor Widgets**, positioned for the **LCD**.
 _Avoid_: skin, wallpaper
@@ -99,7 +105,7 @@ _Avoid_: blank, sleep
 A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution and **Rotation**, so playback doesn't decode the video again.
 
 **Theme watcher**:
-The player's watch on the **Vendor App**'s `themes` folder. A **Theme** saved, added or removed there plays or shows in the Theme list within about a second, without a restart; temporary files never count.
+The player's watch on the **Library**'s `themes` folder. A **Theme** saved, added or removed there plays or shows in the Theme list within about a second, without a restart; temporary files never count.
 
 **Frame Tap**:
 A developer option that writes every frame sent to the **LCD** into a folder, stamped with the **Playback State**. It is the screenshot of the **LCD**.
