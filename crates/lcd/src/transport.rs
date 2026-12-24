@@ -16,10 +16,45 @@ pub trait Transport {
     fn pause(&mut self, duration: Duration);
 }
 
-/// USB IDs of the LCD's serial interface (Vendor App `vidWhiteList`,
+/// USB IDs of the AIO LCD's serial interface (Vendor App `vidWhiteList`,
 /// `pidWhiteList`).
 pub const USB_VID: u16 = 0x33C3;
 pub const USB_PIDS: [u16; 2] = [0x7791, 0x7788];
+/// USB product ID of a Jungle Leopard fan LCD, which has the same vendor ID.
+pub const FAN_USB_PID: u16 = 0x7792;
+
+/// Which product an LCD belongs to, as its USB ID tells before it is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LcdKind {
+    Aio,
+    Fan,
+}
+
+impl LcdKind {
+    /// The LCD with this USB ID, or `None` for any other device.
+    pub fn of_usb(vid: u16, pid: u16) -> Option<Self> {
+        match pid {
+            _ if vid != USB_VID => None,
+            FAN_USB_PID => Some(Self::Fan),
+            _ => USB_PIDS.contains(&pid).then_some(Self::Aio),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Aio => "AIO",
+            Self::Fan => "fan",
+        }
+    }
+}
+
+/// A serial port an LCD is connected to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LcdPort {
+    /// Such as `COM4`.
+    pub name: String,
+    pub kind: LcdKind,
+}
 
 const BAUD_RATE: u32 = 2_000_000;
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_millis(100);
@@ -30,7 +65,7 @@ pub struct SerialTransport {
 }
 
 impl SerialTransport {
-    /// Opens `name` (such as `COM4`), or the first port with the LCD's USB IDs.
+    /// Opens `name` (such as `COM4`), or the AIO LCD's port.
     pub fn open(name: Option<&str>) -> Result<Self, LcdError> {
         let name = match name {
             Some(name) => name.to_owned(),
@@ -46,16 +81,36 @@ impl SerialTransport {
     }
 }
 
-/// Port name of the first connected LCD.
+/// Port name of the first connected AIO LCD.
 pub fn find_port() -> Result<String, LcdError> {
+    default_port(&lcd_ports()?).map(str::to_owned)
+}
+
+/// Every connected LCD, found by USB ID without opening it.
+pub fn lcd_ports() -> Result<Vec<LcdPort>, LcdError> {
     let ports = serialport::available_ports().map_err(|err| LcdError::Io(err.into()))?;
-    ports
+    Ok(ports
         .into_iter()
-        .find(|port| {
-            matches!(&port.port_type, SerialPortType::UsbPort(usb)
-                if usb.vid == USB_VID && USB_PIDS.contains(&usb.pid))
+        .filter_map(|port| {
+            let SerialPortType::UsbPort(usb) = &port.port_type else {
+                return None;
+            };
+            let kind = LcdKind::of_usb(usb.vid, usb.pid)?;
+            Some(LcdPort {
+                name: port.port_name,
+                kind,
+            })
         })
-        .map(|port| port.port_name)
+        .collect())
+}
+
+/// The port used when none is named: the first AIO LCD. A fan LCD is only
+/// ever used by name.
+pub fn default_port(ports: &[LcdPort]) -> Result<&str, LcdError> {
+    ports
+        .iter()
+        .find(|port| port.kind == LcdKind::Aio)
+        .map(|port| port.name.as_str())
         .ok_or(LcdError::NotFound)
 }
 

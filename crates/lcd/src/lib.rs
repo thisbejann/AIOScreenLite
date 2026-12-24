@@ -1,4 +1,4 @@
-//! Driver for the AIO cooler LCD: handshake, device info, Live Mode JPEG
+//! Driver for the AIO cooler LCD and the fan LCDs: handshake, device info, Live Mode JPEG
 //! frames, backlight. The protocol is written up in `docs/protocol.md`.
 
 pub mod fake;
@@ -11,7 +11,10 @@ use std::io;
 use std::time::Duration;
 
 use protocol::Command;
-pub use transport::{find_port, SerialTransport, Transport, USB_PIDS, USB_VID};
+pub use transport::{
+    default_port, find_port, lcd_ports, LcdKind, LcdPort, SerialTransport, Transport, FAN_USB_PID,
+    USB_PIDS, USB_VID,
+};
 
 /// Everything that can go wrong talking to the LCD.
 #[derive(Debug)]
