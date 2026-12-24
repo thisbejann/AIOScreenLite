@@ -6,6 +6,7 @@
 //! [`WidgetKind::Other`], so one odd Theme never hides the rest of the library.
 
 mod edit;
+mod import;
 mod parse;
 
 use std::fmt;
@@ -17,6 +18,7 @@ pub use edit::{
     content_hash, EditError, NewItem, Property, Saved, SourceGroup, ThemeDocument, Toward,
     PICTURE_EXTENSIONS, SOURCES, VIDEO_EXTENSIONS,
 };
+pub use import::{ImportError, ImportPlan, Imported};
 pub use parse::{parse_theme, MAX_PLACEMENT_PERCENT};
 
 #[derive(Debug)]
