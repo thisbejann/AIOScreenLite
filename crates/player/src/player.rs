@@ -4,6 +4,7 @@ use std::time::Duration;
 use aioscreen_lcd::{Lcd, LcdError, Transport};
 use image::RgbImage;
 
+pub mod number;
 pub mod preview;
 
 use crate::policy::{decide, decide_preview, program_key, Debounce, Decision};
@@ -12,6 +13,7 @@ use crate::{
     Backdrop, Clock, DiagHub, FrameEncoder, FrameTap, Needs, NoSignals, PlayReport, PlaybackState,
     PlayerError, Renderer, Sample, SensorSource, Signals,
 };
+use number::Number;
 use preview::{HostState, Preview, PreviewFile};
 
 /// Widgets are checked this often, and the LCD is told Live Mode is still on
@@ -105,6 +107,8 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     preview: Option<Preview>,
     preview_host: Option<HostState>,
     preview_file: Option<PreviewFile>,
+    /// The LCD's number, while Identify shows it.
+    number: Option<Number>,
     report: PlayReport,
     /// Up to when `report` counts, and the Background's frame it saw last.
     counted: (Duration, Option<u64>),
@@ -152,6 +156,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             preview: None,
             preview_host: None,
             preview_file: None,
+            number: None,
             report: PlayReport::default(),
             counted: (Duration::ZERO, None),
         }
@@ -438,6 +443,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             PlaybackState::Stopped => self.unload(now),
             PlaybackState::Playing | PlaybackState::Paused => self.reload(now),
             PlaybackState::LcdOff => {
+                self.number = None;
                 self.with_lcd(Lcd::lcd_off)?;
             }
         }
@@ -533,6 +539,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             diag.set_pc(&pc.summary());
         }
         let pending = self.debounce.pending(now, debounce);
+        if let Some(wait) = self.step_number(now)? {
+            return Ok(soonest([pending, preview_wait], wait));
+        }
 
         if self.mode == PlaybackState::LcdOff {
             if let Some(diag) = &self.diag {
