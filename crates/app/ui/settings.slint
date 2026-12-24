@@ -23,6 +23,18 @@ export struct ThemeCard {
     cjk: bool,
 }
 
+// One LCD of the picker.
+export struct LcdEntry {
+    name: string,
+    // Its Theme, or that it is not connected.
+    detail: string,
+    connected: bool,
+    cjk: bool,
+}
+
+// What the window can do about fan LCDs that are not set up yet.
+export enum FanOffer { none, take-over, add }
+
 export struct TriggerRow {
     label: string,
     detail: string,
@@ -58,6 +70,7 @@ component PageTitle inherits Text {
 component SettingRow inherits Rectangle {
     in property <string> label;
     in property <string> detail;
+    in property <bool> failed;
     background: Look.card;
     border-color: Look.card-border;
     border-width: 1px;
@@ -82,6 +95,7 @@ component SettingRow inherits Rectangle {
             }
             if root.detail != "": Caption {
                 text: root.detail;
+                color: root.failed ? Look.critical : Look.secondary;
             }
         }
         @children
@@ -119,9 +133,80 @@ component NavItem inherits Rectangle {
     }
 }
 
+// One LCD in the picker: its name, and what it plays.
+component LcdTab inherits Rectangle {
+    in property <LcdEntry> lcd;
+    in property <bool> selected;
+    callback clicked;
+    border-radius: 4px;
+    background: root.selected ? Look.hover : touch.has-hover ? Look.hover.transparentize(0.4) : transparent;
+    accessible-role: tab;
+    accessible-label: root.lcd.name;
+    accessible-description: root.lcd.detail;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 12px;
+        spacing: 2px;
+        Text {
+            text: root.lcd.name;
+            font-size: Look.body;
+            font-weight: root.selected ? 600 : 400;
+            color: root.lcd.connected ? Palette.foreground : Look.secondary;
+            overflow: elide;
+        }
+        Text {
+            text: root.lcd.detail;
+            font-family: root.lcd.cjk ? "Microsoft YaHei UI" : "Segoe UI";
+            font-size: Look.caption;
+            color: Look.secondary;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        x: 12px;
+        y: parent.height - 4px;
+        width: 16px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Palette.accent-background;
+        visible: root.selected;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component BrightnessRow inherits SettingRow {
+    in-out property <float> level;
+    callback set(int);
+    label: "Brightness";
+    Slider {
+        width: 200px;
+        minimum: 0;
+        maximum: 100;
+        step: 5;
+        value <=> root.level;
+        accessible-label: "Brightness";
+        released(v) => { root.set(round(v)); }
+    }
+    Text {
+        width: 40px;
+        text: round(root.level) + " %";
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
 component ThemeTile inherits Rectangle {
     in property <ThemeCard> card;
     in property <bool> selected;
+    // A fan LCD is round.
+    in property <bool> round;
+    property <length> corner: root.round ? (root.width - 8px) / 2 : 4px;
     callback chosen;
     callback edit;
     border-radius: 8px;
@@ -135,8 +220,8 @@ component ThemeTile inherits Rectangle {
         padding: 4px;
         spacing: 8px;
         Rectangle {
-            height: self.width * 1080 / 2400;
-            border-radius: 4px;
+            height: root.round ? self.width : self.width * 1080 / 2400;
+            border-radius: root.corner;
             clip: true;
             background: Palette.alternate-background;
             border-width: root.selected ? 2px : 1px;
@@ -155,7 +240,7 @@ component ThemeTile inherits Rectangle {
             }
             // The accent outline is drawn over the picture.
             Rectangle {
-                border-radius: 4px;
+                border-radius: root.corner;
                 border-width: root.selected ? 2px : 0px;
                 border-color: Palette.accent-background;
             }
@@ -215,12 +300,24 @@ export component SettingsWindow inherits Window {
     in-out property <int> program-index;
     in-out property <int> new-when;
     in-out property <int> new-action: 1;
-    in-out property <int> brightness: 100;
+    in-out property <float> brightness: 100;
     in-out property <bool> hide-camera-hole: true;
     in-out property <int> fps: 30;
     in-out property <int> debounce-ms: 500;
     in-out property <int> cache-mb: 2048;
     in property <string> settings-path;
+    // The AIO LCD, then the fans.
+    in property <[LcdEntry]> lcds;
+    in property <int> picked;
+    // What the picked fan waits for, if anything.
+    in property <string> lcd-note;
+    in-out property <int> rotation;
+    in property <FanOffer> offer;
+    in property <string> offer-problem;
+    in property <bool> copying;
+    property <bool> several: root.lcds.length > 1;
+    // Fans hold no Theme of the Theme Editor's size.
+    property <bool> fan: root.picked > 0;
 
     callback choose-theme(string);
     callback edit-theme(string);
@@ -233,21 +330,31 @@ export component SettingsWindow inherits Window {
     callback add-rule();
     callback refresh-programs();
     callback set-brightness(int);
+    callback set-rotation(int);
+    callback pick-lcd(int);
+    callback identify();
+    callback take-fans();
     callback set-hide-camera-hole(bool);
     callback set-fps(int);
     callback set-debounce(int);
     callback set-cache(int);
     callback open-settings-folder();
 
+    // Triggers and App Rules are not the picked LCD's.
+    property <string> everywhere: root.several ? " This goes for every LCD." : "";
     property <[string]> actions: ["Keep running", "Pause", "Stop", "LCD Off"];
     property <[string]> whens: ["While running", "While focused"];
-    property <[string]> pages: ["Theme", "Triggers", "App Rules", "General"];
+    property <[string]> pages: [root.several ? "LCDs" : "Theme", "Triggers", "App Rules", "General"];
 
     icon: @image-url("icon.png");
 
     changed page => {
         if root.page == 2 { root.refresh-programs(); }
     }
+
+    // The slider's value is a float; the number's is whole.
+    property <float> turned;
+    changed rotation => { root.turned = root.rotation; }
 
     changed scheme => {
         if root.scheme == 1 { Palette.color-scheme = ColorScheme.light; }
@@ -309,23 +416,109 @@ export component SettingsWindow inherits Window {
                 if root.page == 0: VerticalLayout {
                     spacing: 16px;
                     padding-top: 8px;
+                    if root.offer != FanOffer.none: SettingRow {
+                        label: root.offer == FanOffer.take-over ? "Take over the fan LCDs" : "New fan LCD";
+                        detail: root.copying ? "Copying Themes. This can take a minute."
+                            : root.offer-problem != "" ? root.offer-problem
+                            : root.offer == FanOffer.take-over ? "Your fans still belong to Jungle Leopard Display. Close it first, also from its tray icon. Their Themes, rotation and brightness come along."
+                            : "A connected fan LCD is not set up yet.";
+                        failed: !root.copying && root.offer-problem != "";
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: root.offer == FanOffer.take-over ? "Take over" : "Add";
+                                enabled: !root.copying;
+                                clicked => { root.take-fans(); }
+                            }
+                        }
+                    }
+                    if root.several: VerticalLayout {
+                        spacing: 4px;
+                        Rectangle {
+                            background: Look.card;
+                            border-color: Look.card-border;
+                            border-width: 1px;
+                            border-radius: 4px;
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                for lcd[i] in root.lcds: LcdTab {
+                                    // Equal shares, whatever the Themes are called.
+                                    min-width: 72px;
+                                    preferred-width: 72px;
+                                    horizontal-stretch: 1;
+                                    lcd: lcd;
+                                    selected: root.picked == i;
+                                    clicked => { root.pick-lcd(i); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            padding-top: 4px;
+                            padding-bottom: 12px;
+                            Caption {
+                                text: root.lcd-note != "" ? root.lcd-note : "Rotation, brightness and Theme of " + (root.fan ? root.lcds[root.picked].name : "the AIO LCD") + ".";
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Identify";
+                                accessible-description: "Shows each fan's number on it";
+                                clicked => { root.identify(); }
+                            }
+                        }
+                        SettingRow {
+                            label: "Rotation";
+                            Slider {
+                                min-width: 80px;
+                                preferred-width: 160px;
+                                max-width: 160px;
+                                minimum: 0;
+                                maximum: 359;
+                                value <=> root.turned;
+                                accessible-label: "Rotation";
+                                changed(v) => { root.rotation = round(v); }
+                                released(v) => { root.set-rotation(round(v)); }
+                            }
+                            // One past either end, so a nudge goes round.
+                            SpinBox {
+                                width: 128px;
+                                minimum: -1;
+                                maximum: 360;
+                                value <=> root.rotation;
+                                accessible-label: "Rotation in degrees";
+                                edited(v) => {
+                                    root.rotation = mod(v, 360);
+                                    root.set-rotation(root.rotation);
+                                }
+                            }
+                        }
+                        BrightnessRow {
+                            level <=> root.brightness;
+                            set(v) => { root.set-brightness(v); }
+                        }
+                        Rectangle { height: 12px; }
+                        SectionHeader { text: "Theme"; }
+                    }
                     HorizontalLayout {
                         spacing: 16px;
                         Caption {
-                            text: "What the LCD shows. Only the Themes that fit the LCD are listed.";
+                            text: root.several ? "Only the Themes that fit this LCD are listed."
+                                : "What the LCD shows. Only the Themes that fit the LCD are listed.";
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
-                        Button {
+                        if !root.fan: Button {
                             text: "New Theme";
                             clicked => { root.new-theme(); }
                         }
                     }
                     gallery := Rectangle {
                         property <length> gap: 16px;
-                        property <int> columns: max(1, floor((self.width + self.gap) / (240px + self.gap)));
+                        property <int> columns: max(1, floor((self.width + self.gap) / ((root.fan ? 128px : 240px) + self.gap)));
                         property <length> tile-width: (self.width - (self.columns - 1) * self.gap) / self.columns;
-                        property <length> tile-height: self.tile-width * 1080 / 2400 + 40px;
+                        property <length> tile-height: (root.fan ? self.tile-width : self.tile-width * 1080 / 2400) + 40px;
                         height: ceil(root.themes.length / self.columns) * (self.tile-height + self.gap);
                         for card[i] in root.themes: ThemeTile {
                             x: mod(i, gallery.columns) * (gallery.tile-width + gallery.gap);
@@ -333,6 +526,7 @@ export component SettingsWindow inherits Window {
                             width: gallery.tile-width;
                             height: gallery.tile-height;
                             card: card;
+                            round: root.fan;
                             selected: card.id == root.theme-id;
                             chosen => { root.choose-theme(card.id); }
                             edit => { root.edit-theme(card.id); }
@@ -345,7 +539,7 @@ export component SettingsWindow inherits Window {
                     spacing: 4px;
                     padding-top: 8px;
                     Caption {
-                        text: "What the LCD does while something else is going on. When several Triggers fire, the strongest Trigger Action wins: LCD Off, then Stop, then Pause.";
+                        text: "What the LCD does while something else is going on. When several Triggers fire, the strongest Trigger Action wins: LCD Off, then Stop, then Pause." + root.everywhere;
                     }
                     Rectangle { height: 12px; }
                     SectionHeader { text: "Trigger Actions"; }
@@ -384,7 +578,7 @@ export component SettingsWindow inherits Window {
                     spacing: 4px;
                     padding-top: 8px;
                     Caption {
-                        text: "An App Rule binds a Trigger Action to one program while it runs or has the focus. It takes precedence over every Trigger; when several match, the strongest wins.";
+                        text: "An App Rule binds a Trigger Action to one program while it runs or has the focus. It takes precedence over every Trigger; when several match, the strongest wins." + root.everywhere;
                     }
                     Rectangle { height: 12px; }
                     SectionHeader { text: "Add an App Rule"; }
@@ -473,27 +667,12 @@ export component SettingsWindow inherits Window {
                         text: "Changes apply as you make them.";
                     }
                     Rectangle { height: 12px; }
-                    SectionHeader { text: "LCD"; }
+                    SectionHeader { text: root.several ? "AIO LCD" : "LCD"; }
                     Rectangle { height: 4px; }
-                    SettingRow {
-                        label: "Brightness";
+                    if !root.several: BrightnessRow {
                         detail: "The backlight level.";
-                        Slider {
-                            width: 200px;
-                            minimum: 0;
-                            maximum: 100;
-                            step: 5;
-                            value: root.brightness;
-                            accessible-label: "Brightness";
-                            changed(v) => { root.brightness = round(v); }
-                            released(v) => { root.set-brightness(round(v)); }
-                        }
-                        Text {
-                            width: 40px;
-                            text: root.brightness + " %";
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
+                        level <=> root.brightness;
+                        set(v) => { root.set-brightness(v); }
                     }
                     SettingRow {
                         label: "Hide the camera hole";

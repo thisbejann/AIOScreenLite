@@ -11,6 +11,8 @@ pub mod engine;
 pub mod model;
 pub mod programs;
 pub mod recycle;
+pub mod settings_view;
+pub mod takeover;
 pub mod vendor;
 
 pub mod ui {

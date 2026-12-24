@@ -204,6 +204,7 @@ dependencies = [
  "aioscreen-lcd",
  "aioscreen-player",
  "aioscreen-theme",
+ "i-slint-backend-testing",
  "image",
  "rfd",
  "serde_json",

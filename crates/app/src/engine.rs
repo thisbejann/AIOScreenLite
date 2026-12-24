@@ -9,20 +9,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, LcdKind, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
-    DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Preparing, PreviewHost,
-    PreviewStatus, Rotation, Scene, SensorHub, Settings, SettingsFile, SharedReadings, SystemClock,
-    ThemeWatch, TriggerAction, VideoOptions, WatchedSignals,
+    number_picture, still_frame, DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player,
+    Preparing, PreviewHost, PreviewStatus, Rotation, Scene, SensorHub, Settings, SettingsFile,
+    SharedReadings, SystemClock, ThemeWatch, TriggerAction, VideoOptions, WatchedSignals,
+    NUMBER_FOR,
 };
 use aioscreen_theme::{Library, Theme};
+use image::RgbImage;
 
 mod fans;
 
-pub use fans::{FanPorts, FanStatus, SerialFans};
+pub use fans::{FanPorts, FanStatus, NewFans, SerialFans};
 
 /// What the tray asks of the player.
 #[derive(Debug)]
@@ -38,6 +40,8 @@ pub enum Command {
     Preview(Box<Theme>),
     /// End the Edit Preview: the settings' Theme and the Triggers come back.
     EndPreview,
+    /// Show this number on the LCD for a few seconds ([`Engine::identify`]).
+    Identify(usize),
     /// Turn the LCD off and end.
     Quit,
 }
@@ -72,6 +76,8 @@ pub struct Status {
     pub themes: Vec<ThemeEntry>,
     /// The tray's Pause is on.
     pub held: bool,
+    /// Themes are being copied into the library ([`Engine::set_copying`]).
+    pub copying: bool,
     /// Something the user should know: waiting for the LCD, building a
     /// Frame Cache, a Theme that would not load.
     pub note: Option<String>,
@@ -106,6 +112,10 @@ pub struct Options {
     /// A Theme file the player previews while it exists (verification: an
     /// Edit Preview without the Theme Editor window).
     pub preview_file: Option<PathBuf>,
+    /// Themes are being copied into the library as the engine starts. An LCD
+    /// then waits for the Theme its settings name instead of showing another,
+    /// until it is there or [`Engine::set_copying`] says the copy has ended.
+    pub copying: bool,
 }
 
 pub struct Engine {
@@ -145,8 +155,10 @@ impl Engine {
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
+        let copying = AtomicBool::new(options.copying);
         let pc = Arc::new(Pc {
             options,
+            copying,
             sensors: SensorHub::start(hardware.sensors),
             signals: Mutex::new(None),
             held: AtomicBool::new(false),
@@ -199,9 +211,44 @@ impl Engine {
     pub fn status(&self) -> Status {
         Status {
             held: self.pc.held.load(Ordering::Relaxed),
+            copying: self.pc.copying.load(Ordering::Relaxed),
             fans: self.fans.as_ref().map_or(Vec::new(), fans::Fans::status),
             ..self.status.lock().unwrap().clone()
         }
+    }
+
+    /// Says whether Themes are being copied into the library.
+    pub fn set_copying(&self, copying: bool) {
+        self.pc.copying.store(copying, Ordering::Relaxed);
+        self.send(Command::SettingsSaved);
+        (self.pc.changed)();
+    }
+
+    /// Shows each fan LCD's number on it for a few seconds: its place in
+    /// [`Status::fans`], from 1.
+    pub fn identify(&self) {
+        if let Some(fans) = &self.fans {
+            fans.identify();
+            self.pc.wake();
+        }
+    }
+
+    /// How many fan LCDs are connected that the settings have no table for.
+    /// Opens no port.
+    pub fn new_fans(&self) -> usize {
+        self.fans.as_ref().map_or(0, fans::Fans::new_fans)
+    }
+
+    /// Asks the fan LCDs no player has who they are. This opens their ports,
+    /// so it is only for when the user asks. The answer comes once each has
+    /// answered or failed; one that hangs holds it up, so wait with a limit.
+    pub fn look_for_fans(&self) -> Receiver<NewFans> {
+        let (tx, rx) = mpsc::channel();
+        match &self.fans {
+            Some(fans) => fans.look(tx),
+            None => drop(tx.send(NewFans::default())),
+        }
+        rx
     }
 
     /// Starts or updates the Edit Preview with `theme`, the document as it
@@ -219,10 +266,10 @@ impl Engine {
     /// seconds: a Frame Cache being built is abandoned with the process).
     pub fn quit(mut self) {
         self.send(Command::Quit);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(5);
         let fans = self.fans.take().map(fans::Fans::into_thread);
         for thread in self.thread.take().into_iter().chain(fans) {
-            while !thread.is_finished() && std::time::Instant::now() < deadline {
+            while !thread.is_finished() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
             }
             if thread.is_finished() {
@@ -240,6 +287,7 @@ struct Pc {
     signals: Mutex<Option<WatchedSignals>>,
     /// The tray's Pause is on.
     held: AtomicBool,
+    copying: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -298,6 +346,56 @@ fn quit_within(rx: &Receiver<Command>, wait: Duration) -> bool {
         rx.recv_timeout(wait),
         Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected)
     )
+}
+
+/// A number shown before there is a player: a Frame Cache is being built, or
+/// no Theme can play.
+struct EarlyNumber {
+    picture: RgbImage,
+    jpeg: Vec<u8>,
+    until: Instant,
+    sent: Instant,
+}
+
+/// [`quit_within`] with an LCD to show an Identify's number on meanwhile.
+/// `wait` is short enough to keep Live Mode going.
+fn quit_or_number<T: Transport>(
+    rx: &Receiver<Command>,
+    wait: Duration,
+    lcd: &mut Lcd<T>,
+    shown: &mut Option<EarlyNumber>,
+    settings: &Settings,
+    fonts: &mut FontBook,
+) -> bool {
+    // A lost LCD is the player's to notice.
+    match rx.recv_timeout(wait) {
+        Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return true,
+        Ok(Command::Identify(number)) => {
+            let picture = number_picture(number, lcd.info(), fonts);
+            if let Ok(jpeg) = still_frame(&picture, lcd.info(), settings) {
+                let _ = lcd.set_backlight(settings.brightness);
+                let _ = lcd.send_frame(&jpeg);
+                let sent = Instant::now();
+                *shown = Some(EarlyNumber {
+                    picture,
+                    jpeg,
+                    until: sent + NUMBER_FOR,
+                    sent,
+                });
+            }
+        }
+        _ => {}
+    }
+    if let Some(early) = shown {
+        if Instant::now() >= early.until {
+            let _ = lcd.end_stream();
+            *shown = None;
+        } else if early.sent.elapsed() > Duration::from_millis(800) {
+            let _ = lcd.send_frame(&early.jpeg);
+            early.sent = Instant::now();
+        }
+    }
+    false
 }
 
 /// The settings in the file as the LCD `uid` has them.
@@ -462,7 +560,10 @@ where
 
     let mut themes;
     let mut settings;
+    let mut early = None;
     let (scene, mut loaded, mut on_lcd) = loop {
+        // Read first, so a copy that ends from here on is noticed below.
+        let copying = shared.pc.copying.load(Ordering::Relaxed);
         themes = match options.library.themes_for(w, h) {
             Ok(themes) => themes,
             Err(why) => {
@@ -471,14 +572,17 @@ where
             }
         };
         shared.update(|s| s.themes = entries(&themes, &options.library));
-        if themes.is_empty() && shared.status.lock().unwrap().note.is_none() {
+        if themes.is_empty() && !copying && shared.status.lock().unwrap().note.is_none() {
             shared.note(Some(no_theme(w, h)));
         }
         settings = read_settings(&options.settings_path, shared.kind, &info.uid);
+        let named = |id: &String| themes.iter().any(|t| t.id == *id);
+        let still_coming = copying && !settings.theme.as_ref().is_none_or(named);
+        let candidates = chosen(&themes, &settings).into_iter().chain(themes.iter());
         // A Theme that will not load leaves the next one to try. Its Frame Cache
         // is built off this thread, so Quit is answered while it builds.
         let mut first = None;
-        for theme in chosen(&themes, &settings).into_iter().chain(themes.iter()) {
+        for theme in candidates.filter(|_| !still_coming) {
             preparing(theme);
             let build = Scene::prepare_off_thread(
                 theme,
@@ -491,7 +595,8 @@ where
                 if let Some(result) = build.result() {
                     break result;
                 }
-                if quit_within(&rx, Duration::from_millis(100)) {
+                let wait = Duration::from_millis(100);
+                if quit_or_number(&rx, wait, &mut lcd, &mut early, &settings, &mut fonts) {
                     let _ = lcd.lcd_off();
                     return;
                 }
@@ -511,10 +616,12 @@ where
         }
         // Nothing plays: wait for a Theme to be saved, or Quit.
         loop {
-            if quit_within(&rx, Duration::from_secs(1)) {
+            let wait = Duration::from_millis(500);
+            if quit_or_number(&rx, wait, &mut lcd, &mut early, &settings, &mut fonts) {
                 return;
             }
-            if watch.as_ref().is_some_and(ThemeWatch::take) {
+            let copied = copying && !shared.pc.copying.load(Ordering::Relaxed);
+            if copied || watch.as_ref().is_some_and(ThemeWatch::take) {
                 break;
             }
         }
@@ -572,6 +679,11 @@ where
         player = player.with_diag(Arc::clone(hub));
     }
 
+    if let Some(early) = early {
+        let left = early.until.saturating_duration_since(Instant::now());
+        player.show_number(early.picture, left);
+    }
+
     let mut building: Option<Build> = None;
     // Some once the Theme on the LCD has been deleted: the Themes that would
     // not take its place.
@@ -583,6 +695,10 @@ where
                 Command::SettingsSaved => player.reload_settings_soon(),
                 Command::Preview(theme) => player.preview(*theme),
                 Command::EndPreview => player.end_preview(),
+                Command::Identify(number) => {
+                    let picture = number_picture(number, &info, &mut fonts);
+                    player.show_number(picture, NUMBER_FOR);
+                }
                 Command::Quit => break 'run,
             }
         }
