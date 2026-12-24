@@ -332,7 +332,7 @@ impl<'a> Planner<'a> {
             let relative = reference.replace('\\', "/");
             let relative = relative.trim_start_matches('/');
             let from = source.join(relative);
-            let found = (safe(relative) && shown(relative))
+            let found = (safe(relative) && shown(relative) && inside(source, &from))
                 .then(|| fs::metadata(&from).ok())
                 .flatten()
                 .filter(|m| m.is_file());
@@ -515,6 +515,15 @@ fn safe(relative: &str) -> bool {
         .components()
         .all(|c| matches!(c, Component::Normal(_)))
         && !relative.contains(':')
+}
+
+/// Whether `file` is in `folder` once links are followed. A link in a vendor
+/// folder must not make the import, run as administrator, read elsewhere.
+fn inside(folder: &Path, file: &Path) -> bool {
+    match (fs::canonicalize(folder), fs::canonicalize(file)) {
+        (Ok(folder), Ok(file)) => file.starts_with(folder),
+        _ => false,
+    }
 }
 
 fn media_references(value: &Value, found: &mut BTreeSet<String>) {
