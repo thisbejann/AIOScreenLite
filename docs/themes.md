@@ -22,7 +22,9 @@ The Theme Editor's **Background…** copies the chosen file into `media\image` o
 | `data` | Text of a reading: `time_current` (day.js `format`, default `YYYY/MM/DD HH:mm:ss`), `time_current_12h`, or a sensor such as `cpuLayout_temperature` |
 | `text` | The fixed `text`. The editor also stores a default `dataSource` on these; it is ignored |
 | `progress` | A bar filled by the share of a reading (below) |
-| `arc`, `block`, `media`, `group`, … | Parsed, not drawn yet |
+| `arc` | A ring filled by the share of a reading (below) |
+| `block` | A coloured box (below) |
+| `lineChart`, `media`, `image`, `group`, … | Parsed, not drawn yet |
 
 Position is `children.x`/`y` plus the element's `tx`/`ty`. `scale` scales the whole element about its centre, so it scales the font. `align` anchors the text at `x` (left edge, centre or right edge). `fontFamily` is a CSS list; the first family installed in the Windows font folders (system and per-user) wins, found by its family name ignoring case, spaces and punctuation, whatever its file is called; else a plain system font stands in. Bold (`fontStyle` holding `bold`) takes the family's face nearest weight 700, or sets a variable font's weight axis to 700; a family with no bold face draws in its regular one. `textShadow` is drawn at its offset without the blur.
 
@@ -38,7 +40,26 @@ Written from the Vendor App's progress component (`6857.async.js`). A `progress`
 - With no reading the bar shows its trail alone, as the Vendor App does (it reads a missing value as 0).
 - A bar with `rotate` other than 0 is not drawn yet. `keepRatio` is an editor setting (it locks the aspect while resizing) and changes nothing on screen.
 
-`aioscreen diag` reports a bar's widget line as `bar 42%`, or `bar --` with no reading.
+### Arcs
+
+Written from the Vendor App's arc component, antd's dashboard Progress. The ring sits in a `width` × `height` box (100 × 100 by default). Its measures are percentages of the box:
+
+- `strokeWidth` (default 6) is the ring's thickness. Its outer edge touches the box.
+- `gapDegree` (default 75) is the opening, centred at the bottom. The ring starts at its left end and runs clockwise. With no gap it starts at the top. `rotate` turns the whole ring about its centre.
+- The track is drawn in `trailColor` over the whole ring, and the fill covers the reading's share of `dataRange`. With no reading, or a share of 0, only the track shows.
+- `borderBgType` `normal` is a gradient that follows the ring from the first colour of `borderBgColor` to the second, with flat ends. `single` (the default) is the first colour with round ends; the end's cap finishes at the share.
+- `cut` is 10 steps, each ending 2 % of the box short of the next. Lit steps take the first colour, the rest `trailColor`, and there is no track behind them.
+- `strokeLinecap`, which only the Jungle Leopard app writes, overrides the ends: `butt` makes `single` flat; `round` makes `normal` round, with its gradient running left to right across the ring.
+
+### Blocks
+
+A `block` is a `width` × `height` box with corners rounded by `borderRadius`, and a border of `borderWidth` in `borderColor` inside the box. `backgroundColor` holds two colours; `linearGradient` says how they are used: missing paints the first only, `to right` and `to bottom` run from the first to the second, `circle` runs from the centre to the corners. `borderStyle` `dashed` is drawn solid. `rotate` turns it about its centre.
+
+### What covers what
+
+The Vendor App stacks Items that share a parent by `index`, the **lowest on top**. The player draws `children[]` in order, the last on top. So a Vendor Theme that holds an `arc` or a `block` is put into the Vendor App's order as it is read, and its Edited Copy lists its Items in that order. Themes with neither keep the order of the file, and so do Themes this app has written.
+
+`aioscreen diag` reports the widget line of a bar or an arc as `bar 42%`, or `bar --` with no reading.
 
 A reading with no reader yet shows `--`. Units follow the source name: `_temperature` `°C`, `_utilization` `%`, `_powerDraw` `W`, `_fanSpeed` `RPM`, none for `hideUnit`.
 

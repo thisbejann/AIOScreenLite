@@ -23,6 +23,6 @@ The first spec (issue #1) left Theme editing to the Vendor App. That keeps a 520
 
 ## Consequences
 
-- New Item types (bars, arcs, pictures) are not editable until the renderer draws them (#23). Until then they show as labelled dashed boxes that can be moved and deleted.
+- New Item types (charts, pictures) are not editable until the renderer draws them (#23). Until then they show as labelled dashed boxes that can be moved and deleted. Bars, arcs and blocks are drawn, and can be moved and scaled, but have no fields for their colours or measures yet.
 - The editor opens only Themes made for the LCD's size (2400×1080).
 - Copies add files to the Vendor App's folder. They show up in the Vendor App's own list as well.
