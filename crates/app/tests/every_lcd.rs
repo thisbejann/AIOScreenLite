@@ -609,13 +609,8 @@ fn cost() {
     clip("video/aio.mp4", "1200x540", 0);
     let aio = library.root().join("themes/22_2400_1080_Yamamoto.json");
     let text = std::fs::read_to_string(&aio).unwrap();
-    let start = text.find("\"bgMedia\": [").unwrap();
-    let end = start + text[start..].find(']').unwrap();
-    let text = format!(
-        "{}\"bgMedia\": [\"media/video/aio.mp4\"{}",
-        &text[..start],
-        &text[end..]
-    );
+    let video = "media/video/ht_937d769f7b95bf9e9ff65e18e4f30b60.mp4";
+    let text = text.replace(video, "media/video/aio.mp4");
     std::fs::write(&aio, text).unwrap();
     let mut settings = KEEP_ALL.replace("1796304118000_77aM", "1794659909000_H2eY");
     for (n, uid) in FANS.iter().enumerate().take(fans) {
@@ -657,6 +652,7 @@ fn cost() {
     within(120, "every video playing", || {
         playing.iter().all(|uid| pc.frames(uid) > 60)
     });
+    assert_eq!(engine.status().theme_label, "Yamamoto", "not a fallback");
     let frames = || playing.iter().map(|uid| pc.frames(uid)).collect::<Vec<_>>();
     let (before, cpu, began) = (frames(), usage().0, Instant::now());
     std::thread::sleep(Duration::from_secs(seconds));
