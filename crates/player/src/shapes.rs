@@ -5,10 +5,40 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use aioscreen_theme::{Arc, ArcFill, Block, BlockFill, Widget, STEPS};
-use image::RgbImage;
+use aioscreen_theme::{Arc, ArcFill, Block, BlockFill, Rgba, Widget, STEPS};
+use image::{Pixel, Rgb, RgbImage};
 
 use crate::render::{blend, lerp, Bounds};
+
+/// A shape worked out for pictures of one size, ready to lay over any of
+/// them: a video changes its Background many times a second and a reading
+/// about once.
+pub(crate) struct Painted {
+    size: (u32, u32),
+    spots: Vec<Spot>,
+}
+
+/// `color` on `coverage` of the pixel numbered `pixel`, row by row.
+struct Spot {
+    pixel: u32,
+    color: Rgba,
+    coverage: f32,
+}
+
+impl Painted {
+    pub(crate) fn fits(&self, size: (u32, u32)) -> bool {
+        self.size == size
+    }
+
+    pub(crate) fn lay_over(&self, frame: &mut RgbImage) {
+        let levels: &mut [u8] = frame;
+        for spot in &self.spots {
+            let at = spot.pixel as usize * 3;
+            let pixel = Rgb::from_slice_mut(&mut levels[at..at + 3]);
+            blend(pixel, spot.color, f64::from(spot.coverage));
+        }
+    }
+}
 
 /// An Item's box on a picture: scaled about its centre, then turned.
 struct Placed {
@@ -49,28 +79,43 @@ impl Placed {
         }
     }
 
-    /// Calls `paint` with each pixel of `frame` the box touches, and the
-    /// pixel's centre in the box's units from the box's centre.
-    fn each_pixel(&self, frame: &mut RgbImage, mut paint: impl FnMut(&mut image::Rgb<u8>, Point)) {
+    /// Asks `colors` about each pixel the box touches on a picture of `size`.
+    /// It gets the pixel's centre in the box's units from the box's centre,
+    /// and calls back with each colour there and its coverage, bottom first.
+    fn paint(
+        &self,
+        size: (u32, u32),
+        colors: impl Fn(Point, &mut dyn FnMut(Rgba, f64)),
+    ) -> Painted {
+        let mut spots = Vec::new();
         if self.scale.0 == 0.0 || self.scale.1 == 0.0 {
-            return;
+            return Painted { size, spots };
         }
         let b = self.bounds();
         // `as` holds what is off the picture to its edge.
         let touched = |from: f64, size: f64, end: u32| -> Range<u32> {
             from.floor() as u32..((from + size).ceil() as u32).min(end)
         };
-        for py in touched(b.top, b.height, frame.height()) {
-            for px in touched(b.left, b.width, frame.width()) {
+        for py in touched(b.top, b.height, size.1) {
+            for px in touched(b.left, b.width, size.0) {
                 let dx = f64::from(px) + 0.5 - self.centre.0;
                 let dy = f64::from(py) + 0.5 - self.centre.1;
                 let at = Point {
                     x: (dx * self.cos + dy * self.sin) / self.scale.0,
                     y: (dy * self.cos - dx * self.sin) / self.scale.1,
                 };
-                paint(frame.get_pixel_mut(px, py), at);
+                colors(at, &mut |color, coverage| {
+                    if coverage > 0.0 && color.a > 0 {
+                        spots.push(Spot {
+                            pixel: py * size.0 + px,
+                            color,
+                            coverage: coverage as f32,
+                        });
+                    }
+                });
             }
         }
+        Painted { size, spots }
     }
 
     /// Pixels per unit in a direction of the box, a unit vector.
@@ -127,6 +172,17 @@ struct Stroke {
     round: bool,
 }
 
+/// A pixel on a ring.
+struct Touch {
+    at: Point,
+    /// How much of it is between the ring's two edges.
+    across: f64,
+    /// How far along the arc it is, 0 to a whole turn.
+    along: f64,
+    /// Pixels per radian along the ring here.
+    per_radian: f64,
+}
+
 impl Ring {
     fn of(arc: &Arc) -> Self {
         let gap = arc.gap.to_radians();
@@ -143,30 +199,37 @@ impl Ring {
         }
     }
 
-    /// How far along the arc a point is, 0 to a whole turn.
-    fn along(&self, at: Point) -> f64 {
-        (at.y.atan2(at.x) - self.start).rem_euclid(TAU)
+    /// Where the pixel at `at` is on the ring; `None` off it.
+    fn touch(&self, placed: &Placed, at: Point) -> Option<Touch> {
+        let r = (at.x * at.x + at.y * at.y).sqrt().max(1e-9);
+        let out = (at.x / r, at.y / r);
+        let across = placed.inside((r - self.radius).abs() - self.thickness / 2.0, out);
+        (across > 0.0).then(|| Touch {
+            at,
+            across,
+            along: (at.y.atan2(at.x) - self.start).rem_euclid(TAU),
+            per_radian: r * placed.pixels((-out.1, out.0)),
+        })
     }
 
-    /// How much of the pixel at `at` the stroke covers.
-    fn coverage(&self, placed: &Placed, at: Point, stroke: &Stroke) -> f64 {
-        let r = at.x.hypot(at.y).max(1e-9);
-        let out = (at.x / r, at.y / r);
-        let ring = placed.inside((r - self.radius).abs() - self.thickness / 2.0, out);
-        if ring <= 0.0 {
-            return 0.0;
-        }
+    /// How much of a pixel on the ring the stroke covers.
+    fn coverage(&self, placed: &Placed, touch: &Touch, stroke: &Stroke) -> f64 {
+        let &Touch {
+            at,
+            across,
+            along,
+            per_radian,
+        } = touch;
         // Along the ring the pixel is a stretch one pixel long: what it shares
         // with the stroke is exact for thin gaps and leaves a full turn whole.
-        let per_radian = r * placed.pixels((-out.1, out.0));
         let turn = TAU * per_radian;
-        let here = (self.along(at) - stroke.from).rem_euclid(TAU) * per_radian;
+        let here = (along - stroke.from).rem_euclid(TAU) * per_radian;
         let end = stroke.sweep * per_radian;
         let shared: f64 = [here - turn, here, here + turn]
             .into_iter()
             .map(|here| ((here + 0.5).min(end) - (here - 0.5).max(0.0)).max(0.0))
             .sum();
-        let flat = ring * shared.min(1.0);
+        let flat = across * shared.min(1.0);
         if !stroke.round {
             return flat;
         }
@@ -212,7 +275,13 @@ pub(crate) fn arc_units(w: &Widget, arc: &Arc, ratio: f64) -> f64 {
 
 /// Track, then the filled share over it; or the steps, which have no track
 /// behind them.
-pub(crate) fn draw_arc(frame: &mut RgbImage, w: &Widget, arc: &Arc, share: f64, ratio: f64) {
+pub(crate) fn paint_arc(
+    size: (u32, u32),
+    w: &Widget,
+    arc: &Arc,
+    share: f64,
+    ratio: f64,
+) -> Painted {
     let placed = place_arc(w, arc, ratio);
     let ring = Ring::of(arc);
     if let ArcFill::Steps(lit) = arc.fill {
@@ -225,13 +294,15 @@ pub(crate) fn draw_arc(frame: &mut RgbImage, w: &Widget, arc: &Arc, share: f64, 
             sweep: (pitch - gap).max(0.0),
             round: false,
         });
-        placed.each_pixel(frame, |pixel, at| {
+        return placed.paint(size, |at, put| {
+            let Some(touch) = ring.touch(&placed, at) else {
+                return;
+            };
             for (i, step) in steps.iter().enumerate() {
                 let color = if i < on { lit } else { arc.track };
-                blend(pixel, color, ring.coverage(&placed, at, step));
+                put(color, ring.coverage(&placed, &touch, step));
             }
         });
-        return;
     }
     let round = match arc.fill {
         ArcFill::Single { round, .. } => round,
@@ -244,29 +315,26 @@ pub(crate) fn draw_arc(frame: &mut RgbImage, w: &Widget, arc: &Arc, share: f64, 
         round,
     };
     let fill = ring.fill(share, round);
-    placed.each_pixel(frame, |pixel, at| {
-        blend(pixel, arc.track, ring.coverage(&placed, at, &track));
-        let Some(fill) = &fill else { return };
-        let covered = ring.coverage(&placed, at, fill);
-        if covered <= 0.0 {
+    placed.paint(size, |at, put| {
+        let Some(touch) = ring.touch(&placed, at) else {
             return;
-        }
+        };
+        put(arc.track, ring.coverage(&placed, &touch, &track));
+        let Some(fill) = &fill else { return };
         let color = match arc.fill {
             ArcFill::Single { color, .. } | ArcFill::Steps(color) => color,
             ArcFill::Across(left, right) => {
                 let t = (at.x / ring.radius + 1.0) / 2.0;
                 lerp(left, right, t.clamp(0.0, 1.0))
             }
-            ArcFill::Along(from, to) => {
-                lerp(from, to, (ring.along(at) / ring.span).clamp(0.0, 1.0))
-            }
+            ArcFill::Along(from, to) => lerp(from, to, (touch.along / ring.span).clamp(0.0, 1.0)),
         };
-        blend(pixel, color, covered);
-    });
+        put(color, ring.coverage(&placed, &touch, fill));
+    })
 }
 
 /// Fill, then border, both inside the rounded box.
-pub(crate) fn draw_block(frame: &mut RgbImage, w: &Widget, block: &Block, ratio: f64) {
+pub(crate) fn paint_block(size: (u32, u32), w: &Widget, block: &Block, ratio: f64) -> Painted {
     let placed = place_block(w, block, ratio);
     let edge = block.border.map_or(0.0, |b| b.width);
     // A gradient spans the box inside the border.
@@ -274,7 +342,7 @@ pub(crate) fn draw_block(frame: &mut RgbImage, w: &Widget, block: &Block, ratio:
         (placed.half.0 - edge).max(0.0),
         (placed.half.1 - edge).max(0.0),
     );
-    placed.each_pixel(frame, |pixel, at| {
+    placed.paint(size, |at, put| {
         let outer = box_coverage(&placed, placed.half, block.radius, at);
         if outer <= 0.0 {
             return;
@@ -286,12 +354,12 @@ pub(crate) fn draw_block(frame: &mut RgbImage, w: &Widget, block: &Block, ratio:
             BlockFill::Down(from, to) => mix(from, to, (at.y / inner.1 + 1.0) / 2.0),
             BlockFill::Circle(from, to) => mix(from, to, at.x.hypot(at.y) / inner.0.hypot(inner.1)),
         };
-        blend(pixel, color, outer);
+        put(color, outer);
         if let Some(border) = block.border {
             let inside = box_coverage(&placed, inner, block.radius - edge, at);
-            blend(pixel, border.color, (outer - inside).max(0.0));
+            put(border.color, outer - inside);
         }
-    });
+    })
 }
 
 /// How much of the pixel at `at` a rounded box about the centre covers.

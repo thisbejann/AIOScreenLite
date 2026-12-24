@@ -5,7 +5,7 @@ use std::fmt;
 use aioscreen_theme::{Align, Bar, BarFill, Rgba, Theme, Widget, WidgetKind, STEPS};
 use image::{GrayImage, Rgb, RgbImage};
 
-use crate::shapes::{arc_bounds, arc_units, block_bounds, draw_arc, draw_block};
+use crate::shapes::{arc_bounds, arc_units, block_bounds, paint_arc, paint_block, Painted};
 use crate::timefmt::format_time;
 use crate::{FontBook, LocalTime, Rotation, SensorSource};
 
@@ -117,6 +117,20 @@ struct TextPlace {
 struct Drawn {
     widget: Widget,
     font: Option<FontArc>,
+    /// An arc or a block as last drawn, and the sample it was drawn for.
+    painted: RefCell<Option<(Sample, Painted)>>,
+}
+
+impl Drawn {
+    /// Lays an arc or a block over `frame`, worked out by `paint` only when
+    /// its sample or the frame's size is not that of the last time.
+    fn lay_over(&self, frame: &mut RgbImage, sample: &Sample, paint: impl FnOnce() -> Painted) {
+        let mut painted = self.painted.borrow_mut();
+        let size = frame.dimensions();
+        let kept = painted.take().filter(|(s, p)| s == sample && p.fits(size));
+        let (_, shape) = painted.insert(kept.unwrap_or_else(|| (sample.clone(), paint())));
+        shape.lay_over(frame);
+    }
 }
 
 /// Draws a Theme's widgets over a Background at the LCD's frame size.
@@ -164,6 +178,7 @@ impl Renderer {
                     _ => fonts.resolve(&widget.font_families, widget.bold),
                 },
                 widget: widget.clone(),
+                painted: RefCell::new(None),
             })
             .collect();
         Self {
@@ -246,6 +261,7 @@ impl Renderer {
 
     fn draw_upright(&self, background: &RgbImage, samples: &[Sample]) -> RgbImage {
         let mut frame = background.clone();
+        let size = frame.dimensions();
         for (drawn, sample) in self.drawn.iter().zip(samples) {
             let w = &drawn.widget;
             let text = match (&w.kind, sample) {
@@ -254,11 +270,14 @@ impl Renderer {
                     continue;
                 }
                 (WidgetKind::Arc(arc), Sample::Fill(share)) => {
-                    draw_arc(&mut frame, w, arc, share.unwrap_or(0.0), self.ratio);
+                    let share = share.unwrap_or(0.0);
+                    let paint = || paint_arc(size, w, arc, share, self.ratio);
+                    drawn.lay_over(&mut frame, sample, paint);
                     continue;
                 }
                 (WidgetKind::Block(block), _) => {
-                    draw_block(&mut frame, w, block, self.ratio);
+                    let paint = || paint_block(size, w, block, self.ratio);
+                    drawn.lay_over(&mut frame, sample, paint);
                     continue;
                 }
                 (_, Sample::Text(text)) => text,

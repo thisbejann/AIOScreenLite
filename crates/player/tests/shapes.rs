@@ -122,6 +122,25 @@ fn an_arc_with_no_reading_shows_its_empty_track() {
 }
 
 #[test]
+fn a_kept_arc_follows_its_reading_and_its_background() {
+    let items = arc_item("", "");
+    let (dark, light) = (
+        RgbImage::from_pixel(200, 200, Rgb([0; 3])),
+        RgbImage::from_pixel(200, 200, Rgb([200; 3])),
+    );
+    let kept = renderer(&items);
+    for (background, reading) in [
+        (&dark, Some(20.0)),
+        (&light, Some(20.0)),
+        (&light, Some(80.0)),
+        (&dark, None),
+    ] {
+        let fresh = draw_on(&renderer(&items), background, reading);
+        assert!(draw_on(&kept, background, reading) == fresh, "{reading:?}");
+    }
+}
+
+#[test]
 fn a_full_ring_has_no_seam() {
     let empty = arc("", None);
     let full = arc(r#""borderBgType":"single""#, Some(100.0));
