@@ -1,23 +1,47 @@
-//! The Vendor App (LOVINGCOOL MONITOR): finding it, closing it, and its
-//! autostart. It holds the LCD's serial port while it runs, so the player
-//! refuses to start beside it.
+//! The vendor apps, LOVINGCOOL MONITOR (the Vendor App) and Jungle Leopard
+//! Display (JLD): finding them, closing them, and their autostart. Each holds
+//! its LCDs' serial ports while it runs, so the player refuses to start beside
+//! the first, and has no fan LCDs beside the second.
 //!
 //! The decisions are pure functions over a process list and the autostart
 //! task's state, so tests feed them made-up lists.
 
 use std::path::{Path, PathBuf};
 
-/// The Vendor App's executable name.
-pub const VENDOR_EXE: &str = "LOVINGCOOL MONITOR.exe";
+/// An app whose LCDs we drive instead.
+pub struct VendorApp {
+    pub name: &'static str,
+    /// Its executable's name.
+    exe: &'static str,
+    /// Where it installs itself.
+    dir: &'static str,
+    /// The scheduled task that starts it at logon.
+    task: &'static str,
+    /// The file that records that the question about its autostart was answered.
+    marker: &'static str,
+    /// What it takes back when it starts.
+    pub lcds: &'static str,
+}
 
-/// Where the Vendor App installs itself.
-pub const VENDOR_DIR: &str = r"C:\Program Files\LOVINGCOOL MONITOR";
+/// The Vendor App, which drives the AIO LCD.
+pub const VENDOR_APP: VendorApp = VendorApp {
+    name: "LOVINGCOOL MONITOR",
+    exe: "LOVINGCOOL MONITOR.exe",
+    dir: r"C:\Program Files\LOVINGCOOL MONITOR",
+    task: "LOVINGCOOL_MONITOR_INTERNAL",
+    marker: "vendor-autostart-asked",
+    lcds: "the LCD",
+};
 
-/// The scheduled task that starts the Vendor App at logon.
-pub const VENDOR_TASK: &str = "LOVINGCOOL_MONITOR_INTERNAL";
-
-/// The scheduled task that starts Jungle Leopard Display (JLD) at logon.
-pub const JLD_TASK: &str = "Jungle_Leopard_Display";
+/// Jungle Leopard Display, which drives the fan LCDs.
+pub const JLD: VendorApp = VendorApp {
+    name: "Jungle Leopard Display",
+    exe: "Jungle Leopard Display.exe",
+    dir: r"C:\Program Files\Jungle Leopard Display",
+    task: "Jungle_Leopard_Display",
+    marker: "jld-autostart-asked",
+    lcds: "the fan LCDs",
+};
 
 /// One running process.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,15 +53,15 @@ pub struct Process {
     pub path: Option<PathBuf>,
 }
 
-/// The processes that belong to the Vendor App: its executable by name, or
-/// anything running from its install folder (its Electron helpers share the
-/// name; its updater does not).
-pub fn vendor_processes(processes: &[Process]) -> Vec<u32> {
-    let dir = Path::new(VENDOR_DIR);
+/// The processes that belong to `app`: its executable by name, or anything
+/// running from its install folder (its Electron helpers share the name; its
+/// updater does not).
+pub fn vendor_processes(app: &VendorApp, processes: &[Process]) -> Vec<u32> {
+    let dir = Path::new(app.dir);
     processes
         .iter()
         .filter(|p| {
-            p.name.eq_ignore_ascii_case(VENDOR_EXE)
+            p.name.eq_ignore_ascii_case(app.exe)
                 || p.path
                     .as_deref()
                     .is_some_and(|path| starts_with_ci(path, dir))
@@ -89,13 +113,9 @@ pub fn parse_task_status(csv: &str) -> Autostart {
     }
 }
 
-/// The marker that records the question about `task` was answered.
-pub fn asked_marker(settings_dir: &Path, task: &str) -> PathBuf {
-    settings_dir.join(if task == JLD_TASK {
-        "jld-autostart-asked"
-    } else {
-        "vendor-autostart-asked"
-    })
+/// The marker that records the question about `app`'s autostart was answered.
+pub fn asked_marker(settings_dir: &Path, app: &VendorApp) -> PathBuf {
+    settings_dir.join(app.marker)
 }
 
 #[cfg(windows)]
@@ -117,7 +137,7 @@ mod real {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
 
-    use super::{parse_task_status, Autostart, Process};
+    use super::{parse_task_status, Autostart, Process, VendorApp};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -164,21 +184,22 @@ mod real {
         }
     }
 
-    /// Ends each process and waits up to 5 s for it. The Vendor App runs
-    /// elevated, so this works only from an elevated player (the logon task
-    /// starts it so).
-    pub fn close(pids: &[u32]) -> Result<(), String> {
+    /// Ends each process of `app` and waits up to 5 s for it. The vendor apps
+    /// run elevated, so this works only from an elevated player (the logon
+    /// task starts it so).
+    pub fn close(app: &VendorApp, pids: &[u32]) -> Result<(), String> {
         for &pid in pids {
             // SAFETY: the handle is checked and closed.
             unsafe {
                 let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
                 if process.is_null() {
                     // Already gone is fine; refused is not.
-                    if super::vendor_processes(&processes()).contains(&pid) {
+                    if super::vendor_processes(app, &processes()).contains(&pid) {
                         return Err(format!(
-                            "Windows refused to close process {pid}. The Vendor App runs as \
+                            "Windows refused to close process {pid}. {} runs as \
                              administrator: quit it from its tray icon, or start AIOScreenLite \
-                             with its logon task (it runs elevated)."
+                             with its logon task (it runs elevated).",
+                            app.name
                         ));
                     }
                     continue;
@@ -191,9 +212,9 @@ mod real {
         Ok(())
     }
 
-    pub fn autostart(task: &str) -> Autostart {
+    pub fn autostart(app: &VendorApp) -> Autostart {
         let out = Command::new(aioscreen_player::sysdirs::system32().join("schtasks.exe"))
-            .args(["/Query", "/TN", task, "/FO", "CSV", "/NH"])
+            .args(["/Query", "/TN", app.task, "/FO", "CSV", "/NH"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         match out {
@@ -204,9 +225,9 @@ mod real {
         }
     }
 
-    pub fn disable_autostart(task: &str) -> Result<(), String> {
+    pub fn disable_autostart(app: &VendorApp) -> Result<(), String> {
         let out = Command::new(aioscreen_player::sysdirs::system32().join("schtasks.exe"))
-            .args(["/Change", "/TN", task, "/DISABLE"])
+            .args(["/Change", "/TN", app.task, "/DISABLE"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| e.to_string())?;
@@ -214,7 +235,8 @@ mod real {
             Ok(())
         } else {
             Err(format!(
-                "schtasks could not disable {task} (it needs administrator rights): {}",
+                "schtasks could not disable {} (it needs administrator rights): {}",
+                app.task,
                 String::from_utf8_lossy(&out.stderr).trim()
             ))
         }

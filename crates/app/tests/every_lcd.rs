@@ -815,7 +815,9 @@ fn new_fans_are_counted_without_opening_them_and_named_when_asked() {
     save(&dir, &engine, &playing(&[FAN_1, FAN_2]));
     all_play(&pc, &[FAN_1, FAN_2]);
     pc.unplug(FAN_1);
-    within(10, "one new fan", || {
+    // FAN_3 was held a moment ago, so its port is left alone for 10 s
+    // (`RETRY_HELD`) before it is asked again.
+    within(20, "one new fan", || {
         !fan(&engine, FAN_1).connected && engine.new_fans() == 1
     });
     engine.quit();
