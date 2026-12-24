@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use aioscreen_lcd::DeviceInfo;
 use aioscreen_player::{
-    panel_marks, Bounds, PreviewPhase, Settings, ThemeWatch, VideoOptions, PREVIEW_EVERY,
+    panel_marks, Bounds, PreviewPhase, Rotation, Settings, ThemeWatch, VideoOptions, PREVIEW_EVERY,
 };
 use aioscreen_theme::{EditError, Theme, ThemeDocument, Toward};
 use aioscreenlite::canvas::{Canvas, CanvasEnv, Frame};
@@ -518,6 +518,7 @@ impl App {
             screen: settings.settings().screen(&device),
             device: device.clone(),
             video: VideoOptions {
+                rotation: Rotation::NONE,
                 ffmpeg: self.ffmpeg.clone(),
                 cache_root: self.cache_root.clone(),
                 cache_limit_bytes: settings.settings().cache_limit_bytes(),

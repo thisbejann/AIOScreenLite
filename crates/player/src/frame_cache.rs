@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
-use crate::{encode_jpeg, PlayerError};
+use crate::{encode_jpeg, PlayerError, Rotation};
 
 const MAGIC: &[u8; 6] = b"AIOFC1";
 /// Bumped when frames would come out different for the same inputs.
@@ -137,6 +137,8 @@ pub struct CacheRequest<'a> {
     /// Where the video goes on the frame: x, y, width, height in pixels.
     /// May hang over the frame's edges; only the part on it is kept.
     pub area: (i64, i64, u32, u32),
+    /// How the whole frame is turned, after the video is placed on it.
+    pub rotation: Rotation,
     pub fps: u32,
     pub max_frame_bytes: usize,
 }
@@ -366,8 +368,14 @@ fn cache_key(request: &CacheRequest) -> Result<String, PlayerError> {
         .collect();
     let (fw, fh) = request.frame_size;
     let (x, y, w, h) = request.area;
+    // Named only when there is one, so upright caches keep their names.
+    let turned = if request.rotation.is_none() {
+        String::new()
+    } else {
+        format!("-r{}", request.rotation.degrees())
+    };
     Ok(format!(
-        "{theme}-{hash:016x}-{fw}x{fh}-at{x}.{y}.{w}.{h}-{}fps-{}k-v{FORMAT}",
+        "{theme}-{hash:016x}-{fw}x{fh}-at{x}.{y}.{w}.{h}{turned}-{}fps-{}k-v{FORMAT}",
         request.fps,
         request.max_frame_bytes / 1024
     ))
@@ -475,6 +483,10 @@ fn run_ffmpeg(
     }
     if (vx, vy, visible_w, visible_h) != (0, 0, i64::from(fw), i64::from(fh)) {
         filter.push_str(&format!(",pad={fw}:{fh}:{vx}:{vy}:black"));
+    }
+    if !request.rotation.is_none() {
+        let degrees = request.rotation.degrees();
+        filter.push_str(&format!(",rotate={degrees}*PI/180:c=black"));
     }
     let mut child = ffmpeg_command(ffmpeg)
         .args(["-v", "error", "-nostdin", "-i"])

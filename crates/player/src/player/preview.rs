@@ -20,7 +20,7 @@ use aioscreen_theme::{parse_theme, Background, Library, Theme};
 
 use super::{Loader, Player, Saved};
 use crate::frame_cache::BuildProgress;
-use crate::{Clock, FontBook, Renderer, Scene, SensorSource, Settings, VideoOptions};
+use crate::{Clock, FontBook, Renderer, Rotation, Scene, SensorSource, Settings, VideoOptions};
 
 /// Preview updates are applied no closer together than this: a few a second.
 pub const PREVIEW_EVERY: Duration = Duration::from_millis(250);
@@ -42,6 +42,8 @@ pub struct PreviewHost {
     pub library: Library,
     pub ffmpeg: Option<PathBuf>,
     pub cache_root: PathBuf,
+    /// How the LCD's picture is turned.
+    pub rotation: Rotation,
     /// Where to look for fonts; `None` is the Windows font folders.
     pub font_dirs: Option<Vec<PathBuf>>,
 }
@@ -106,6 +108,7 @@ impl HostState {
             cache_root: self.host.cache_root.clone(),
             cache_limit_bytes: settings.cache_limit_bytes(),
             fps: settings.fps,
+            rotation: self.host.rotation,
         }
     }
 
@@ -428,8 +431,8 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             return;
         };
         let (width, _) = host.info.canvas_size();
-        let fonts = host.fonts();
-        self.renderer = Renderer::new(theme, width, fonts);
+        let rotation = host.host.rotation;
+        self.renderer = Renderer::new(theme, width, host.fonts()).turned(rotation);
         self.shown = None;
         self.samples = None;
         preview.applied_at = Some(now);

@@ -11,7 +11,8 @@ use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_lcd::protocol::{encode_command, Command};
 use aioscreen_lcd::{DeviceInfo, Lcd};
 use aioscreen_player::{
-    load_scene, Bounds, Clock, FontBook, Renderer, SharedReadings, SystemClock, VideoOptions,
+    load_scene, Bounds, Clock, FontBook, Renderer, Rotation, SharedReadings, SystemClock,
+    VideoOptions,
 };
 use aioscreen_theme::{Align, Library, NewItem, Property, Rgba, TextShadow, ThemeDocument, Widget};
 use aioscreenlite::canvas::{Canvas, CanvasEnv};
@@ -310,6 +311,7 @@ fn the_canvas_is_the_players_render_of_the_document() {
         device: device.clone(),
         screen: None,
         video: VideoOptions {
+            rotation: Rotation::NONE,
             ffmpeg: None,
             cache_root: dir.join("cache"),
             cache_limit_bytes: 1 << 30,
@@ -657,6 +659,7 @@ fn a_blank_theme_opens_draws_on_the_canvas_and_saves() {
         device: device.clone(),
         screen: None,
         video: VideoOptions {
+            rotation: Rotation::NONE,
             ffmpeg: None,
             cache_root: dir.join("cache"),
             cache_limit_bytes: 1 << 30,
@@ -804,6 +807,7 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
         device: device(),
         screen: None,
         video: VideoOptions {
+            rotation: Rotation::NONE,
             ffmpeg: Some(ffmpeg),
             cache_root: dir.join("cache"),
             cache_limit_bytes: 1 << 30,

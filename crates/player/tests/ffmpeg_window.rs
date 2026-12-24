@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use aioscreen_player::{media_size, BuildProgress, CacheRequest, FrameCacheStore};
+use aioscreen_player::{media_size, BuildProgress, CacheRequest, FrameCacheStore, Rotation};
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -38,6 +38,7 @@ fn ffmpeg_runs_without_a_console_window() {
     // for the length and one for the frames.
     let size = media_size(&video, Some(&ffmpeg));
     let request = CacheRequest {
+        rotation: Rotation::NONE,
         theme_id: "window",
         video: &video,
         frame_size: (1200, 540),

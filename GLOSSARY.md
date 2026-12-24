@@ -8,6 +8,16 @@ Drives the LCD on the user's AIO cooler with far less CPU and memory than the ve
 The display on the AIO cooler pump: a 6.67" 2400×1080 panel reached over USB serial.
 _Avoid_: screen, monitor, device (ambiguous with the PC's own monitors)
 
+**Fan LCD**:
+The round 1.5" 360×360 panel on a Jungle Leopard fan. It speaks the **LCD**'s protocol, and is used only when named by its port. Where the two must be told apart, the cooler's own is the **AIO LCD**.
+
+**Rotation**:
+How far the finished picture is turned clockwise on an **LCD**, in whole degrees, because a fan can be mounted at any angle. What turns out of view is cut off and the corners left are black.
+_Avoid_: angle (the mounting the **LCD** itself reports)
+
+**JLD**:
+Jungle Leopard Display, the vendor app of the **Fan LCDs**, built on the same code base as the **Vendor App**. Its **Themes** use the same files.
+
 **Vendor App**:
 LOVINGCOOL MONITOR, the Electron app that ships with the cooler and that this project replaces at runtime.
 _Avoid_: original app, LOVINGCOOL
@@ -82,7 +92,7 @@ The **LCD** backlight is off; nothing is drawn and nothing streams.
 _Avoid_: blank, sleep
 
 **Frame Cache**:
-A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution, so playback doesn't decode the video again.
+A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution and **Rotation**, so playback doesn't decode the video again.
 
 **Theme watcher**:
 The player's watch on the **Vendor App**'s `themes` folder. A **Theme** saved, added or removed there plays or shows in the Theme list within about a second, without a restart; temporary files never count.

@@ -99,7 +99,7 @@ impl Scene {
             Box::new(move || load_backdrop(&theme, &library, frame_size, max_bytes, &video))
         };
         Ok(Self {
-            renderer: Renderer::new(theme, frame_size.0, fonts),
+            renderer: Renderer::new(theme, frame_size.0, fonts).turned(video.rotation),
             backdrop,
             loader,
         })

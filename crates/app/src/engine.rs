@@ -12,8 +12,8 @@ use aioscreen_lcd::{DeviceInfo, Lcd, LcdError, Transport};
 use aioscreen_player::diag;
 use aioscreen_player::{
     DiagHub, FontBook, FrameTap, LiveSensors, PlaybackState, Player, Preparing, PreviewHost,
-    PreviewStatus, Scene, Settings, SettingsFile, SharedReadings, SystemClock, ThemeWatch,
-    TriggerAction, VideoOptions,
+    PreviewStatus, Rotation, Scene, Settings, SettingsFile, SharedReadings, SystemClock,
+    ThemeWatch, TriggerAction, VideoOptions,
 };
 use aioscreen_theme::{Library, Theme};
 
@@ -240,6 +240,7 @@ fn chosen<'a>(themes: &'a [Theme], settings: &Settings) -> Option<&'a Theme> {
 
 fn video_options(options: &Options, settings: &Settings) -> VideoOptions {
     VideoOptions {
+        rotation: Rotation::NONE,
         ffmpeg: options.ffmpeg.clone(),
         cache_root: options.cache_root.clone(),
         cache_limit_bytes: settings.cache_limit_bytes(),
@@ -441,6 +442,7 @@ where
     .with_reconnect(Box::new(reconnect))
     .with_settings_file(SettingsFile::new(&options.settings_path))
     .with_preview_host(PreviewHost {
+        rotation: Rotation::NONE,
         library: options.library.clone(),
         ffmpeg: options.ffmpeg.clone(),
         cache_root: options.cache_root.clone(),

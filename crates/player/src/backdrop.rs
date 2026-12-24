@@ -10,7 +10,7 @@ use image::RgbImage;
 use crate::frame_cache::{
     ffmpeg_command, find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS,
 };
-use crate::PlayerError;
+use crate::{PlayerError, Rotation};
 
 /// What the player draws widgets over. A static picture is one frame; the
 /// video Frame Cache hands out a new frame at its own rate.
@@ -24,6 +24,11 @@ pub trait Backdrop {
     /// never does.
     fn next_change(&self, elapsed: Duration) -> Option<Duration> {
         let _ = elapsed;
+        None
+    }
+
+    /// Frames per second, or `None` when the picture never changes.
+    fn rate(&self) -> Option<u32> {
         None
     }
 
@@ -133,6 +138,10 @@ impl Backdrop for VideoBackdrop {
         (&self.picture, self.picture_id)
     }
 
+    fn rate(&self) -> Option<u32> {
+        (!self.motionless).then(|| self.cache.fps())
+    }
+
     fn frames(&self) -> usize {
         if self.motionless {
             1
@@ -219,7 +228,7 @@ fn crop_window(placement: &Placement, (fw, fh): (u32, u32)) -> (i64, i64, u32, u
     )
 }
 
-/// Where video frames are cached and how they are made.
+/// How Backgrounds are prepared for one LCD, and where video frames are cached.
 #[derive(Clone)]
 pub struct VideoOptions {
     /// A configured ffmpeg; `None` searches PATH, then the Vendor App's copy.
@@ -228,6 +237,9 @@ pub struct VideoOptions {
     pub cache_limit_bytes: u64,
     /// Frames per second, 1 to [`MAX_FPS`].
     pub fps: u32,
+    /// How the LCD's picture is turned. Every Background is prepared turned,
+    /// a video in its Frame Cache, so playback does not turn it again.
+    pub rotation: Rotation,
 }
 
 /// The Theme's Background as something to play: a still picture, or its
@@ -251,8 +263,12 @@ pub fn load_backdrop_reporting(
     video: &VideoOptions,
     progress: Option<&BuildProgress>,
 ) -> Result<Box<dyn Backdrop>, PlayerError> {
+    let still = || {
+        load_scene(theme, library, frame_size)
+            .map(|scene| StaticBackdrop(video.rotation.turn(scene.0)))
+    };
     let Some(media) = theme.background.media.as_ref().filter(|m| m.kind.moves()) else {
-        return Ok(Box::new(load_scene(theme, library, frame_size)?));
+        return Ok(Box::new(still()?));
     };
     let path = library.media_path(&media.path);
     if !path.is_file() {
@@ -270,6 +286,7 @@ pub fn load_backdrop_reporting(
             video: &path,
             frame_size,
             area: (x, y, w, h),
+            rotation: video.rotation,
             fps: video.fps.clamp(1, MAX_FPS),
             max_frame_bytes,
         },
@@ -280,7 +297,7 @@ pub fn load_backdrop_reporting(
         // A GIF still has its first frame to show without ffmpeg.
         Err(why) if media.kind == MediaKind::Animation => {
             eprintln!("aioscreen: \"{}\" shows its GIF still: {why}", theme.label);
-            return Ok(Box::new(load_scene(theme, library, frame_size)?));
+            return Ok(Box::new(still()?));
         }
         Err(why) => return Err(why),
     };
