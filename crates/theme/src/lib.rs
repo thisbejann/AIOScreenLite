@@ -382,12 +382,17 @@ impl Library {
             .collect())
     }
 
-    /// The Themes drawn for a canvas of `width × height`, the LCD's content size.
+    /// The Themes that fit a canvas of `width × height`, the LCD's content
+    /// size: those drawn for it, and on a square LCD every square Theme, which
+    /// the player scales.
     pub fn themes_for(&self, width: u32, height: u32) -> Result<Vec<Theme>, ThemeError> {
         Ok(self
             .themes()?
             .into_iter()
-            .filter(|theme| (theme.width, theme.height) == (width, height))
+            .filter(|theme| {
+                (theme.width, theme.height) == (width, height)
+                    || (theme.width == theme.height && width == height)
+            })
             .collect())
     }
 }

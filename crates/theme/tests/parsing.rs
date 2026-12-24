@@ -244,3 +244,28 @@ fn a_cut_bar_is_ten_steps_fading_from_the_first_colour_into_the_second() {
     assert!(steps[..5].iter().all(|c| (c.r, c.b) == (255, 0)));
     assert!(steps[5..].iter().all(|c| (c.r, c.b) == (0, 255)));
 }
+
+#[test]
+fn a_square_theme_fits_a_square_panel_of_another_size() {
+    let root = std::env::temp_dir().join(format!("aioscreen-square-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("themes")).unwrap();
+    for (n, w, h) in [(1, 480, 480), (2, 320, 320), (3, 320, 480), (4, 360, 360)] {
+        std::fs::write(
+            root.join("themes").join(format!("{n}_{w}_{h}.json")),
+            format!(r#"{{"deviceWidth":{w},"deviceHeight":{h},"id":"{w}x{h}","label":"{w}x{h}"}}"#),
+        )
+        .unwrap();
+    }
+    let fitting = |w, h| -> Vec<String> {
+        let themes = Library::new(&root).themes_for(w, h).unwrap();
+        themes.into_iter().map(|t| t.id).collect()
+    };
+    let (fan, portrait, landscape) = (fitting(360, 360), fitting(320, 480), fitting(640, 960));
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(fan, ["480x480", "320x320", "360x360"]);
+    assert_eq!(portrait, ["320x480"]);
+    assert!(
+        landscape.is_empty(),
+        "only square Themes scale: {landscape:?}"
+    );
+}
