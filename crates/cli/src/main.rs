@@ -7,36 +7,40 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use aioscreen_lcd::{null, Lcd, SerialTransport, Transport};
+use aioscreen_lcd::{lcd_ports, null, DeviceInfo, Lcd, LcdKind, SerialTransport, Transport};
 use aioscreen_player::diag::{self, DEFAULT_PIPE};
 use aioscreen_player::{
     default_cache_root, DiagHub, FontBook, FrameTap, LiveSensors, NoSignals, Player, Preparing,
-    PreviewHost, Reconnect, Scene, Settings, SettingsFile, SystemClock, ThemeWatch, VideoOptions,
-    MAX_FPS,
+    PreviewHost, Reconnect, Rotation, Scene, Settings, SettingsFile, SystemClock, ThemeWatch,
+    VideoOptions, MAX_FPS,
 };
 use aioscreen_theme::Library;
-use frame::Rotation;
 use theme_cmd::ThemeCommand;
 
 const USAGE: &str = "\
 Usage: aioscreen <command> [--port COMn]
 
 Commands:
-  show <image> [--rotate 0|90|180|270] [--once]
+  show <image> [--rotate DEGREES] [--once]
                         Show a PNG or JPEG on the LCD, scaled to fill it.
                         Keeps the picture up until Ctrl+C, or sends it once
-                        with --once.
+                        with --once. --rotate turns it clockwise by any whole
+                        number of degrees; what turns out of view is cut off.
   brightness <0-100>    Set the backlight level.
   off                   End Live Mode and turn the LCD off.
   on [--brightness N]   Turn the LCD back on (default level 100).
   info                  Print what the LCD reports about itself.
-  themes                List the Vendor App's Themes that fit the LCD.
-  play <theme> [--seconds N] [--tap DIR] [--tap-keep N] [--diag] [--library DIR]
-               [--fps N] [--ffmpeg PATH] [--cache DIR] [--cache-limit-mb N]
+  lcds                  List every connected LCD: port, kind, size, uid, model.
+  themes                List the Vendor App's Themes that fit the LCD. A square
+                        Theme fits every square LCD, scaled.
+  play <theme> [--rotate DEGREES] [--seconds N] [--tap DIR] [--tap-keep N]
+               [--diag] [--library DIR] [--fps N] [--ffmpeg PATH] [--cache DIR] [--cache-limit-mb N]
                [--settings FILE] [--no-signals] [--test-signals]
                [--preview-file FILE]
                         Play a Theme (name or id), with its clock widgets,
-                        until Ctrl+C, or for N seconds and then LCD Off.
+                        until Ctrl+C, or for N seconds and then LCD Off. Ends
+                        by printing the fps it reached and what limited it.
+                        --rotate turns the picture as for show.
                         --tap writes every frame sent to DIR (Frame Tap),
                         --diag serves the player's state to `aioscreen diag`,
                         --library reads Themes from DIR, not the Vendor App's.
@@ -83,8 +87,10 @@ Commands:
 Both --tap and --diag cost nothing when left off. --diag-pipe NAME picks the
 pipe (implies --diag); `diag --pipe NAME` reads it.
 
-Without --port, the LCD is found by its USB ID. --dry-run talks to a made-up
-LCD instead of the real one, for checking a Theme or measuring the player.";
+Without --port, the AIO LCD is found by its USB ID; a fan LCD is used only when
+--port names it. --dry-run talks to a made-up AIO LCD instead of the real one,
+and --dry-run=fan to a made-up fan LCD, for checking a Theme or measuring the
+player.";
 
 /// The Vendor App resends Live Mode every 1.5 s; stay under that.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -101,10 +107,12 @@ enum Action {
     Region(String),
     Off,
     Info,
+    Lcds,
     Themes,
     Play {
         theme: String,
         seconds: Option<u64>,
+        rotation: Rotation,
     },
     Diag,
     /// `theme show|move|set|add|remove`: edits a Theme file, so it never talks to the LCD.
@@ -130,7 +138,8 @@ struct PlayOptions {
 struct Args {
     action: Action,
     port: Option<String>,
-    dry_run: bool,
+    /// The made-up LCD to use instead of a real one.
+    dry_run: Option<LcdKind>,
     options: PlayOptions,
 }
 
@@ -164,10 +173,14 @@ fn run(args: Args) -> Result<(), String> {
         let library = library(args.options.library.as_ref())?;
         return theme_cmd::run(command, &library);
     }
+    if matches!(args.action, Action::Lcds) {
+        return list_lcds(args.dry_run.is_some());
+    }
     let options = args.options;
-    if args.dry_run {
-        let (lcd, sent) = null::connect().map_err(|e| e.to_string())?;
-        let reconnect: Reconnect<_> = Box::new(|| null::connect().map(|(lcd, _)| lcd));
+    if let Some(kind) = args.dry_run {
+        let (lcd, sent) = null::connect_kind(kind).map_err(|e| e.to_string())?;
+        let reconnect: Reconnect<_> =
+            Box::new(move || null::connect_kind(kind).map(|(lcd, _)| lcd));
         let result = act(lcd, args.action, &options, Some(reconnect));
         eprintln!("dry run: {} bytes would have been written", sent.get());
         return result;
@@ -179,6 +192,53 @@ fn run(args: Args) -> Result<(), String> {
     let reconnect: Reconnect<SerialTransport> =
         Box::new(move || Lcd::connect(SerialTransport::open(port.as_deref())?));
     act(lcd, args.action, &options, Some(reconnect))
+}
+
+/// Prints a line for every connected LCD. One that cannot be asked, such as
+/// one another program holds, is listed with the reason.
+fn list_lcds(dry_run: bool) -> Result<(), String> {
+    type Asked = Result<DeviceInfo, aioscreen_lcd::LcdError>;
+    let found: Vec<(String, LcdKind, Asked)> = if dry_run {
+        [("DRY1", LcdKind::Aio), ("DRY2", LcdKind::Fan)]
+            .map(|(name, kind)| {
+                let info = null::connect_kind(kind).map(|(lcd, _)| lcd.info().clone());
+                (name.to_owned(), kind, info)
+            })
+            .into()
+    } else {
+        lcd_ports()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|port| {
+                let info = SerialTransport::open(Some(&port.name))
+                    .and_then(Lcd::connect)
+                    .map(|lcd| lcd.info().clone());
+                (port.name, port.kind, info)
+            })
+            .collect()
+    };
+    if found.is_empty() {
+        return Err("no LCD is connected".into());
+    }
+    println!(
+        "{:<7} {:<5} {:<10} {:<33} MODEL",
+        "PORT", "KIND", "SIZE", "UID"
+    );
+    for (port, kind, info) in found {
+        let kind = kind.name();
+        match info {
+            Ok(info) => {
+                let (w, h) = info.content_size();
+                let size = format!("{w}x{h}");
+                println!(
+                    "{port:<7} {kind:<5} {size:<10} {:<33} {}",
+                    info.uid, info.model
+                );
+            }
+            Err(why) => println!("{port:<7} {kind:<5} {why}"),
+        }
+    }
+    Ok(())
 }
 
 fn act<T: Transport + 'static>(
@@ -220,16 +280,25 @@ fn act<T: Transport + 'static>(
                     Some(aioscreen_theme::MediaKind::Image) => "image",
                     None => "none",
                 };
+                let scaled = if (theme.width, theme.height) == (w, h) {
+                    String::new()
+                } else {
+                    format!(", scaled from {}x{}", theme.width, theme.height)
+                };
                 println!(
-                    "  {:<28} {kind:<6} {} widgets  ({})",
+                    "  {:<28} {kind:<6} {} widgets  ({}{scaled})",
                     theme.label,
                     theme.widgets.len(),
                     theme.id
                 );
             }
         }
-        Action::Play { theme, seconds } => play(lcd, &theme, seconds, options, reconnect)?,
-        Action::Diag | Action::Theme(_) => unreachable!("handled before connecting"),
+        Action::Play {
+            theme,
+            seconds,
+            rotation,
+        } => play(lcd, &theme, seconds, rotation, options, reconnect)?,
+        Action::Diag | Action::Lcds | Action::Theme(_) => unreachable!("handled before connecting"),
         Action::Show {
             image,
             rotation,
@@ -276,6 +345,7 @@ fn play<T: Transport + 'static>(
     lcd: Lcd<T>,
     name: &str,
     seconds: Option<u64>,
+    rotation: Rotation,
     options: &PlayOptions,
     reconnect: Option<Reconnect<T>>,
 ) -> Result<(), String> {
@@ -319,12 +389,14 @@ fn play<T: Transport + 'static>(
             .cache_limit_mb
             .map_or(saved.cache_limit_bytes(), |mb| mb * 1024 * 1024),
         fps: options.fps.unwrap_or(saved.fps),
+        rotation,
     };
     preparing(theme);
     let preview_host = options.preview_file.as_ref().map(|_| PreviewHost {
         library: library.clone(),
         ffmpeg: video.ffmpeg.clone(),
         cache_root: video.cache_root.clone(),
+        rotation,
         font_dirs: None,
     });
     let mut fonts = FontBook::system();
@@ -416,6 +488,7 @@ fn play<T: Transport + 'static>(
         }
         player.step().map_err(err)?;
     }
+    println!("{}", player.report());
     player.lcd_off().map_err(err)
 }
 
@@ -473,7 +546,7 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     let mut once = false;
     let mut level = None;
     let mut seconds = None;
-    let mut dry_run = false;
+    let mut dry_run = None;
     let mut options = PlayOptions::default();
     let mut pipe_flag = None;
     let mut iter = raw.into_iter();
@@ -481,10 +554,11 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
         let mut value = |flag: &str| iter.next().ok_or(format!("{flag} needs a value"));
         match arg.as_str() {
             "--port" => port = Some(value("--port")?),
-            "--rotate" => rotate = Some(number(&value("--rotate")?, "--rotate")?),
+            "--rotate" => rotate = Some(degrees(&value("--rotate")?)?),
             "--brightness" => level = Some(percent(&value("--brightness")?)?),
             "--seconds" => seconds = Some(number(&value("--seconds")?, "--seconds")?),
-            "--dry-run" => dry_run = true,
+            "--dry-run" => dry_run = Some(LcdKind::Aio),
+            "--dry-run=fan" => dry_run = Some(LcdKind::Fan),
             "--tap" => options.tap = Some(value("--tap")?.into()),
             "--tap-keep" => {
                 options.tap_keep = Some(number(&value("--tap-keep")?, "--tap-keep")? as usize)
@@ -528,7 +602,9 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
             Ok(())
         }
     };
-    only_for("--rotate", rotate.is_some(), "show")?;
+    if rotate.is_some() && !["show", "play"].contains(&command.as_str()) {
+        return Err("--rotate only applies to show and play".into());
+    }
     only_for("--once", once, "show")?;
     only_for("--brightness", level.is_some(), "on")?;
     only_for("--seconds", seconds.is_some(), "play")?;
@@ -551,17 +627,20 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
     if pipe_flag.is_some() && command != "play" && command != "diag" {
         return Err("--diag only applies to play and diag".into());
     }
-    if command == "theme" && (dry_run || port.is_some()) {
+    if command == "theme" && (dry_run.is_some() || port.is_some()) {
         return Err(
             "theme edits files and never talks to the LCD: drop --dry-run and --port".into(),
         );
     }
+    if command == "lcds" && port.is_some() {
+        return Err("lcds lists every LCD: drop --port".into());
+    }
     options.diag_pipe = pipe_flag;
+    let rotation = rotate.unwrap_or(Rotation::NONE);
     let action = match command.as_str() {
         "show" => Action::Show {
             image: operand().ok_or("show needs an image path")?.into(),
-            rotation: Rotation::from_degrees(rotate.unwrap_or(0))
-                .ok_or("--rotate takes 0, 90, 180 or 270")?,
+            rotation,
             once,
         },
         "region" => Action::Region(
@@ -573,10 +652,12 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
         "off" => Action::Off,
         "on" => Action::Backlight(level.unwrap_or(100)),
         "info" => Action::Info,
+        "lcds" => Action::Lcds,
         "themes" => Action::Themes,
         "play" => Action::Play {
             theme: operand().ok_or("play needs a Theme name")?,
             seconds: seconds.map(u64::from),
+            rotation,
         },
         "diag" => Action::Diag,
         "theme" => Action::Theme(theme_cmd::parse(&mut std::iter::from_fn(&mut operand))?),
@@ -591,6 +672,12 @@ fn parse(raw: Vec<String>) -> Result<Args, String> {
         dry_run,
         options,
     })
+}
+
+fn degrees(text: &str) -> Result<Rotation, String> {
+    text.parse()
+        .map(Rotation::from_degrees)
+        .map_err(|_| format!("--rotate takes whole degrees, not {text}"))
 }
 
 fn number(text: &str, what: &str) -> Result<u32, String> {

@@ -1,34 +1,16 @@
 use std::path::Path;
 
 use aioscreen_lcd::{DeviceInfo, Screen};
-use aioscreen_player::{encode_jpeg, to_panel};
+use aioscreen_player::{encode_jpeg, to_panel, Rotation};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbImage};
 
-/// Content rotation, clockwise, applied before scaling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rotation {
-    None,
-    Cw90,
-    Cw180,
-    Cw270,
-}
-
-impl Rotation {
-    pub fn from_degrees(degrees: u32) -> Option<Self> {
-        match degrees % 360 {
-            0 => Some(Self::None),
-            90 => Some(Self::Cw90),
-            180 => Some(Self::Cw180),
-            270 => Some(Self::Cw270),
-            _ => None,
-        }
-    }
-}
-
-/// Loads an image, rotates it, scales it to cover the LCD's canvas (cropping
-/// the overflow around the centre), fits it to the panel at `brightness`, and
+/// Loads an image, scales it to cover the LCD's canvas (cropping the overflow
+/// around the centre), rotates it, fits it to the panel at `brightness`, and
 /// encodes a JPEG the LCD accepts.
+///
+/// A quarter turn is made before scaling, so a portrait picture turned by 90
+/// degrees still fills a wide LCD. On a square LCD the order is all the same.
 pub fn jpeg_frame(
     path: &Path,
     info: &DeviceInfo,
@@ -38,13 +20,14 @@ pub fn jpeg_frame(
 ) -> Result<Vec<u8>, String> {
     let image =
         image::open(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-    let image = match rotation {
-        Rotation::None => image,
-        Rotation::Cw90 => image.rotate90(),
-        Rotation::Cw180 => image.rotate180(),
-        Rotation::Cw270 => image.rotate270(),
+    let (image, tilt) = match rotation.degrees() {
+        90 => (image.rotate90(), Rotation::NONE),
+        180 => (image.rotate180(), Rotation::NONE),
+        270 => (image.rotate270(), Rotation::NONE),
+        _ => (image, rotation),
     };
-    let frame = to_panel(cover(image, info.canvas_size()), info, screen, brightness);
+    let canvas = tilt.turn(cover(image, info.canvas_size()));
+    let frame = to_panel(canvas, info, screen, brightness);
     encode_jpeg(&frame, info.max_frame_bytes()).map_err(|err| err.to_string())
 }
 

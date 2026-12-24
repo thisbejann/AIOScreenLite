@@ -9,8 +9,8 @@ pub mod preview;
 use crate::policy::{decide, decide_preview, program_key, Debounce, Decision};
 use crate::settings::{Reload, RuleWhen, Settings, SettingsFile, TriggerAction};
 use crate::{
-    Backdrop, Clock, DiagHub, FrameEncoder, FrameTap, Needs, NoSignals, PlaybackState, PlayerError,
-    Renderer, Sample, SensorSource, Signals,
+    Backdrop, Clock, DiagHub, FrameEncoder, FrameTap, Needs, NoSignals, PlayReport, PlaybackState,
+    PlayerError, Renderer, Sample, SensorSource, Signals,
 };
 use preview::{HostState, Preview, PreviewFile};
 
@@ -105,6 +105,9 @@ pub struct Player<T: Transport, S: SensorSource, C: Clock> {
     preview: Option<Preview>,
     preview_host: Option<HostState>,
     preview_file: Option<PreviewFile>,
+    report: PlayReport,
+    /// Up to when `report` counts, and the Background's frame it saw last.
+    counted: (Duration, Option<u64>),
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
@@ -149,6 +152,8 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             preview: None,
             preview_host: None,
             preview_file: None,
+            report: PlayReport::default(),
+            counted: (Duration::ZERO, None),
         }
     }
 
@@ -380,6 +385,28 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
         Ok(())
     }
 
+    /// How fast it has played so far, and what limits it.
+    pub fn report(&self) -> PlayReport {
+        let mut report = self.report.clone();
+        report.played += self.uncounted(self.since_start());
+        report.rate = self.backdrop.rate();
+        report
+    }
+
+    fn count_write(&mut self, began: Duration) {
+        self.report.writes += 1;
+        self.report.sending += self.clock.monotonic().saturating_sub(began);
+    }
+
+    /// The time since `report` last counted, if it was spent Playing.
+    fn uncounted(&self, now: Duration) -> Duration {
+        if self.mode == PlaybackState::Playing && self.lcd.is_some() {
+            now.saturating_sub(self.counted.0)
+        } else {
+            Duration::ZERO
+        }
+    }
+
     /// The Background's own time: it stands still while not Playing.
     fn media_time(&self, now: Duration) -> Duration {
         self.frozen_at
@@ -455,6 +482,8 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     /// else a keep-alive. Returns how long to wait before the next pass.
     pub fn tick(&mut self) -> Result<Duration, PlayerError> {
         let now = self.since_start();
+        self.report.played += self.uncounted(now);
+        self.counted.0 = now;
         self.reload_settings(now);
         self.reacquire(now)?;
         // The LCD keeps whatever level it was last given: set ours once.
@@ -522,6 +551,15 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             .map(|(_, s)| s.clone())
             .unwrap_or_default();
         let media = self.media_time(now);
+        let counts = self.mode == PlaybackState::Playing && self.lcd.is_some();
+        if let Some(rate) = self.backdrop.rate().filter(|_| counts) {
+            let frame = Some((media.as_nanos() * u128::from(rate) / 1_000_000_000) as u64);
+            if self.counted.1 != frame {
+                self.counted.1 = frame;
+                self.report.on_time += 1;
+            }
+        }
+        let drawing = self.clock.monotonic();
         let (picture, id) = self.backdrop.frame(media);
         let wanted = (id, samples);
         if self.lcd.is_none() {
@@ -529,6 +567,7 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 diag.idle(self.mode, &self.reason);
             }
         } else if self.shown.as_ref() == Some(&wanted) {
+            let resending = self.clock.monotonic();
             let resent = match self.last_jpeg.as_deref() {
                 Some(jpeg) => {
                     // Live Mode, then the frame, as `aioscreen show` does.
@@ -540,6 +579,9 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
                 }
                 None => self.with_lcd(Lcd::keep_alive)?,
             };
+            if counts {
+                self.count_write(resending);
+            }
             if resent.is_some() {
                 if let Some(diag) = &self.diag {
                     diag.kept_alive(self.mode, &self.reason);
@@ -557,7 +599,13 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             };
             let max = self.lcd.as_ref().map_or(0, |l| l.info().max_frame_bytes());
             let jpeg = self.encoder.encode(&image, max)?;
+            let sending = self.clock.monotonic();
             if self.with_lcd(|lcd| lcd.send_frame(&jpeg))?.is_some() {
+                if counts {
+                    self.report.frames += 1;
+                    self.report.drawing += sending.saturating_sub(drawing);
+                    self.count_write(sending);
+                }
                 if let Some(tap) = &mut self.tap {
                     // A full disk must not stop the LCD; the tap is an observer.
                     let _ = tap.record(&jpeg, self.mode);

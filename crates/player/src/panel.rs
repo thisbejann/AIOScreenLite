@@ -101,7 +101,7 @@ pub fn mask_unseen(canvas: RgbImage, info: &DeviceInfo, screen: Screen) -> RgbIm
 }
 
 /// `image` turned clockwise by `angle` (0, 90, 180 or 270).
-fn turn(image: RgbImage, angle: u32) -> RgbImage {
+pub(crate) fn turn(image: RgbImage, angle: u32) -> RgbImage {
     if !matches!(angle, 90 | 180 | 270) {
         return image;
     }

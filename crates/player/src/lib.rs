@@ -20,6 +20,8 @@ mod panel;
 mod player;
 mod policy;
 mod render;
+mod report;
+mod rotation;
 mod scene;
 mod sensors;
 mod settings;
@@ -49,6 +51,8 @@ pub use player::preview::{PreviewHost, PreviewPhase, PreviewStatus, PREVIEW_EVER
 pub use player::{Loader, Player, Reconnect, REFRESH};
 pub use policy::{decide, decide_preview, program_key, Debounce, Decision, PcState};
 pub use render::{default_time_format, sample, widget_text, Bounds, Renderer, Sample};
+pub use report::{Limit, PlayReport};
+pub use rotation::Rotation;
 pub use scene::{Preparing, Scene};
 pub use sensors::{
     tctl_celsius, CpuLoad, CpuPower, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,

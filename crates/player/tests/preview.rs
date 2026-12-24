@@ -11,7 +11,7 @@ use aioscreen_lcd::fake::FakeTransport;
 use aioscreen_player::fake::{FakeClock, FakeSignals};
 use aioscreen_player::{
     load_scene, AppRule, Clock, LocalTime, NoSensors, PlaybackState, Player, PreviewHost,
-    PreviewPhase, RuleWhen, Settings, TriggerAction, PREVIEW_EVERY,
+    PreviewPhase, Rotation, RuleWhen, Settings, TriggerAction, PREVIEW_EVERY,
 };
 use aioscreen_theme::{NewItem, ThemeDocument};
 use common::*;
@@ -25,6 +25,7 @@ fn clock() -> FakeClock {
 
 fn host(cache: PathBuf) -> PreviewHost {
     PreviewHost {
+        rotation: Rotation::NONE,
         library: library(),
         ffmpeg: None,
         cache_root: cache,

@@ -1,11 +1,12 @@
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+use std::cell::RefCell;
 use std::fmt;
 
 use aioscreen_theme::{Align, Bar, BarFill, Rgba, Theme, Widget, WidgetKind, STEPS};
 use image::{GrayImage, Rgb, RgbImage};
 
 use crate::timefmt::format_time;
-use crate::{FontBook, LocalTime, SensorSource};
+use crate::{FontBook, LocalTime, Rotation, SensorSource};
 
 /// What one widget shows at a moment.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +124,31 @@ struct Drawn {
 pub struct Renderer {
     drawn: Vec<Drawn>,
     ratio: f64,
+    rotation: Rotation,
+    /// The widgets turned, kept until a sample changes: a video changes its
+    /// Background many times a second and its widgets about once.
+    overlay: RefCell<Option<Overlay>>,
+}
+
+/// Turned widgets, ready to lay over a Background turned as far.
+struct Overlay {
+    samples: Vec<Sample>,
+    /// What the widgets add to each channel.
+    paint: RgbImage,
+    /// The share of the Background that shows through, 255 being all of it.
+    clear: RgbImage,
+}
+
+impl Overlay {
+    fn lay_over(&self, background: &RgbImage) -> RgbImage {
+        let mut frame = background.clone();
+        let layers = self.paint.iter().zip(self.clear.iter());
+        for (level, (&paint, &clear)) in frame.iter_mut().zip(layers) {
+            let through = (u16::from(*level) * u16::from(clear) + 127) / 255;
+            *level = (through + u16::from(paint)).min(255) as u8;
+        }
+        frame
+    }
 }
 
 impl Renderer {
@@ -144,7 +170,15 @@ impl Renderer {
         Self {
             drawn,
             ratio: f64::from(frame_width) / f64::from(theme.width),
+            rotation: Rotation::NONE,
+            overlay: RefCell::new(None),
         }
+    }
+
+    /// Draws the widgets turned by `rotation`, for Backgrounds already turned.
+    pub fn turned(mut self, rotation: Rotation) -> Self {
+        self.rotation = rotation;
+        self
     }
 
     /// The drawn widgets, in drawing order.
@@ -173,6 +207,38 @@ impl Renderer {
 
     /// A copy of `background` with every widget drawn on it.
     pub fn draw(&self, background: &RgbImage, samples: &[Sample]) -> RgbImage {
+        if self.rotation.is_none() || self.drawn.is_empty() {
+            return self.draw_upright(background, samples);
+        }
+        let mut overlay = self.overlay.borrow_mut();
+        let fresh = overlay.as_ref().is_some_and(|o| {
+            o.samples == samples && o.paint.dimensions() == background.dimensions()
+        });
+        if !fresh {
+            *overlay = Some(self.overlay(background.dimensions(), samples));
+        }
+        overlay.as_ref().expect("set above").lay_over(background)
+    }
+
+    /// Draws the widgets on black and on white: black shows what they add,
+    /// and the difference how much of the Background they let through.
+    fn overlay(&self, (width, height): (u32, u32), samples: &[Sample]) -> Overlay {
+        let on = |level| {
+            let canvas = RgbImage::from_pixel(width, height, Rgb([level; 3]));
+            self.draw_upright(&canvas, samples)
+        };
+        let (paint, mut clear) = (on(0), on(255));
+        for (white, black) in clear.iter_mut().zip(paint.iter()) {
+            *white = white.saturating_sub(*black);
+        }
+        Overlay {
+            samples: samples.to_vec(),
+            paint: self.rotation.turn(paint),
+            clear: self.rotation.turn_over(clear, 255),
+        }
+    }
+
+    fn draw_upright(&self, background: &RgbImage, samples: &[Sample]) -> RgbImage {
         let mut frame = background.clone();
         for (drawn, sample) in self.drawn.iter().zip(samples) {
             let w = &drawn.widget;

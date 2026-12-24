@@ -260,7 +260,7 @@ fn a_square_theme_fits_a_square_panel_of_another_size() {
         let themes = Library::new(&root).themes_for(w, h).unwrap();
         themes.into_iter().map(|t| t.id).collect()
     };
-    let (fan, portrait, landscape) = (fitting(360, 360), fitting(320, 480), fitting(640, 960));
+    let (fan, portrait, other) = (fitting(360, 360), fitting(320, 480), fitting(640, 960));
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(fan, ["480x480", "320x320", "360x360"]);
     assert_eq!(portrait, ["320x480"]);

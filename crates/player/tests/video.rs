@@ -15,8 +15,8 @@ use aioscreen_player::fake::{FakeClock, FakeSensors};
 use aioscreen_player::frame_cache::find_ffmpeg_in;
 use aioscreen_player::{
     encode_jpeg, load_backdrop, load_scene, media_size, Backdrop, CacheRequest, Clock, FrameCache,
-    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, StaticBackdrop,
-    VideoBackdrop, VideoOptions,
+    FrameCacheStore, FrameCacheWriter, LocalTime, NoSensors, Player, PlayerError, Rotation,
+    StaticBackdrop, VideoBackdrop, VideoOptions,
 };
 use aioscreen_theme::{find, Library};
 use common::*;
@@ -103,6 +103,7 @@ fn video_library(scratch: &Scratch) -> Library {
 
 fn options(scratch: &Scratch, fps: u32) -> VideoOptions {
     VideoOptions {
+        rotation: Rotation::NONE,
         ffmpeg: Some(ffmpeg()),
         cache_root: scratch.path("cache"),
         cache_limit_bytes: 1 << 30,
@@ -228,6 +229,7 @@ fn building_a_frame_cache_is_deterministic_and_reused() {
     let library = video_library(&scratch);
     let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
     let request = CacheRequest {
+        rotation: Rotation::NONE,
         theme_id: "1780640224000_ONCE",
         video: &video,
         frame_size: SIZE,
@@ -290,6 +292,7 @@ fn two_builds_of_one_cache_at_once_run_ffmpeg_once() {
     let library = video_library(&scratch);
     let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
     let request = CacheRequest {
+        rotation: Rotation::NONE,
         theme_id: "1780640224000_ONCE",
         video: &video,
         frame_size: SIZE,
@@ -465,6 +468,7 @@ fn a_background_hanging_off_the_frame_keeps_only_its_visible_part() {
     let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
     // A box twice the frame's width, shifted left by half the frame.
     let request = CacheRequest {
+        rotation: Rotation::NONE,
         theme_id: "off",
         video: &video,
         frame_size: SIZE,
@@ -662,6 +666,7 @@ fn a_build_reports_how_far_it_has_got() {
     let library = video_library(&scratch);
     let video = library.media_path("media/video/ht_309b4a4408808973966eacdd6ebb12ca.mp4");
     let request = CacheRequest {
+        rotation: Rotation::NONE,
         theme_id: "1780640224000_ONCE",
         video: &video,
         frame_size: SIZE,
@@ -713,6 +718,7 @@ fn a_previewed_video_builds_its_cache_aside_and_switches_when_it_is_ready() {
     )
     .with_settings(settings)
     .with_preview_host(PreviewHost {
+        rotation: Rotation::NONE,
         library,
         ffmpeg: Some(ffmpeg()),
         cache_root: scratch.path("cache"),
@@ -785,6 +791,7 @@ fn previewing_player(
     )
     .with_settings(settings)
     .with_preview_host(PreviewHost {
+        rotation: Rotation::NONE,
         library,
         ffmpeg: Some(ffmpeg),
         cache_root: scratch.path("cache"),
