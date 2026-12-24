@@ -8,7 +8,8 @@ use image::imageops::{self, FilterType};
 use image::RgbImage;
 
 use crate::frame_cache::{
-    ffmpeg_command, find_ffmpeg, BuildProgress, CacheRequest, FrameCache, FrameCacheStore, MAX_FPS,
+    ffmpeg_command, find_ffmpeg, BuildProgress, CacheHold, CacheRequest, FrameCache,
+    FrameCacheStore, MAX_FPS,
 };
 use crate::{PlayerError, Rotation};
 
@@ -29,6 +30,12 @@ pub trait Backdrop {
 
     /// Frames per second, or `None` when the picture never changes.
     fn rate(&self) -> Option<u32> {
+        None
+    }
+
+    /// Keeps the Frame Cache it plays from eviction, also after it is
+    /// dropped; `None` when it plays none.
+    fn cache_hold(&self) -> Option<CacheHold> {
         None
     }
 
@@ -140,6 +147,10 @@ impl Backdrop for VideoBackdrop {
 
     fn rate(&self) -> Option<u32> {
         (!self.motionless).then(|| self.cache.fps())
+    }
+
+    fn cache_hold(&self) -> Option<CacheHold> {
+        Some(self.cache.hold())
     }
 
     fn frames(&self) -> usize {

@@ -5,9 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use aioscreen_lcd::LcdKind;
 use serde::{Deserialize, Serialize};
 
-use crate::PlaybackState;
+use crate::{PlaybackState, Rotation};
 
 /// What a Trigger does when it fires. Declared weakest first, so `Ord` is
 /// "strongest wins": Keep running < Pause < Stop < LCD Off.
@@ -82,6 +83,23 @@ pub struct AppRule {
     pub action: TriggerAction,
 }
 
+/// One LCD's own settings, by the `uid` it reports. A fan LCD plays only when
+/// it has them; the AIO LCD's may leave out what the file's top level says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LcdSettings {
+    pub uid: String,
+    /// The Theme it plays (its id); `None` means the first that fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// Degrees clockwise, any whole number.
+    #[serde(default)]
+    pub rotation: i32,
+    /// 0 to 100; `None` means [`DEFAULT_BRIGHTNESS`] on a fan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<u8>,
+}
+
 pub const DEFAULT_DEBOUNCE_MS: u64 = 500;
 pub const DEFAULT_BRIGHTNESS: u8 = 100;
 pub const DEFAULT_CACHE_LIMIT_MB: u64 = 2048;
@@ -89,7 +107,7 @@ pub const DEFAULT_CACHE_LIMIT_MB: u64 = 2048;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// The Theme the tray app plays (its id); `None` means the first that fits.
+    /// The Theme the AIO LCD plays (its id); `None` means the first that fits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     /// A change must hold this long before the player follows it.
@@ -97,7 +115,7 @@ pub struct Settings {
     /// Video Backgrounds play at this rate, 1 to 60. Applies when the Theme
     /// next loads (the tray app reloads it at once).
     pub fps: u32,
-    /// LCD backlight level, 0 to 100. Applies live.
+    /// The AIO LCD's backlight level, 0 to 100. Applies live.
     pub brightness: u8,
     /// Draw Themes inside the Vendor App's black margin, which hides the
     /// 6.67" LCD's camera hole; off uses the whole panel. Applies live.
@@ -107,6 +125,12 @@ pub struct Settings {
     pub triggers: Triggers,
     #[serde(rename = "app_rule")]
     pub app_rules: Vec<AppRule>,
+    #[serde(rename = "lcd", skip_serializing_if = "Vec::is_empty")]
+    pub lcds: Vec<LcdSettings>,
+    /// How this LCD's picture is turned: not a key of the file, but set by
+    /// [`Settings::for_lcd`].
+    #[serde(skip)]
+    pub rotation: Rotation,
 }
 
 impl Default for Settings {
@@ -120,6 +144,8 @@ impl Default for Settings {
             cache_limit_mb: DEFAULT_CACHE_LIMIT_MB,
             triggers: Triggers::default(),
             app_rules: Vec::new(),
+            lcds: Vec::new(),
+            rotation: Rotation::NONE,
         }
     }
 }
@@ -131,6 +157,27 @@ impl Settings {
         self.hide_camera_hole.then(|| info.screen()).flatten()
     }
 
+    /// The settings as the LCD `uid` has them: its own Theme, rotation and
+    /// brightness, and the rest, which every LCD shares. `None` for a fan LCD
+    /// without a `[[lcd]]` table, which is not played.
+    pub fn for_lcd(&self, kind: LcdKind, uid: &str) -> Option<Self> {
+        let own = self.lcds.iter().find(|lcd| lcd.uid == uid);
+        let (theme, brightness) = match kind {
+            LcdKind::Aio => (self.theme.clone(), self.brightness),
+            LcdKind::Fan => {
+                own?;
+                (None, DEFAULT_BRIGHTNESS)
+            }
+        };
+        Some(Self {
+            theme: own.and_then(|lcd| lcd.theme.clone()).or(theme),
+            brightness: own.and_then(|lcd| lcd.brightness).unwrap_or(brightness),
+            rotation: Rotation::from_degrees(own.map_or(0, |lcd| lcd.rotation)),
+            lcds: Vec::new(),
+            ..self.clone()
+        })
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         if !(1..=crate::MAX_FPS).contains(&settings.fps) {
@@ -140,11 +187,17 @@ impl Settings {
                 settings.fps
             ));
         }
-        if settings.brightness > 100 {
-            return Err(format!(
-                "brightness is 0 to 100, not {}",
-                settings.brightness
-            ));
+        let levels = settings.lcds.iter().filter_map(|lcd| lcd.brightness);
+        if let Some(level) = levels.chain([settings.brightness]).find(|l| *l > 100) {
+            return Err(format!("brightness is 0 to 100, not {level}"));
+        }
+        for (i, lcd) in settings.lcds.iter().enumerate() {
+            if lcd.uid.is_empty() {
+                return Err("an [[lcd]] table has an empty uid".to_owned());
+            }
+            if settings.lcds[..i].iter().any(|other| other.uid == lcd.uid) {
+                return Err(format!("two [[lcd]] tables have the uid {}", lcd.uid));
+            }
         }
         Ok(settings)
     }
@@ -197,6 +250,8 @@ pub enum Reload {
 /// defaults.
 pub struct SettingsFile {
     path: PathBuf,
+    /// The one LCD whose settings are wanted, if not the whole file.
+    lcd: Option<(LcdKind, String)>,
     seen: Option<Option<(SystemTime, u64)>>,
 }
 
@@ -204,7 +259,24 @@ impl SettingsFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
+            lcd: None,
             seen: None,
+        }
+    }
+
+    /// Gives the settings as the LCD `uid` has them ([`Settings::for_lcd`]).
+    /// A fan LCD whose table is gone keeps the ones it had.
+    pub fn for_lcd(mut self, kind: LcdKind, uid: &str) -> Self {
+        self.lcd = Some((kind, uid.to_owned()));
+        self
+    }
+
+    fn loaded(&self, settings: Settings) -> Reload {
+        match &self.lcd {
+            Some((kind, uid)) => settings
+                .for_lcd(*kind, uid)
+                .map_or(Reload::Unchanged, Reload::Loaded),
+            None => Reload::Loaded(settings),
         }
     }
 
@@ -227,11 +299,11 @@ impl SettingsFile {
         self.seen = Some(stamp);
         if stamp.is_none() {
             // Absent: the defaults.
-            return Reload::Loaded(Settings::default());
+            return self.loaded(Settings::default());
         }
         match fs::read_to_string(&self.path) {
             Ok(text) => match Settings::parse(&text) {
-                Ok(settings) => Reload::Loaded(settings),
+                Ok(settings) => self.loaded(settings),
                 Err(why) => Reload::Invalid(why),
             },
             Err(why) => Reload::Invalid(why.to_string()),

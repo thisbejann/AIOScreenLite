@@ -360,6 +360,27 @@ fn eviction_drops_the_least_recently_used_caches_past_the_cap() {
     assert!(exists("b") && !exists("d"));
 }
 
+#[test]
+fn eviction_never_takes_a_cache_an_lcd_is_playing() {
+    let scratch = Scratch::new();
+    let root = scratch.path("cache");
+    for name in ["fan", "aio", "idle"] {
+        rgb_cache(&root.join(name), 10);
+    }
+    let exists = |name: &str| root.join(name).is_dir();
+    let backdrop = VideoBackdrop::new(FrameCache::open(&root.join("fan")).unwrap()).unwrap();
+    // A Stop drops the Background; the hold stays with what reloads it.
+    let hold = backdrop.cache_hold();
+    drop(backdrop);
+    let store = FrameCacheStore::new(&root, 1);
+    store.evict(Some(&root.join("aio")));
+    assert!(exists("fan") && exists("aio"), "both LCDs keep theirs");
+    assert!(!exists("idle"));
+    drop(hold);
+    store.evict(Some(&root.join("aio")));
+    assert!(!exists("fan"), "nobody plays it any more");
+}
+
 fn dir_bytes(dir: &Path) -> u64 {
     fs::read_dir(dir)
         .unwrap()
