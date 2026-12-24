@@ -244,7 +244,9 @@ impl Shown {
 fn with_one_lcd_nothing_is_added() {
     let shown = Shown::new("one", &[], 1);
     shown.render("one-lcd-light");
-    Shown::new("one-dark", &[], 2).render("one-lcd-dark");
+    shown.ui.set_scheme(2);
+    shown.render("one-lcd-dark");
+    shown.ui.set_scheme(1);
     for absent in ["Identify", "AIO LCD", "Rotation", "Take over", "Add"] {
         assert!(!shown.has(absent), "{absent}");
     }
