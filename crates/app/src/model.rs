@@ -84,11 +84,33 @@ fn read(path: &Path) -> Result<Settings, String> {
     }
 }
 
-/// The AIO LCD's own table. What it leaves out is said at the top level, so
-/// an edit goes where the value in force comes from.
-fn own_table(settings: &mut Settings, uid: Option<String>) -> Option<&mut LcdSettings> {
-    let uid = uid?;
-    settings.lcds.iter_mut().find(|lcd| lcd.uid == uid)
+/// The LCD an edit is for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    #[default]
+    Aio,
+    /// The fan LCD with this uid.
+    Fan(String),
+}
+
+/// The table an edit goes to, or `None` for the file's top level. A fan has
+/// only its table. What the AIO LCD's own table (`aio` is its uid) leaves out
+/// is said at the top level, so an edit goes where the value in force comes
+/// from: `says` is whether a table gives the value.
+fn place<'a>(
+    settings: &'a mut Settings,
+    target: &Target,
+    aio: Option<&str>,
+    says: impl Fn(&LcdSettings) -> bool,
+) -> Result<Option<&'a mut LcdSettings>, String> {
+    let mut tables = settings.lcds.iter_mut();
+    match target {
+        Target::Aio => Ok(tables.find(|lcd| Some(lcd.uid.as_str()) == aio && says(lcd))),
+        Target::Fan(uid) => match tables.find(|lcd| lcd.uid == *uid) {
+            Some(table) => Ok(Some(table)),
+            None => Err("This fan is no longer in the settings file.".into()),
+        },
+    }
 }
 
 pub struct SettingsModel {
@@ -126,11 +148,20 @@ impl SettingsModel {
         self
     }
 
+    /// The settings as one LCD has them; `None` for a fan with no table.
+    pub fn of(&self, target: &Target) -> Option<Settings> {
+        match target {
+            Target::Aio => {
+                let uid = self.aio.as_deref().unwrap_or_default();
+                self.settings.for_lcd(LcdKind::Aio, uid)
+            }
+            Target::Fan(uid) => self.settings.for_lcd(LcdKind::Fan, uid),
+        }
+    }
+
     /// The settings as the AIO LCD has them.
     pub fn aio(&self) -> Settings {
-        let uid = self.aio.as_deref().unwrap_or_default();
-        self.settings
-            .for_lcd(LcdKind::Aio, uid)
+        self.of(&Target::Aio)
             .expect("the AIO LCD always has settings")
     }
 
@@ -150,6 +181,17 @@ impl SettingsModel {
     /// window was open is kept) and saves it. A file that does not read is
     /// never overwritten: the edit is refused with the reason.
     fn edit(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        self.try_edit(|settings| {
+            change(settings);
+            Ok(())
+        })
+    }
+
+    /// [`edit`](Self::edit), for a change that may not be possible.
+    fn try_edit(
+        &mut self,
+        change: impl FnOnce(&mut Settings) -> Result<(), String>,
+    ) -> Result<(), String> {
         match read(&self.path) {
             Ok(settings) => {
                 self.settings = settings;
@@ -165,7 +207,7 @@ impl SettingsModel {
             }
         }
         let mut next = self.settings.clone();
-        change(&mut next);
+        change(&mut next)?;
         if next == self.settings {
             return Ok(());
         }
@@ -256,19 +298,61 @@ impl SettingsModel {
         })
     }
 
-    pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
+    pub fn set_theme(&mut self, target: &Target, id: &str) -> Result<(), String> {
         let aio = self.aio.clone();
-        self.edit(|s| match own_table(s, aio).map(|lcd| &mut lcd.theme) {
-            Some(theme @ Some(_)) => *theme = Some(id.to_owned()),
-            _ => s.theme = Some(id.to_owned()),
+        self.try_edit(|s| {
+            match place(s, target, aio.as_deref(), |lcd| lcd.theme.is_some())? {
+                Some(table) => table.theme = Some(id.to_owned()),
+                None => s.theme = Some(id.to_owned()),
+            }
+            Ok(())
         })
     }
 
-    pub fn set_brightness(&mut self, level: u8) -> Result<(), String> {
+    pub fn set_brightness(&mut self, target: &Target, level: u8) -> Result<(), String> {
         let (aio, level) = (self.aio.clone(), level.min(100));
-        self.edit(|s| match own_table(s, aio).map(|lcd| &mut lcd.brightness) {
-            Some(brightness @ Some(_)) => *brightness = Some(level),
-            _ => s.brightness = level,
+        self.try_edit(|s| {
+            match place(s, target, aio.as_deref(), |lcd| lcd.brightness.is_some())? {
+                Some(table) => table.brightness = Some(level),
+                None => s.brightness = level,
+            }
+            Ok(())
+        })
+    }
+
+    /// Turns the picture. The top level has no rotation, so the AIO LCD gets
+    /// a table of its own the first time it is turned.
+    pub fn set_rotation(&mut self, target: &Target, degrees: i32) -> Result<(), String> {
+        let (aio, rotation) = (self.aio.clone(), degrees.rem_euclid(360));
+        self.try_edit(|s| {
+            match place(s, target, aio.as_deref(), |_| true)? {
+                Some(table) => table.rotation = rotation,
+                None if rotation == 0 => {}
+                None => s.lcds.push(LcdSettings {
+                    uid: aio.ok_or("Connect the AIO LCD first, then turn it.")?,
+                    theme: None,
+                    rotation,
+                    brightness: None,
+                }),
+            }
+            Ok(())
+        })
+    }
+
+    /// Gives each of these fans that has none a table, so that it plays the
+    /// first Theme that fits.
+    pub fn add_fans(&mut self, uids: &[String]) -> Result<(), String> {
+        self.edit(|s| {
+            for uid in uids {
+                if !s.lcds.iter().any(|lcd| lcd.uid == *uid) {
+                    s.lcds.push(LcdSettings {
+                        uid: uid.clone(),
+                        theme: None,
+                        rotation: 0,
+                        brightness: None,
+                    });
+                }
+            }
         })
     }
 

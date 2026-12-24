@@ -19,6 +19,10 @@ _Avoid_: profile, entry
 How far the finished picture is turned clockwise on an **LCD**, in whole degrees, because a fan can be mounted at any angle. What turns out of view is cut off and the corners left are black.
 _Avoid_: angle (the mounting the **LCD** itself reports)
 
+**Fan number**:
+What a **Fan LCD** is called in the settings window: "Fan 1" is the first with an **LCD table** in the settings file. **Identify** shows each fan its number for five seconds.
+_Avoid_: the uid as a name
+
 **JLD**:
 Jungle Leopard Display, the vendor app of the **Fan LCDs**, built on the same code base as the **Vendor App**. Its **Themes** use the same files.
 
@@ -30,6 +34,15 @@ _Avoid_: original app, LOVINGCOOL
 The **LCD** mode where the PC streams every frame to it, as opposed to the **LCD** playing content from its own storage.
 
 ## Content
+
+**Library**:
+Our own folder of **Themes** and their media, `%APPDATA%\AIOScreenLite\library`, laid out as the **Vendor App**'s. The player reads **Themes** from nowhere else (ADR 0007).
+
+**Import**:
+Copying the **Themes** and media of the **Vendor App** and **JLD** into the **Library**, and, only when asked, each **Fan LCD**'s choices in **JLD** into an **LCD table**. The vendor folders are only read.
+
+**Take over**:
+The click in the settings window that runs the **Import** with the fans' choices in **JLD** and gives every connected **Fan LCD** an **LCD table**. **JLD** must be closed.
 
 **Theme**:
 A layout the **Vendor App** saved: a **Background** plus **Sensor Widgets**, positioned for the **LCD**.
@@ -99,7 +112,7 @@ _Avoid_: blank, sleep
 A **Background** video turned, once, into ready-to-send frames at the **LCD**'s resolution and **Rotation**, so playback doesn't decode the video again.
 
 **Theme watcher**:
-The player's watch on the **Vendor App**'s `themes` folder. A **Theme** saved, added or removed there plays or shows in the Theme list within about a second, without a restart; temporary files never count.
+The player's watch on the **Library**'s `themes` folder. A **Theme** saved, added or removed there plays or shows in the Theme list within about a second, without a restart; temporary files never count.
 
 **Frame Tap**:
 A developer option that writes every frame sent to the **LCD** into a folder, stamped with the **Playback State**. It is the screenshot of the **LCD**.

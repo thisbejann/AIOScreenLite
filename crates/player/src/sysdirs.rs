@@ -17,6 +17,12 @@ pub fn program_files() -> PathBuf {
     imp::program_files().unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
 }
 
+/// The bytes free to us on the disk that holds `path`, which need not exist
+/// yet.
+pub fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    imp::free_bytes(path.ancestors().find(|dir| dir.is_dir())?)
+}
+
 /// The process runs with an elevated (administrator) token.
 pub fn is_elevated() -> bool {
     imp::is_elevated()
@@ -52,6 +58,12 @@ mod imp {
     extern "system" {
         fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
         fn SetDefaultDllDirectories(flags: u32) -> i32;
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_to_caller: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
         fn GetCurrentProcess() -> *mut c_void;
         fn CloseHandle(handle: isize) -> i32;
     }
@@ -101,6 +113,22 @@ mod imp {
         }
     }
 
+    pub fn free_bytes(dir: &std::path::Path) -> Option<u64> {
+        use std::os::windows::ffi::OsStrExt;
+        let dir: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut free = 0u64;
+        // SAFETY: the path is NUL-terminated; only the first count is asked.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                dir.as_ptr(),
+                &mut free,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(free)
+    }
+
     pub fn is_elevated() -> bool {
         let mut token = 0isize;
         let mut elevated = 0u32;
@@ -141,6 +169,9 @@ mod imp {
         None
     }
     pub fn program_files() -> Option<PathBuf> {
+        None
+    }
+    pub fn free_bytes(_: &std::path::Path) -> Option<u64> {
         None
     }
     pub fn is_elevated() -> bool {

@@ -37,6 +37,7 @@ fn start_tapped(name: &str, settings: &str, tap: Option<PathBuf>) -> (Scratch, E
         diag_pipe: None,
         test_signals: false,
         preview_file: None,
+        copying: false,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     (dir, engine)
@@ -141,6 +142,7 @@ fn the_player_answers_while_a_frame_cache_builds() {
         diag_pipe: None,
         test_signals: false,
         preview_file: None,
+        copying: false,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     wait_for(&engine, Duration::from_secs(10), |s| {
@@ -252,6 +254,7 @@ fn start_on_a_copy(name: &str) -> (Scratch, Scratch, Engine, PathBuf) {
         diag_pipe: None,
         test_signals: false,
         preview_file: None,
+        copying: false,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     let playing = wait_for(&engine, Duration::from_secs(10), |s| {
@@ -378,6 +381,7 @@ fn with_no_theme_to_play_a_theme_saved_later_plays() {
         diag_pipe: None,
         test_signals: false,
         preview_file: None,
+        copying: false,
     };
     let engine = Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {});
     let waiting = wait_for(&engine, Duration::from_secs(10), |s| {
@@ -521,5 +525,61 @@ fn deleting_the_playing_theme_falls_back_past_a_broken_choice() {
     let universe = "1796860656000_SIGI";
     let fallen = wait_for(&engine, Duration::from_secs(20), |s| s.theme_id == universe);
     assert_eq!(fallen.theme_id, universe, "{fallen:?}");
+    engine.quit();
+}
+
+/// Issue #61: while the first copy runs, the LCD waits for its own Theme, and
+/// plays it as soon as it is there.
+#[test]
+fn the_lcd_waits_for_its_theme_while_themes_are_copied() {
+    let dir = scratch("copying");
+    let library = video_library(&dir);
+    let wanted = library.theme_file("1796304118000_77aM").unwrap();
+    let text = std::fs::read(&wanted).unwrap();
+    std::fs::remove_file(&wanted).unwrap();
+    std::fs::write(dir.join("settings.toml"), KEEP_ALL).unwrap();
+    let start = || {
+        let options = Options {
+            library: library.clone(),
+            settings_path: dir.join("settings.toml"),
+            cache_root: dir.join("cache"),
+            ffmpeg: None,
+            tap: None,
+            diag_pipe: None,
+            test_signals: false,
+            preview_file: None,
+            copying: true,
+        };
+        Engine::start(|| null::connect().map(|(lcd, _)| lcd), options, || {})
+    };
+    let engine = start();
+    let waiting = wait_for(&engine, Duration::from_secs(10), |s| !s.themes.is_empty());
+    assert!(waiting.copying && !waiting.themes.is_empty());
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(engine.status().state, None, "no other Theme meanwhile");
+    // Quit is answered at once.
+    let began = Instant::now();
+    engine.quit();
+    assert!(began.elapsed() < Duration::from_secs(2));
+
+    let engine = start();
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::write(&wanted, text).unwrap();
+    let playing = wait_for(&engine, Duration::from_secs(5), |s| s.state.is_some());
+    assert_eq!(playing.theme_id, "1796304118000_77aM", "{playing:?}");
+    assert!(playing.copying, "the copy goes on");
+    engine.quit();
+
+    // The copy ends without it: another plays.
+    std::fs::remove_file(&wanted).unwrap();
+    let engine = start();
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(engine.status().state, None);
+    engine.set_copying(false);
+    let playing = wait_for(&engine, Duration::from_secs(20), |s| s.state.is_some());
+    assert!(
+        !playing.theme_id.is_empty() && !playing.copying,
+        "{playing:?}"
+    );
     engine.quit();
 }
