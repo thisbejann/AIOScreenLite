@@ -316,6 +316,14 @@ fn a_fan_without_a_table_is_never_opened_until_it_has_one() {
             "{uid}: {opens} {frames}"
         );
     }
+
+    // The listed fan and one that is not trade ports in a moment.
+    let port = |uid| pc.on(uid, |p| p.port.clone()).unwrap();
+    let (listed, other) = (port(FAN_2), port(FAN_1));
+    pc.plug(FAN_1, &listed);
+    pc.plug(FAN_2, &other);
+    all_play(&pc, &[AIO, FAN_2]);
+    assert_eq!(pc.frames(FAN_1), 0);
     engine.quit();
 }
 
@@ -556,12 +564,139 @@ fn four_lcds_take_one_set_of_samples() {
         sensors: Box::new(move || LiveSensors::from_readers(vec![Box::new(reader)])),
         ..pc.hardware()
     };
-    let (_dir, engine) = start("samples", &playing(&FANS), hardware);
-    all_play(&pc, &[AIO, FAN_1, FAN_2, FAN_3]);
+    // The fans start apart, so that the players do not tick in step.
+    let (dir, engine) = start("samples", &playing(&FANS[..1]), hardware);
+    for started in 1..=3 {
+        save(&dir, &engine, &playing(&FANS[..started]));
+        all_play(&pc, &FANS[..started]);
+        std::thread::sleep(Duration::from_millis(250));
+    }
     let before = taken.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_secs(4));
     let samples = taken.load(Ordering::SeqCst) - before;
     // Once per LCD would be 16.
     assert!((3..=6).contains(&samples), "{samples} samples in 4 s");
     engine.quit();
+}
+
+/// Not a check but a measurement, for the numbers in ADR 0006: a video of its
+/// own on the AIO LCD and on the first `FANS` fans (0 to 3), for `SECONDS`.
+/// The made-up LCDs leave out the USB writes.
+///
+/// `FANS=3 cargo test --release -p aioscreenlite --test every_lcd -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, run by hand in a release build"]
+fn cost() {
+    let env = |name: &str, or: u64| std::env::var(name).map_or(or, |v| v.parse().unwrap());
+    let (fans, seconds) = (env("FANS", 3) as usize, env("SECONDS", 60));
+    let pc = Pc::with_four_lcds();
+    let dir = Scratch::new("aioscreenlite-cost");
+    let library = library(&dir);
+    let ffmpeg = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("ffmpeg.exe"))
+        .find(|path| path.is_file())
+        .expect("ffmpeg is on PATH");
+    let clip = |name: &str, size: &str, hue: usize| {
+        let made = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=s={size}:r=30:d=10,hue=h={}", hue * 80))
+            .args(["-c:v", "mpeg4", "-q:v", "2"])
+            .arg(library.root().join("media").join(name))
+            .status();
+        assert!(made.unwrap().success());
+    };
+    std::fs::create_dir_all(library.root().join("media/video")).unwrap();
+    clip("video/aio.mp4", "1200x540", 0);
+    let aio = library.root().join("themes/22_2400_1080_Yamamoto.json");
+    let text = std::fs::read_to_string(&aio).unwrap();
+    let start = text.find("\"bgMedia\": [").unwrap();
+    let end = start + text[start..].find(']').unwrap();
+    let text = format!(
+        "{}\"bgMedia\": [\"media/video/aio.mp4\"{}",
+        &text[..start],
+        &text[end..]
+    );
+    std::fs::write(&aio, text).unwrap();
+    let mut settings = KEEP_ALL.replace("1796304118000_77aM", "1794659909000_H2eY");
+    for (n, uid) in FANS.iter().enumerate().take(fans) {
+        clip(&format!("{n}.mp4"), "480x480", n + 1);
+        let path = library.root().join(format!("themes/1_480_480_F{n}.json"));
+        let json = format!(
+            r#"{{"aioscreenlite":{{}},"deviceWidth":480,"deviceHeight":480,"id":"F{n}","label":"F{n}","bgConfig":{{}},"bgMedia":["media/{n}.mp4"],"children":[]}}"#
+        );
+        std::fs::write(&path, json).unwrap();
+        let mut theme = aioscreen_theme::ThemeDocument::open(&path).unwrap();
+        for (source, y) in [
+            ("cpuLayout_temperature", 100.0),
+            ("graphics_temperature", 300.0),
+        ] {
+            let reading = aioscreen_theme::NewItem::Reading(source.into());
+            theme.add(reading, 150.0, y).unwrap();
+        }
+        theme.save().unwrap();
+        settings += &format!("[[lcd]]\nuid = \"{uid}\"\ntheme = \"F{n}\"\nrotation = 5\n");
+    }
+    std::fs::write(dir.join("settings.toml"), settings).unwrap();
+    let options = Options {
+        library,
+        settings_path: dir.join("settings.toml"),
+        cache_root: dir.join("cache"),
+        ffmpeg: Some(ffmpeg),
+        tap: None,
+        diag_pipe: None,
+        test_signals: false,
+        preview_file: None,
+    };
+    let hardware = Hardware {
+        sensors: Box::new(LiveSensors::start),
+        ..pc.hardware()
+    };
+    let engine = Engine::start_on(hardware, options, || {});
+    let playing = [AIO, FAN_1, FAN_2, FAN_3];
+    let playing = &playing[..=fans];
+    within(120, "every video playing", || {
+        playing.iter().all(|uid| pc.frames(uid) > 60)
+    });
+    let frames = || playing.iter().map(|uid| pc.frames(uid)).collect::<Vec<_>>();
+    let (before, cpu, began) = (frames(), usage().0, Instant::now());
+    std::thread::sleep(Duration::from_secs(seconds));
+    let took = began.elapsed().as_secs_f64();
+    let (cpu, private, working) = (usage().0 - cpu, usage().1, usage().2);
+    let cores = std::thread::available_parallelism().unwrap().get() as f64;
+    let fps = frames().into_iter().zip(before);
+    let fps: Vec<_> = fps
+        .map(|(now, then)| format!("{:.1}", (now - then) as f64 / took))
+        .collect();
+    println!(
+        "fans={fans} cpu={:.2}% private={private:.1}MB working_set={working:.1}MB fps={}",
+        cpu / took / cores * 100.0,
+        fps.join(",")
+    );
+    engine.quit();
+}
+
+/// This process's CPU seconds, private memory and working set in MB.
+fn usage() -> (f64, f64, f64) {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    // SAFETY: plain data, filled in by calls given its size.
+    unsafe {
+        let (mut created, mut ended): (FILETIME, FILETIME) = std::mem::zeroed();
+        let (mut kernel, mut user): (FILETIME, FILETIME) = std::mem::zeroed();
+        let process = GetCurrentProcess();
+        GetProcessTimes(process, &mut created, &mut ended, &mut kernel, &mut user);
+        let mut memory: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        K32GetProcessMemoryInfo(process, &mut memory, size);
+        let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
+        (
+            (ticks(kernel) + ticks(user)) as f64 / 1e7,
+            mb(memory.PagefileUsage),
+            mb(memory.WorkingSetSize),
+        )
+    }
 }
