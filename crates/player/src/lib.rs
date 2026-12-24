@@ -51,9 +51,9 @@ pub use policy::{decide, decide_preview, program_key, Debounce, Decision, PcStat
 pub use render::{default_time_format, sample, widget_text, Bounds, Renderer, Sample};
 pub use scene::{Preparing, Scene};
 pub use sensors::{
-    tctl_celsius, CpuLoad, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
-    LiveSensors, Memory, MemoryStatus, NoSensors, Reader, Readings, SensorSource, SharedReadings,
-    SmnPort, SystemPort, THM_TCON_CUR_TMP,
+    tctl_celsius, CpuLoad, CpuPower, CpuTemperature, CpuTimes, GpuMetrics, GpuSample, GpuSensors,
+    LiveSensors, Memory, MemoryStatus, MsrPort, NoSensors, Reader, Readings, SensorSource,
+    SharedReadings, SmnPort, SystemPort, MSR_PKG_ENERGY_STAT, MSR_PWR_UNIT, THM_TCON_CUR_TMP,
 };
 pub use settings::{
     AppRule, Reload, RuleWhen, Settings, SettingsFile, TriggerAction, Triggers, DEFAULT_BRIGHTNESS,

@@ -19,7 +19,7 @@ The settings window adds 6.8 MB of private memory while it is open; closing it r
 
 ## Setup
 
-You need Windows 10 1903 or later, the Vendor App installed with at least one Theme saved in it (AIOScreenLite reads its Themes), and an AMD Ryzen CPU for CPU temperature.
+You need Windows 10 1903 or later, the Vendor App installed with at least one Theme saved in it (AIOScreenLite reads its Themes), and an AMD Ryzen CPU for CPU temperature and power.
 
 1. **Build** (once per update). Install Rust from <https://rustup.rs>, then in this folder:
 
@@ -39,7 +39,7 @@ You need Windows 10 1903 or later, the Vendor App installed with at least one Th
    Start-ScheduledTask -TaskName AIOScreenLite
    ```
 
-   The script copies `aioscreenlite.exe` to `%ProgramFiles%\AIOScreenLite` (a folder only administrators can write: the script checks, because the logon task runs whatever is there with full rights), installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature is read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the Vendor App's autostart; the player then offers once, at its first start, to turn it off.
+   The script copies `aioscreenlite.exe` to `%ProgramFiles%\AIOScreenLite` (a folder only administrators can write: the script checks, because the logon task runs whatever is there with full rights), installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature and power are read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the Vendor App's autostart; the player then offers once, at its first start, to turn it off.
 
 ### Uninstall
 
@@ -112,7 +112,7 @@ Everything the window sets lives in `%APPDATA%\AIOScreenLite\settings.toml`, whi
 | "LOVINGCOOL MONITOR is running and holds the LCD" at start | Let AIOScreenLite close it, or quit it from its tray icon. If closing fails, AIOScreenLite was not started elevated: start it with `Start-ScheduledTask -TaskName AIOScreenLite`. |
 | The Vendor App comes back at every sign-in | Its logon task is still on: `.\install.ps1 -DisableVendorAutostart` from an elevated PowerShell. |
 | The tray menu says "Waiting for the LCD" | The LCD is unplugged, or another program holds its port (the Vendor App, or `aioscreen play`). The player retries every two seconds. |
-| CPU temperature shows `--` | PawnIO or its module is missing, or the player is not elevated. Run `.\install.ps1` again and start the player through its logon task. `docs/sensors.md` covers the manual steps. |
+| CPU temperature or CPU power shows `--` | PawnIO or its module is missing, or the player is not elevated. Run `.\install.ps1` again and start the player through its logon task. `docs/sensors.md` covers the manual steps. |
 | A Theme "would not load" | Its Background file is gone, or ffmpeg is missing for a video Theme (it is found on `PATH`, then in the Vendor App's folder). The previous Theme keeps playing. |
 | The LCD does not pause for a game | The game may be borderless but not covering its whole monitor, so it counts as maximized, not fullscreen. Set the maximized Trigger, or add an App Rule for the game's `.exe`. |
 | "AIOScreenLite is already running" | It is in the tray, maybe in the hidden-icons overflow. |

@@ -295,7 +295,7 @@ fn set_refuses_a_source_the_player_does_not_read_and_writes_nothing() {
         "set",
         "WatchingUniverse",
         "st02",
-        "source=cpuLayout_powerDraw",
+        "source=cpuLayout_fanSpeed",
     ]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("not one the player reads"));

@@ -550,19 +550,22 @@ fn a_rename_is_unsaved_until_save_and_moves_the_file() {
 #[test]
 fn an_unknown_source_is_named_and_kept() {
     let (dir, _) = library("unknown-source");
+    let theme = std::fs::read_to_string(universe(&dir)).unwrap();
+    let theme = theme.replace("cpuLayout_powerDraw", "cpuLayout_fanSpeed");
+    std::fs::write(universe(&dir), theme).unwrap();
     let mut session = Session::open(universe(&dir)).unwrap();
     select(&mut session, "st05");
     let Content::Reading { source, number, .. } = session.inspector().unwrap().content else {
         panic!("st05 is a reading");
     };
-    assert_eq!(source_label(&source), "(unknown: cpuLayout_powerDraw)");
+    assert_eq!(source_label(&source), "(unknown: cpuLayout_fanSpeed)");
     assert_eq!(number, None);
     assert_eq!(source_label("cpuLayout_utilization"), "CPU load");
 
     assert!(session.edit(Edit::X(1.0)));
     assert_eq!(
         widget(&session, "st05").source.as_deref(),
-        Some("cpuLayout_powerDraw")
+        Some("cpuLayout_fanSpeed")
     );
 }
 
