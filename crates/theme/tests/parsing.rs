@@ -264,8 +264,5 @@ fn a_square_theme_fits_a_square_panel_of_another_size() {
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(fan, ["480x480", "320x320", "360x360"]);
     assert_eq!(portrait, ["320x480"]);
-    assert!(
-        landscape.is_empty(),
-        "only square Themes scale: {landscape:?}"
-    );
+    assert!(other.is_empty(), "only square Themes scale: {other:?}");
 }

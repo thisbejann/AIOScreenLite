@@ -389,7 +389,6 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
     pub fn report(&self) -> PlayReport {
         let mut report = self.report.clone();
         report.played += self.uncounted(self.since_start());
-        report.rate = self.backdrop.rate();
         report
     }
 
@@ -552,7 +551,10 @@ impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
             .unwrap_or_default();
         let media = self.media_time(now);
         let counts = self.mode == PlaybackState::Playing && self.lcd.is_some();
-        if let Some(rate) = self.backdrop.rate().filter(|_| counts) {
+        if counts {
+            self.report.rate = self.backdrop.rate();
+        }
+        if let Some(rate) = self.report.rate.filter(|_| counts) {
             let frame = Some((media.as_nanos() * u128::from(rate) / 1_000_000_000) as u64);
             if self.counted.1 != frame {
                 self.counted.1 = frame;

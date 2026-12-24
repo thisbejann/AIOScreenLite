@@ -13,7 +13,7 @@ use aioscreen_lcd::protocol::{encode_command, Command};
 use aioscreen_lcd::{Lcd, Transport};
 use aioscreen_player::{
     encode_jpeg, Backdrop, Clock, FrameCache, FrameCacheWriter, Limit, LocalTime, NoSensors,
-    PlayReport, Player, StaticBackdrop, VideoBackdrop,
+    PlayReport, Player, PlayerError, StaticBackdrop, TriggerAction, VideoBackdrop,
 };
 use common::{renderer, theme};
 use image::{Rgb, RgbImage};
@@ -63,6 +63,10 @@ impl Transport for SlowLcd {
 
 /// Ten seconds of `backdrop` on an LCD that takes `ms` for each frame.
 fn play(backdrop: Box<dyn Backdrop>, ms: u64) -> PlayReport {
+    played(backdrop, ms).report()
+}
+
+fn played(backdrop: Box<dyn Backdrop>, ms: u64) -> Player<SlowLcd, NoSensors, Shared> {
     let time = Shared::default();
     let json = r#"{"data":{"uid":"X","width":360,"height":360,"angle":180,"model":"TXW818","version":"3.2"}}"#;
     let lcd = Lcd::connect(SlowLcd {
@@ -77,7 +81,7 @@ fn play(backdrop: Box<dyn Backdrop>, ms: u64) -> PlayReport {
     player
         .run(|clock| clock.monotonic() < Duration::from_secs(10))
         .unwrap();
-    player.report()
+    player
 }
 
 /// A looping 10 fps video of frames in these shades.
@@ -151,4 +155,21 @@ fn a_still_background_is_named_as_the_limit() {
     let report = play(Box::new(picture), 5);
     assert_eq!(report.frames, 1);
     assert_eq!(report.limit(), Limit::StillBackground);
+}
+
+#[test]
+fn time_spent_stopped_does_not_count() {
+    let player = played(video("stopped", &[0, 80, 160, 240]), 5);
+    let playing = player.report();
+    let mut player = player.with_loader(Box::new(|| {
+        Err(PlayerError::Media("not loaded again".to_owned()))
+    }));
+    player.set_hold(Some(TriggerAction::Stop));
+    player
+        .run(|clock| clock.monotonic() < Duration::from_secs(60))
+        .unwrap();
+    let stopped = player.report();
+    assert_eq!(stopped.limit(), Limit::Rate, "{stopped}");
+    assert_eq!(stopped.frames, playing.frames);
+    assert_eq!(stopped.played, playing.played);
 }
