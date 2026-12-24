@@ -251,7 +251,7 @@ fn start(name: &str, settings: &str, hardware: Hardware<Wired>) -> (Scratch, Eng
         settings_path: dir.join("settings.toml"),
         cache_root: dir.join("cache"),
         ffmpeg: None,
-        tap: None,
+        tap: Some(dir.join("tap")),
         diag_pipe: None,
         test_signals: true,
         preview_file: None,
@@ -374,6 +374,15 @@ rotation = 90
     assert_eq!(third.theme_id, "QUARTERS");
     assert_eq!(third.state, Some(PlaybackState::Playing));
     assert_eq!(third.device.unwrap().uid, FAN_3);
+
+    // Frame Tap keeps a fan's frames apart from the AIO LCD's.
+    let tapped = |folder: &str| {
+        let files = std::fs::read_dir(dir.join("tap").join(folder)).unwrap();
+        let mut names = files.map(|file| file.unwrap().path());
+        let jpeg = names.find(|path| path.extension().is_some_and(|e| e == "jpg"));
+        image::image_dimensions(jpeg.unwrap()).unwrap()
+    };
+    assert_eq!((tapped(""), tapped(FAN_1)), ((540, 1200), (360, 360)));
 
     // A save applies live, to the LCD it is for.
     let aio = pc.quarters(AIO);

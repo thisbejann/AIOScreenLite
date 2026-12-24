@@ -3,8 +3,8 @@
 The tray app's settings window and `aioscreen play` both use `%APPDATA%\AIOScreenLite\settings.toml` (or the file `--settings` names). The window saves it on every change; the player applies a save within a second, whoever made it. A missing file means the defaults; a file that does not parse leaves the last good settings in force and says so in `aioscreen diag` (`settings=`).
 
 ```toml
-# The Theme the tray app plays: its id, as `aioscreen themes` lists it.
-# Left out: the first Theme that fits the LCD.
+# The Theme the AIO LCD plays: its id, as `aioscreen themes` lists it.
+# Left out: the first Theme that fits it.
 theme = "1796304118000_77aM"
 
 # How long a change must hold before the LCD follows it. Alt-tabbing past a
@@ -15,7 +15,7 @@ debounce_ms = 500
 # (the Frame Cache for a new rate is built once).
 fps = 30
 
-# The LCD backlight, 0 to 100. Applies at once.
+# The AIO LCD's backlight, 0 to 100. Applies at once.
 brightness = 100
 
 # Frame Caches together stay under this many MB; the least recently used go first.
@@ -37,6 +37,15 @@ display_asleep = "lcd-off"
 program = "obs64.exe"
 when = "running"          # or "focused"
 action = "keep"
+
+# One LCD's own settings. A fan LCD plays in the tray app only when it has
+# this table. The AIO LCD needs none; what its table leaves out comes from the
+# top of the file. Every other setting applies to all LCDs alike.
+[[lcd]]
+uid = "FA0000000001"      # as `aioscreen lcds` prints it
+theme = "1788888888888_abcd"  # left out: the first Theme that fits
+rotation = 178            # whole degrees clockwise, any number; left out: 0
+brightness = 80           # 0 to 100; left out: 100
 ```
 
-Every key is optional. See `docs/adr/0003-playback-policy-and-signals.md` for how the policy decides and what it watches.
+Every key is optional, except `uid` in an `[[lcd]]` table. `aioscreen play` follows the file too, but not the `[[lcd]]` tables: it takes `--rotate`. Two tables with the same `uid` are a mistake in the file. ADR 0006 explains the tables. See `docs/adr/0003-playback-policy-and-signals.md` for how the policy decides and what it watches.

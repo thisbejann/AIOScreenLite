@@ -33,7 +33,7 @@ The LCD on a Jungle Leopard Interstellar V4 fan speaks the same protocol. Jungle
 | Which way is up, and which way `--rotate` turns | the driver turns frames by the reported `angle`, as it does for the AIO LCD, and by `--rotate` clockwise before that | inferred | no |
 | Backlight `0x03` and screen off `0x14` | as for the AIO LCD | inferred | no |
 
-A fan is used only when `--port` names it: without a port, every command takes the AIO LCD. `aioscreen lcds` lists the ports.
+On the command line, a fan is used only when `--port` names it: without a port, every command takes the AIO LCD. The tray app plays the fans the settings have an `[[lcd]]` table for (ADR 0006). `aioscreen lcds` lists the ports.
 
 ## Port
 

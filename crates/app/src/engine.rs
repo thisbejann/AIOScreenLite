@@ -557,20 +557,17 @@ where
             Err(why) => shared.note(Some(format!("Frame Tap is off: {why}"))),
         }
     }
-    let hub = options
-        .diag_pipe
-        .as_deref()
-        .filter(|_| aio)
-        .and_then(|pipe| {
-            let hub = DiagHub::new(&loaded.theme.label, &info);
-            match diag::serve(Arc::clone(&hub), pipe) {
-                Ok(()) => Some(hub),
-                Err(why) => {
-                    shared.note(Some(format!("Diag is off (pipe {pipe}): {why}")));
-                    None
-                }
+    let pipe = options.diag_pipe.as_deref().filter(|_| aio);
+    let hub = pipe.and_then(|pipe| {
+        let hub = DiagHub::new(&loaded.theme.label, &info);
+        match diag::serve(Arc::clone(&hub), pipe) {
+            Ok(()) => Some(hub),
+            Err(why) => {
+                shared.note(Some(format!("Diag is off (pipe {pipe}): {why}")));
+                None
             }
-        });
+        }
+    });
     if let Some(hub) = &hub {
         player = player.with_diag(Arc::clone(hub));
     }
