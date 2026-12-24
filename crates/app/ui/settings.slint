@@ -70,7 +70,6 @@ component PageTitle inherits Text {
 component SettingRow inherits Rectangle {
     in property <string> label;
     in property <string> detail;
-    in property <bool> failed;
     background: Look.card;
     border-color: Look.card-border;
     border-width: 1px;
@@ -95,7 +94,6 @@ component SettingRow inherits Rectangle {
             }
             if root.detail != "": Caption {
                 text: root.detail;
-                color: root.failed ? Look.critical : Look.secondary;
             }
         }
         @children
@@ -130,6 +128,47 @@ component NavItem inherits Rectangle {
     }
     touch := TouchArea {
         clicked => { root.clicked(); }
+    }
+}
+
+// The offer to set up fan LCDs. Its text has the card's whole width, not a
+// share beside the button: Slint measures wrapped text only then.
+component OfferCard inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <string> action;
+    in property <string> problem;
+    in property <bool> busy;
+    callback accepted;
+    background: Look.card;
+    border-color: Look.card-border;
+    border-width: 1px;
+    border-radius: 4px;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 16px;
+            Text {
+                text: root.label;
+                font-size: Look.body;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: root.action;
+                enabled: !root.busy;
+                clicked => { root.accepted(); }
+            }
+        }
+        Caption {
+            property <bool> failed: !root.busy && root.problem != "";
+            text: root.busy ? "Copying Themes. This can take a minute." : self.failed ? root.problem : root.detail;
+            color: self.failed ? Look.critical : Look.secondary;
+        }
     }
 }
 
@@ -416,21 +455,15 @@ export component SettingsWindow inherits Window {
                 if root.page == 0: VerticalLayout {
                     spacing: 16px;
                     padding-top: 8px;
-                    if root.offer != FanOffer.none: SettingRow {
-                        label: root.offer == FanOffer.take-over ? "Take over the fan LCDs" : "New fan LCD";
-                        detail: root.copying ? "Copying Themes. This can take a minute."
-                            : root.offer-problem != "" ? root.offer-problem
-                            : root.offer == FanOffer.take-over ? "Your fans still belong to Jungle Leopard Display. Close it first, also from its tray icon. Their Themes, rotation and brightness come along."
+                    if root.offer != FanOffer.none: OfferCard {
+                        property <bool> take-over: root.offer == FanOffer.take-over;
+                        label: self.take-over ? "Take over the fan LCDs" : "New fan LCD";
+                        detail: self.take-over ? "Your fans still belong to Jungle Leopard Display. Close it first, also from its tray icon. Their Themes, rotation and brightness come along."
                             : "A connected fan LCD is not set up yet.";
-                        failed: !root.copying && root.offer-problem != "";
-                        VerticalLayout {
-                            alignment: center;
-                            Button {
-                                text: root.offer == FanOffer.take-over ? "Take over" : "Add";
-                                enabled: !root.copying;
-                                clicked => { root.take-fans(); }
-                            }
-                        }
+                        action: self.take-over ? "Take over" : "Add";
+                        problem: root.offer-problem;
+                        busy: root.copying;
+                        accepted => { root.take-fans(); }
                     }
                     if root.several: VerticalLayout {
                         spacing: 4px;

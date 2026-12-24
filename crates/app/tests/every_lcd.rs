@@ -905,7 +905,7 @@ fn taking_the_fans_over_waits_for_jld_to_let_go_and_brings_its_settings() {
     for uid in FANS {
         pc.on(uid, |p| p.held = false);
     }
-    assert_eq!(take(), Ok(None));
+    take().unwrap();
     engine.send(Command::SettingsSaved);
     all_play(&pc, &[AIO, FAN_1, FAN_2, FAN_3]);
     let themes = FANS.map(|uid| fan(&engine, uid).theme_id);

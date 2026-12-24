@@ -586,7 +586,9 @@ impl App {
                 run_in_app(|app| app.engine.set_copying(false));
                 match result {
                     Ok(left_out) => say_left_out(&left_out),
-                    Err(why) => drop(message(&why, false)),
+                    Err(why) => {
+                        message(&why, false);
+                    }
                 }
             });
         });
@@ -625,18 +627,20 @@ impl App {
         });
     }
 
-    fn took_fans(&mut self, result: Result<Option<String>, String>) {
+    fn took_fans(&mut self, result: Result<Vec<String>, String>) {
         self.engine.set_copying(false);
         self.refresh();
+        // Boxes are shown once this has returned, so they do not hold the app.
         match (&self.window, result) {
-            (Some(window), Ok(note)) => window.ui.set_problem(note.unwrap_or_default().into()),
+            (_, Ok(left_out)) => {
+                let _ = slint::invoke_from_event_loop(move || say_left_out(&left_out));
+            }
             (Some(window), Err(why)) => window.ui.set_offer_problem(why.into()),
             (None, Err(why)) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     message(&why, false);
                 });
             }
-            (None, Ok(_)) => {}
         }
     }
 }

@@ -161,6 +161,9 @@ impl Shown {
             &mut self.gallery,
         );
         fill(&self.ui, &self.model, &self.picked);
+        // The pictures show no folder of this PC.
+        self.ui
+            .set_settings_path(r"%APPDATA%\AIOScreenLite\settings.toml".into());
         self.settle();
     }
 
@@ -241,6 +244,7 @@ impl Shown {
 fn with_one_lcd_nothing_is_added() {
     let shown = Shown::new("one", &[], 1);
     shown.render("one-lcd-light");
+    Shown::new("one-dark", &[], 2).render("one-lcd-dark");
     for absent in ["Identify", "AIO LCD", "Rotation", "Take over", "Add"] {
         assert!(!shown.has(absent), "{absent}");
     }
@@ -338,6 +342,8 @@ fn a_disconnected_fan_stays_listed_with_its_settings() {
     shown.status.fans[1].note = Some("This fan LCD is not connected".into());
     shown.pick(2);
     shown.render("disconnected-fan-dark");
+    shown.ui.set_scheme(1);
+    shown.render("disconnected-fan-light");
     let lcds: Vec<_> = shown.ui.get_lcds().iter().collect();
     assert_eq!((lcds.len(), lcds[2].detail.as_str()), (4, "Not connected"));
     let note = shown.ui.get_lcd_note();

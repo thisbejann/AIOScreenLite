@@ -11,7 +11,7 @@ use aioscreen_player::import::{self, VendorFolders};
 use aioscreen_theme::Library;
 
 use crate::engine::NewFans;
-use crate::model::{SettingsModel, Target};
+use crate::model::SettingsModel;
 
 /// A fan answers in about a second, and gives up on its own after three.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
@@ -23,14 +23,14 @@ pub fn from_jld(folders: &VendorFolders) -> bool {
 
 /// Copies JLD's Themes and writes the tables. `look` is the answer of
 /// [`Engine::look_for_fans`](crate::engine::Engine::look_for_fans): while
-/// another program holds a fan, nothing is copied or written. Returns what the
-/// user should know about the fans added, if anything. The copy takes a while, so not on the UI thread.
+/// another program holds a fan, nothing is copied or written. Returns the vendor
+/// files that could not be copied. This takes a while, so not on the UI thread.
 pub fn run(
     look: &Receiver<NewFans>,
     folders: Option<&VendorFolders>,
     library: &Library,
     settings: &Path,
-) -> Result<Option<String>, String> {
+) -> Result<Vec<String>, String> {
     let found = look
         .recv_timeout(ANSWER_WITHIN)
         .map_err(|_| "A fan did not answer. Unplug it, plug it back in and try again.")?;
@@ -50,22 +50,10 @@ pub fn run(
             None => "No new fan was found.".to_owned(),
         });
     }
-    let folders = folders.filter(|folders| from_jld(folders));
-    if let Some(folders) = folders {
-        import::run(folders, library, Some(settings), &mut |_| {})?;
-    }
-    let mut model = SettingsModel::load(settings);
-    let bare = |uid: &&String| model.of(&Target::Fan((*uid).clone())).is_none();
-    let bare = found.uids.iter().filter(bare).count();
-    model.add_fans(&found.uids)?;
-    Ok(folders.filter(|_| bare > 0).map(|_| {
-        let (fans, play) = match bare {
-            1 => ("1 fan".to_owned(), "It plays"),
-            n => (format!("{n} fans"), "They play"),
-        };
-        format!(
-            "{fans} had no Theme to bring along from Jungle Leopard Display. \
-             {play} the first Theme that fits."
-        )
-    }))
+    let left_out = match folders.filter(|folders| from_jld(folders)) {
+        Some(folders) => import::run(folders, library, Some(settings), &mut |_| {})?,
+        None => Vec::new(),
+    };
+    SettingsModel::load(settings).add_fans(&found.uids)?;
+    Ok(left_out)
 }

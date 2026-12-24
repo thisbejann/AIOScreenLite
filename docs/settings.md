@@ -41,8 +41,10 @@ when = "running"          # or "focused"
 action = "keep"
 
 # One LCD's own settings. A fan LCD plays in the tray app only when it has
-# this table. The AIO LCD needs none; what its table leaves out comes from the
-# top of the file. Every other setting applies to all LCDs alike.
+# this table; the settings window writes it. The window calls the fans Fan 1,
+# Fan 2 and so on in the order of their tables. The AIO LCD needs none;
+# what its table leaves out comes from the top of the file. Every other setting
+# applies to all LCDs alike.
 [[lcd]]
 uid = "FA0000000001"      # as `aioscreen lcds` prints it
 theme = "1788888888888_abcd"  # left out: the first Theme that fits

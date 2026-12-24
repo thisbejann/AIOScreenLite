@@ -9,8 +9,13 @@ The vendor apps are to be uninstalled (spec #56, Decision 7), so Themes and medi
 | First start of the tray app (no `--library`, no `--settings`), until one import has finished | copied | never |
 | `aioscreen import` | what is new | never |
 | `aioscreen import --fans` | what is new, first | added for fans JLD knows that have none |
+| "Take over" in the settings window | what is new, first | the same, and added for the other connected fans |
 
-A table makes the app open that fan's port (ADR 0006), so only an explicit command writes one. It never changes a table that is there.
+A table makes the app open that fan's port (ADR 0006), so only an explicit command or click writes one. It never changes a table that is there.
+
+## The first copy and the tray
+
+The first copy runs on a thread of its own, so the tray icon is there at once and says that Themes are being copied. The AIO LCD plays its Theme as soon as it is there. Until the copy ends it shows no other in place of one the settings name. Quit does not wait for the copy: the process ends, whole Themes stay, and the next start goes on.
 
 ## How a copy is made
 

@@ -56,8 +56,8 @@ pub(super) struct Number {
 }
 
 impl<T: Transport, S: SensorSource, C: Clock> Player<T, S, C> {
-    /// Shows a [`number_picture`] on the LCD for `time`, whatever the Playback State;
-    /// then what was there comes back.
+    /// Shows a [`number_picture`] on the LCD for `time`, whatever the Playback
+    /// State; then what was there comes back.
     pub fn show_number(&mut self, picture: RgbImage, time: Duration) {
         self.number = Some(Number {
             picture,
