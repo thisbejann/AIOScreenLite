@@ -822,9 +822,9 @@ fn the_still_frame_is_saved_in_the_card_picture_without_making_the_theme_unsaved
     let (dir, library) = library("bg-still");
     // One second of red, then one of blue.
     let clip = dir.join("clip.mp4");
-    let (_, vendor) = aioscreen_player::frame_cache::ffmpeg_places(false);
+    let (_, installed) = aioscreen_player::frame_cache::ffmpeg_places(false);
     let ffmpeg =
-        aioscreen_player::frame_cache::find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor))
+        aioscreen_player::frame_cache::find_ffmpeg_in(None, std::env::var_os("PATH"), &installed)
             .expect("this test needs ffmpeg on PATH or the Vendor App installed");
     let made = std::process::Command::new(&ffmpeg)
         .args(["-v", "error", "-y"])

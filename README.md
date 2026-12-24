@@ -19,7 +19,7 @@ The settings window adds 6.8 MB of private memory while it is open; closing it r
 
 ## Setup
 
-You need Windows 10 1903 or later, an AMD Ryzen CPU for CPU temperature and power, and Themes: those of the Vendor App and Jungle Leopard Display are imported (below). ffmpeg for video Themes still comes from `PATH` or the Vendor App's install folder.
+You need Windows 10 1903 or later, an AMD Ryzen CPU for CPU temperature and power, and Themes: those of the Vendor App and Jungle Leopard Display are imported (below). Neither vendor app needs to be installed. Video Themes need ffmpeg, which the install script puts beside the player: it takes the Vendor App's copy or the one on `PATH` (`winget install Gyan.FFmpeg` if you have neither).
 
 1. **Build** (once per update). Install Rust from <https://rustup.rs>, then in this folder:
 
@@ -35,11 +35,11 @@ You need Windows 10 1903 or later, an AMD Ryzen CPU for CPU temperature and powe
 
    ```powershell
    .\install.ps1 -WhatIf                   # see what it will do; changes nothing
-   .\install.ps1 -DisableVendorAutostart   # install, and stop the Vendor App starting at sign-in
+   .\install.ps1 -DisableVendorAutostart   # install, and stop both vendor apps starting at sign-in
    Start-ScheduledTask -TaskName AIOScreenLite
    ```
 
-   The script copies `aioscreenlite.exe` to `%ProgramFiles%\AIOScreenLite` (a folder only administrators can write: the script checks, because the logon task runs whatever is there with full rights), installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature and power are read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the Vendor App's autostart; the player then offers once, at its first start, to turn it off.
+   The script copies `aioscreenlite.exe` and ffmpeg to `%ProgramFiles%\AIOScreenLite` (a folder only administrators can write: the script checks, because the logon task runs whatever is there with full rights), installs PawnIO and its `AMDFamily17` module (the signed driver CPU temperature and power are read through, see `docs/sensors.md`), and registers the logon task **AIOScreenLite**, which starts the player elevated at sign-in without a UAC prompt. Every step checks first, so running it again is safe; that is also how you update. Leave out `-DisableVendorAutostart` to keep the vendor apps' autostart; the player then offers once to turn each off: the Vendor App's at its first start, JLD's at the first start after you take over a fan.
 
 ### Your Themes
 
@@ -58,7 +58,7 @@ It says how much disk the copy needs before it starts. A fan that already has se
 
 ```powershell
 .\install.ps1 -Uninstall                         # remove the logon task and the installed player
-.\install.ps1 -Uninstall -RestoreVendorAutostart # and let the Vendor App start at sign-in again
+.\install.ps1 -Uninstall -RestoreVendorAutostart # and let both vendor apps start at sign-in again
 winget uninstall namazso.PawnIO                  # only if nothing else uses PawnIO
 ```
 
@@ -137,7 +137,7 @@ The tray app plays fan LCDs beside the AIO LCD. A fan plays once it has an `[[lc
 | The Vendor App comes back at every sign-in | Its logon task is still on: `.\install.ps1 -DisableVendorAutostart` from an elevated PowerShell. |
 | The tray menu says "Waiting for the LCD" | The LCD is unplugged, or another program holds its port (the Vendor App, or `aioscreen play`). The player retries every two seconds. |
 | CPU temperature or CPU power shows `--` | PawnIO or its module is missing, or the player is not elevated. Run `.\install.ps1` again and start the player through its logon task. `docs/sensors.md` covers the manual steps. |
-| A Theme "would not load" | Its Background file is gone, or ffmpeg is missing for a video Theme (it is found on `PATH`, then in the Vendor App's folder). The previous Theme keeps playing. |
+| A Theme "would not load" | Its Background file is gone, or ffmpeg is missing for a video Theme (run `install.ps1` again to put it beside the player). The previous Theme keeps playing. |
 | The LCD does not pause for a game | The game may be borderless but not covering its whole monitor, so it counts as maximized, not fullscreen. Set the maximized Trigger, or add an App Rule for the game's `.exe`. |
 | "AIOScreenLite is already running" | It is in the tray, maybe in the hidden-icons overflow. |
 | The settings file has a mistake | The player keeps the last good settings. The window shows the error at the top of the page, and nothing (the window or the tray) saves over the file until it reads again: fix it by hand, or delete it to start from the defaults. |

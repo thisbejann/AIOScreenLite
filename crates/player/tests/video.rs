@@ -72,8 +72,8 @@ fn rgb_cache(dir: &Path, fps: u32) -> FrameCache {
 
 fn ffmpeg() -> PathBuf {
     // PATH on purpose: CI runs elevated, where the player itself skips PATH.
-    let (_, vendor) = aioscreen_player::frame_cache::ffmpeg_places(false);
-    find_ffmpeg_in(None, std::env::var_os("PATH"), Some(vendor))
+    let (_, installed) = aioscreen_player::frame_cache::ffmpeg_places(false);
+    find_ffmpeg_in(None, std::env::var_os("PATH"), &installed)
         .expect("these tests need ffmpeg on PATH or the Vendor App installed")
 }
 
@@ -391,13 +391,26 @@ fn dir_bytes(dir: &Path) -> u64 {
 #[test]
 fn a_missing_ffmpeg_is_a_clear_error_not_a_crash() {
     let nowhere = Some(std::ffi::OsString::from(""));
-    let err = find_ffmpeg_in(None, nowhere.clone(), None).unwrap_err();
+    let err = find_ffmpeg_in(None, nowhere.clone(), &[]).unwrap_err();
     assert!(matches!(err, PlayerError::Media(_)));
     assert!(err.to_string().contains("ffmpeg not found"), "{err}");
     assert!(err.to_string().contains("--ffmpeg"), "{err}");
 
-    let err = find_ffmpeg_in(Some(Path::new("Z:/no/ffmpeg.exe")), nowhere, None).unwrap_err();
+    let err = find_ffmpeg_in(Some(Path::new("Z:/no/ffmpeg.exe")), nowhere, &[]).unwrap_err();
     assert!(err.to_string().contains("Z:/no/ffmpeg.exe"), "{err}");
+}
+
+#[test]
+fn the_copy_beside_the_player_is_enough_without_the_vendor_app() {
+    let scratch = Scratch::new();
+    let (ours, vendor) = (scratch.path("ours.exe"), scratch.path("vendor.exe"));
+    let installed = [ours.clone(), vendor.clone()];
+    fs::write(&vendor, "").unwrap();
+    assert_eq!(find_ffmpeg_in(None, None, &installed).unwrap(), vendor);
+    fs::write(&ours, "").unwrap();
+    assert_eq!(find_ffmpeg_in(None, None, &installed).unwrap(), ours);
+    fs::remove_file(&vendor).unwrap();
+    assert_eq!(find_ffmpeg_in(None, None, &installed).unwrap(), ours);
 }
 
 #[test]

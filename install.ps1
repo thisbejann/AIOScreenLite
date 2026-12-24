@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-Installs AIOScreenLite: copies the player, installs PawnIO for CPU temperature, and registers a
-logon task that starts the player elevated without a UAC prompt.
+Installs AIOScreenLite: copies the player and ffmpeg, installs PawnIO for CPU temperature, and
+registers a logon task that starts the player elevated without a UAC prompt.
 
 .DESCRIPTION
 Run it from an elevated PowerShell. Every step checks first and does nothing when it is already
@@ -9,15 +9,22 @@ done, so running it again is safe (and is how you update: build, then run it aga
 
   .\install.ps1                          install or update
   .\install.ps1 -WhatIf                  show what it would do, change nothing (no elevation needed)
-  .\install.ps1 -DisableVendorAutostart  also stop LOVINGCOOL MONITOR starting at sign-in
+  .\install.ps1 -DisableVendorAutostart  also stop both vendor apps starting at sign-in
   .\install.ps1 -Uninstall               remove the logon task and the installed files
-  .\install.ps1 -RestoreVendorAutostart  let LOVINGCOOL MONITOR start at sign-in again
+  .\install.ps1 -RestoreVendorAutostart  let both vendor apps start at sign-in again
+
+The vendor apps are LOVINGCOOL MONITOR and Jungle Leopard Display; neither needs to be installed.
 
 The settings file (%APPDATA%\AIOScreenLite\settings.toml) is never touched. PawnIO is left
 installed by -Uninstall; remove it with `winget uninstall namazso.PawnIO` if nothing else uses it.
 
 .PARAMETER Exe
 The aioscreenlite.exe to install. Default: the one beside this script, else target\release.
+
+.PARAMETER Ffmpeg
+The ffmpeg.exe to install beside the player, which runs it elevated to prepare video Themes and
+trusts no copy on PATH. Default: the one already installed, else LOVINGCOOL MONITOR's, else the
+one on PATH now. Give it to replace the installed one.
 
 .PARAMETER InstallDir
 Where the player is copied. Default: %ProgramFiles%\AIOScreenLite. The logon task runs the player
@@ -34,6 +41,7 @@ Do not install PawnIO or its module (CPU temperature and power then show "--").
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$Exe,
+    [string]$Ffmpeg,
     [string]$InstallDir = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AIOScreenLite'),
     [string]$TaskName = 'AIOScreenLite',
     [switch]$SkipPawnIO,
@@ -43,7 +51,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$VendorTask = 'LOVINGCOOL_MONITOR_INTERNAL'
+$VendorTasks = [ordered]@{ 'LOVINGCOOL MONITOR' = 'LOVINGCOOL_MONITOR_INTERNAL'; 'Jungle Leopard Display' = 'Jungle_Leopard_Display' }
+$VendorFfmpeg = 'LOVINGCOOL MONITOR\resources\app.asar.unpacked\node_modules\@ffmpeg-installer\win32-x64\ffmpeg.exe'
 $PawnIODir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PawnIO'
 $ModuleName = 'AMDFamily17.bin'
 
@@ -99,13 +108,16 @@ function Get-Task([string]$name) {
 }
 
 function Set-VendorAutostart([bool]$enabled) {
-    $task = Get-Task $VendorTask
-    if (-not $task) { Step "LOVINGCOOL MONITOR has no logon task (${VendorTask}): nothing to change"; return }
-    $isOn = $task.State -ne 'Disabled'
-    if ($isOn -eq $enabled) { Step "LOVINGCOOL MONITOR autostart is already $(if ($enabled) { 'on' } else { 'off' })"; return }
-    if ($PSCmdlet.ShouldProcess("scheduled task $VendorTask", $(if ($enabled) { 'Enable' } else { 'Disable' }))) {
-        if ($enabled) { Enable-ScheduledTask -TaskName $VendorTask | Out-Null } else { Disable-ScheduledTask -TaskName $VendorTask | Out-Null }
-        Step "LOVINGCOOL MONITOR autostart turned $(if ($enabled) { 'on' } else { 'off' })"
+    foreach ($app in $VendorTasks.Keys) {
+        $name = $VendorTasks[$app]
+        $task = Get-Task $name
+        if (-not $task) { Step "$app has no logon task (${name}): nothing to change"; continue }
+        $isOn = $task.State -ne 'Disabled'
+        if ($isOn -eq $enabled) { Step "$app autostart is already $(if ($enabled) { 'on' } else { 'off' })"; continue }
+        if ($PSCmdlet.ShouldProcess("scheduled task $name", $(if ($enabled) { 'Enable' } else { 'Disable' }))) {
+            if ($enabled) { Enable-ScheduledTask -TaskName $name | Out-Null } else { Disable-ScheduledTask -TaskName $name | Out-Null }
+            Step "$app autostart turned $(if ($enabled) { 'on' } else { 'off' })"
+        }
     }
 }
 
@@ -158,7 +170,26 @@ if ((Test-Path $target) -and (Get-Sha256 $target) -eq (Get-Sha256 $Exe)) {
     }
 }
 
-# 2. PawnIO and its AMD module, for CPU temperature and power.
+# 2. ffmpeg, for video Themes. The elevated player runs only a copy that needs an administrator to replace.
+$ffmpegTarget = Join-Path $InstallDir 'ffmpeg.exe'
+Assert-AdminOnly $ffmpegTarget
+if (-not $Ffmpeg -and (Test-Path -LiteralPath $ffmpegTarget)) {
+    Step "ffmpeg is installed ($ffmpegTarget)"
+} else {
+    if (-not $Ffmpeg) {
+        $Ffmpeg = @((Join-Path ([Environment]::GetFolderPath('ProgramFiles')) $VendorFfmpeg),
+            (Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source) |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    }
+    if (-not $Ffmpeg) {
+        Write-Warning 'no ffmpeg found: a video Theme cannot be prepared without it. Run `winget install Gyan.FFmpeg`, open a new elevated PowerShell and run this again.'
+    } elseif ($PSCmdlet.ShouldProcess($ffmpegTarget, "Copy $Ffmpeg")) {
+        Copy-Item -LiteralPath $Ffmpeg $ffmpegTarget -Force
+        Step "copied ffmpeg from $Ffmpeg"
+    }
+}
+
+# 3. PawnIO and its AMD module, for CPU temperature and power.
 if ($SkipPawnIO) {
     Step 'PawnIO skipped (-SkipPawnIO): CPU temperature and power will show "--"'
 } else {
@@ -190,7 +221,7 @@ if ($SkipPawnIO) {
     }
 }
 
-# 3. The logon task: starts the player elevated (sensors need it) with no UAC prompt.
+# 4. The logon task: starts the player elevated (sensors need it) with no UAC prompt.
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $existing = Get-Task $TaskName
 # Current means: runs this exe, elevated, at this user's sign-in; anything else is re-registered.
@@ -208,7 +239,7 @@ if ($current) {
     Step "logon task $TaskName registered"
 }
 
-# 4. The Vendor App's own autostart, only when asked (the player also offers this once).
+# 5. The vendor apps' own autostart, only when asked (the player also offers this once).
 if ($DisableVendorAutostart) { Set-VendorAutostart $false }
 if ($RestoreVendorAutostart) { Set-VendorAutostart $true }
 

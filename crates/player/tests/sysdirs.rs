@@ -18,11 +18,14 @@ fn windows_folders_ignore_spoofed_environment_variables() {
     assert!(sys.join("kernel32.dll").is_file(), "{}", sys.display());
     assert!(pf.is_dir(), "{}", pf.display());
 
-    let (_, vendor) = ffmpeg_places(true);
+    let (_, installed) = ffmpeg_places(true);
+    let beside_us = std::env::current_exe().unwrap();
+    assert_eq!(installed[0].parent(), beside_us.parent());
     assert!(
-        vendor.starts_with(program_files()),
-        "the Vendor App's ffmpeg is looked for under the real Program Files: {}",
-        vendor.display()
+        installed[1..]
+            .iter()
+            .all(|p| p.starts_with(program_files())),
+        "the Vendor App's ffmpeg is looked for under the real Program Files: {installed:?}"
     );
 }
 

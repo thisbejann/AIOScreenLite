@@ -298,9 +298,10 @@ fn single_instance() -> Result<isize, String> {
 }
 
 /// Refuses to start beside the Vendor App unless the user lets us close it,
-/// then offers once to turn its autostart off.
+/// and once we drive a fan, offers to close Jungle Leopard Display (JLD) too.
+/// Offers once to turn each one's autostart off.
 fn check_vendor(settings_path: &Path) -> Result<(), String> {
-    let running = vendor::vendor_processes(&vendor::processes());
+    let running = vendor::vendor_processes(&vendor::VENDOR_APP, &vendor::processes());
     if !running.is_empty() {
         let close = message(
             "LOVINGCOOL MONITOR is running and holds the LCD, so AIOScreenLite cannot start.\n\n\
@@ -310,26 +311,54 @@ fn check_vendor(settings_path: &Path) -> Result<(), String> {
         if !close {
             return Err("AIOScreenLite did not start: LOVINGCOOL MONITOR holds the LCD.".into());
         }
-        vendor::close(&running)?;
+        vendor::close(&vendor::VENDOR_APP, &running)?;
     }
-    let dir = settings_path.parent().unwrap_or(Path::new("."));
-    let marker = vendor::asked_marker(dir);
-    if vendor::offer_autostart_off(vendor::autostart(), marker.exists()) {
-        let off = message(
-            "LOVINGCOOL MONITOR starts when you sign in, and would take the LCD back.\n\n\
-             Turn its autostart off? You will not be asked again; the install script's \
-             -RestoreVendorAutostart switch turns it back on.",
+    offer_autostart_off(settings_path, &vendor::VENDOR_APP);
+
+    let settings = std::fs::read_to_string(settings_path).unwrap_or_default();
+    if !Settings::parse(&settings).is_ok_and(|s| !s.lcds.is_empty()) {
+        return Ok(()); // JLD still drives the fans
+    }
+    let running = vendor::vendor_processes(&vendor::JLD, &vendor::processes());
+    if !running.is_empty()
+        && message(
+            "Jungle Leopard Display is running and holds the fan LCDs, so AIOScreenLite \
+             cannot play on them.\n\nClose Jungle Leopard Display?",
             true,
-        );
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(&marker, if off { "disabled\n" } else { "kept\n" });
-        if off {
-            if let Err(why) = vendor::disable_autostart() {
-                message(&why, false);
-            }
+        )
+    {
+        // The AIO LCD plays without the fans, so this does not stop the start.
+        if let Err(why) = vendor::close(&vendor::JLD, &running) {
+            message(&why, false);
         }
     }
+    offer_autostart_off(settings_path, &vendor::JLD);
     Ok(())
+}
+
+/// Asks once whether to turn `app`'s autostart off.
+fn offer_autostart_off(settings_path: &Path, app: &vendor::VendorApp) {
+    let dir = settings_path.parent().unwrap_or(Path::new("."));
+    let marker = vendor::asked_marker(dir, app);
+    if !vendor::offer_autostart_off(vendor::autostart(app), marker.exists()) {
+        return;
+    }
+    let off = message(
+        &format!(
+            "{} starts when you sign in, and would take {} back.\n\n\
+             Turn its autostart off? You will not be asked again; the install script's \
+             -RestoreVendorAutostart switch turns it back on.",
+            app.name, app.lcds
+        ),
+        true,
+    );
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&marker, if off { "disabled\n" } else { "kept\n" });
+    if off {
+        if let Err(why) = vendor::disable_autostart(app) {
+            message(&why, false);
+        }
+    }
 }
 
 /// Lets Windows draw this app's popup menus dark when the system (or
