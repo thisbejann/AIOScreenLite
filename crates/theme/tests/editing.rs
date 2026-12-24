@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use aioscreen_theme::{EditError, Library, NewItem, ThemeDocument, Toward};
+use aioscreen_theme::{EditError, Library, NewItem, ThemeDocument, Toward, Widget, WidgetKind};
 use serde_json::Value;
 
 const WATCHING_UNIVERSE: &str = "46_2400_1080_WatchingUniverse_clock.json";
@@ -114,8 +114,16 @@ fn opening_and_writing_back_loses_nothing() {
         let Ok(doc) = ThemeDocument::open(&path) else {
             continue; // 99_broken.json
         };
-        let original = read_json(&path);
-        let written: Value = serde_json::from_str(&doc.to_json_string()).unwrap();
+        let mut original = read_json(&path);
+        let mut written: Value = serde_json::from_str(&doc.to_json_string()).unwrap();
+        let layered = |w: &Widget| matches!(w.kind, WidgetKind::Arc(_) | WidgetKind::Block(_));
+        if doc.theme().widgets.iter().any(layered) {
+            // Listed anew in drawing order, each Item as it was.
+            for json in [&mut original, &mut written] {
+                let items = json["children"].as_array_mut().unwrap();
+                items.sort_by_key(|item| item["id"].to_string());
+            }
+        }
         assert_eq!(written, original, "{}", path.display());
         types.extend(doc.theme().widgets.iter().map(|w| w.item_type.clone()));
     }
